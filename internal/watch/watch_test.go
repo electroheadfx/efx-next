@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // initRepo creates a throwaway repository and returns its absolute git dir.
@@ -64,6 +65,79 @@ func hasPath(paths []string, want string) bool {
 // allPaths flattens the set's two halves for property assertions.
 func allPaths(set *Set) []string {
 	return append(append([]string{}, set.Required...), set.Optional...)
+}
+
+// waitEventFor drains the watcher's event channel until an event naming path
+// arrives or the deadline passes. It asserts on the observable event, never on
+// the registration list.
+func waitEventFor(t *testing.T, w *Watcher, path string, timeout time.Duration) bool {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		select {
+		case ev, ok := <-w.Events():
+			if !ok {
+				t.Fatal("the watcher's event channel closed")
+			}
+			if ev.Name == path {
+				return true
+			}
+		case <-deadline:
+			return false
+		}
+	}
+}
+
+// drainEvents empties whatever is already queued, so an assertion about a later
+// write cannot be satisfied by an earlier event.
+func drainEvents(w *Watcher) {
+	for {
+		select {
+		case <-w.Events():
+		default:
+			return
+		}
+	}
+}
+
+// TestNamespaceCoverageAtRegistration is the regression proof for the LOG-02
+// gap: a ref written inside a namespace directory that already existed when the
+// watcher registered must be observable. fsnotify's kqueue backend registers a
+// directory it discovers inside another watch with NOTE_DELETE|NOTE_RENAME
+// only and never enumerates its contents, so registration must descend into the
+// namespace directory itself.
+func TestNamespaceCoverageAtRegistration(t *testing.T) {
+	gitDir := initRepo(t)
+	covered := filepath.Join(gitDir, relRefsHeads, "feature")
+	writeFiles(t, covered, "one")
+
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	drainEvents(w)
+
+	// Positive: a write inside the pre-existing namespace is observable.
+	writeFiles(t, covered, "two")
+	if !waitEventFor(t, w, filepath.Join(covered, "two"), time.Second) {
+		t.Errorf("no event for a ref written inside the pre-existing namespace %s: "+
+			"the directory was covered but its contents were never enumerated", covered)
+	}
+
+	// Negative control: a namespace that did not exist when Build ran is not in
+	// the declared set, so the identical write inside it is invisible — the
+	// positive above cannot be an artefact of watching refs/heads generally.
+	late := filepath.Join(gitDir, relRefsHeads, "late")
+	mkdirAll(t, late)
+	drainEvents(w)
+	writeFiles(t, late, "one")
+	if waitEventFor(t, w, filepath.Join(late, "one"), 300*time.Millisecond) {
+		t.Errorf("an event arrived for a namespace directory that was not part of the declared watch set: %s", late)
+	}
 }
 
 const (

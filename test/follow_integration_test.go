@@ -51,6 +51,87 @@ func countOf(t *testing.T, envelope map[string]any) int {
 	return int(raw)
 }
 
+// refsContain reports whether one of the envelope's commits carries want as an
+// exact ref name. Decorations arrive as "HEAD -> main", "tag: rel/v2" or
+// "feature/two"; the prefixes are stripped and the remainder compared exactly,
+// so feature/two can never be satisfied by feature/two-longer.
+func refsContain(t *testing.T, envelope map[string]any, want string) bool {
+	t.Helper()
+	commits, ok := envelope["commits"].([]any)
+	if !ok {
+		t.Fatalf("envelope has no commits array: %v", envelope)
+	}
+	for _, raw := range commits {
+		commit, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("commit entry is not an object: %v", raw)
+		}
+		refs, ok := commit["refs"].([]any)
+		if !ok {
+			continue
+		}
+		for _, r := range refs {
+			name, ok := r.(string)
+			if !ok {
+				continue
+			}
+			name = strings.TrimPrefix(name, "HEAD -> ")
+			name = strings.TrimPrefix(name, "tag: ")
+			if name == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestFollowNestedRefNamespacesRefresh is the LOG-02 regression proof for refs
+// whose namespace directory already exists when the follower starts (or is
+// created while it runs). fsnotify's kqueue backend never enumerates a
+// directory it discovers inside another watch, so before this fix a branch or
+// tag named feature/two in a repository that already had refs/heads/feature/
+// produced zero refreshes while the process reported healthy.
+func TestFollowNestedRefNamespacesRefresh(t *testing.T) {
+	t.Run("pre-existing-branch-namespace", func(t *testing.T) {
+		repo := newTempRepo(t)
+		// The namespace must predate the follower: this is the shape that was
+		// silently unwatched.
+		gitAt(t, repo, "branch", "feature/one")
+
+		c := startChild(t, repo, "log", "--follow", "--json")
+		nextEnvelope(t, c) // readiness: registration is done
+
+		gitAt(t, repo, "branch", "feature/two")
+		second := nextEnvelope(t, c)
+		if !refsContain(t, second, "feature/two") {
+			t.Errorf("the refresh after `git branch feature/two` does not carry feature/two in its commit refs: %v", second["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "branch", "feature/three")
+		third := nextEnvelope(t, c)
+		if !refsContain(t, third, "feature/three") {
+			t.Errorf("the refresh after `git branch feature/three` does not carry feature/three in its commit refs: %v", third["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+	})
+
+	t.Run("pre-existing-tag-namespace", func(t *testing.T) {
+		repo := newTempRepo(t)
+		gitAt(t, repo, "tag", "rel/v1")
+
+		c := startChild(t, repo, "log", "--follow", "--json")
+		nextEnvelope(t, c)
+
+		gitAt(t, repo, "tag", "rel/v2")
+		second := nextEnvelope(t, c)
+		if !refsContain(t, second, "rel/v2") {
+			t.Errorf("the refresh after `git tag rel/v2` does not carry rel/v2 in its commit refs: %v", second["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+	})
+}
+
 // TestFollowEmitsExactlyOneLinePerCommit is the exactly-one-refresh proof:
 // deltas are counted against the opening snapshot line, which is the
 // readiness signal emitted after the watch set was registered.
