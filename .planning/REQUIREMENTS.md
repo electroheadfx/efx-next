@@ -96,13 +96,50 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| (populated by roadmap creation) | — | — |
+| CLI-01 | Phase 2 | Pending |
+| CLI-02 | Phase 1 | Pending |
+| CLI-03 | Phase 1 | Pending |
+| LOG-01 | Phase 1 | Pending |
+| LOG-02 | Phase 1 | Pending |
+| LOG-03 | Phase 2 | Pending |
+| LOG-04 | Phase 2 | Pending |
+| LOG-05 | Phase 2 | Pending |
+| LOG-06 | Phase 2 | Pending |
+| LOG-07 | Phase 2 | Pending |
+| LOG-08 | Phase 2 | Pending |
+| LOG-09 | Phase 2 | Pending |
+| LOG-10 | Phase 2 | Pending |
+| LOG-11 | Phase 2 | Pending |
+| RECAP-01 | Phase 3 | Pending |
+| RECAP-02 | Phase 4 | Pending |
+| RECAP-03 | Phase 4 | Pending |
+| RECAP-04 | Phase 3 | Pending |
+| RECAP-05 | Phase 4 | Pending |
+| KPI-01 | Phase 4 | Pending |
+| KPI-02 | Phase 5 | Pending |
+| KPI-03 | Phase 4 | Pending |
+| KPI-04 | Phase 5 | Pending |
+| KPI-05 | Phase 5 | Pending |
+| KPI-06 | Phase 5 | Pending |
+| ROBUST-01 | Phase 2 | Pending |
+| ROBUST-02 | Phase 5 | Pending |
+| ROBUST-03 | Phase 1 | Pending |
+| ROBUST-04 | Phase 1 | Pending |
 
 **Coverage:**
 - v1 requirements: 29 total
-- Mapped to phases: 0 — roadmap pending
-- Unmapped: 29 ⚠️
+- Mapped to phases: 29 ✓
+- Unmapped: 0
+
+**Per-phase counts:**
+- Phase 1 (Headless Foundation): 6 — CLI-02, CLI-03, LOG-01, LOG-02, ROBUST-03, ROBUST-04
+- Phase 2 (Live Log View): 11 — CLI-01, LOG-03, LOG-04, LOG-05, LOG-06, LOG-07, LOG-08, LOG-09, LOG-10, LOG-11, ROBUST-01
+- Phase 3 (GSD Parser, Headless): 2 — RECAP-01, RECAP-04
+- Phase 4 (Recap Dashboard & Derived KPIs): 5 — RECAP-02, RECAP-03, RECAP-05, KPI-01, KPI-03
+- Phase 5 (Measured KPIs & Hardening): 5 — KPI-02, KPI-04, KPI-05, KPI-06, ROBUST-02
+
+**Note:** CLI-02 rides the shared subcommand seam: `efx-next log` ships in Phase 1, `efx-next recap` in Phase 3.
 
 ---
 *Requirements defined: 2026-09-12*
-*Last updated: 2026-09-12 after initial definition*
+*Last updated: 2026-09-12 after roadmap creation*
