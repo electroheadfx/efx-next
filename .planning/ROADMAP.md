@@ -55,11 +55,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. The deliverable is a single self-contained binary that runs with no runtime dependency beyond the system `git`.
   5. Hostile commit messages or branch names cannot inject terminal escapes, and after any run the repository shows no lock files, no writes, and no `.planning/` modification.
 
-**Plans**: 3 plans
+**Plans**: 1/3 plans executed
 Plans:
 **Wave 1**
 
-- [ ] 01-01-PLAN.md — Headless log seam: bounded replay-from-root window, sentinel-token ingestion, sanitized model, lg1 text and JSON presenters (tracer)
+- [x] 01-01-PLAN.md — Headless log seam: bounded replay-from-root window, sentinel-token ingestion, sanitized model, lg1 text and JSON presenters (tracer)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -142,7 +142,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Headless Foundation | 0/3 | Not started | - |
+| 1. Headless Foundation | 1/3 | In Progress|  |
 | 2. Live Log View | 0/TBD | Not started | - |
 | 3. GSD Parser (Headless) | 0/TBD | Not started | - |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |

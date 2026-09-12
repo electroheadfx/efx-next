@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Headless Foundation
 status: executing
-stopped_at: Phase 1 context gathered
-last_updated: "2026-09-12T16:50:47.100Z"
+stopped_at: Completed 01-01-PLAN.md
+last_updated: "2026-09-12T17:07:16.230Z"
 last_activity: 2026-09-12
-last_activity_desc: Roadmap created; 29/29 v1 requirements mapped across 5 phases
-state_head: 9d01773da3a2202d211ac66e634718fd74b8668e
+last_activity_desc: Phase 01 execution started
+state_head: 56bdeac52aa2f2a616d65bb0741131148a7cbb1f
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 3
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-12)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Phase 1 — Headless Foundation
+**Current focus:** Phase 01 — Headless Foundation
 
 ## Current Position
 
-Phase: 01 (Headless Foundation) — READY TO EXECUTE
-Plan: 0 of TBD in current phase
+Phase: 01 (Headless Foundation) — EXECUTING
+Plan: 2 of 3
 Status: Ready to execute
-Last activity: 2026-09-12 — Roadmap created; 29/29 v1 requirements mapped across 5 phases
+Last activity: 2026-09-12 — Phase 01 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -54,6 +54,11 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: —
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01 P01 | 13 min | 3 tasks | 18 files |
 
 ## Accumulated Context
 
@@ -65,6 +70,9 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - Subcommands are not a phase: `efx-next log` falls out of Phase 1, `efx-next recap` out of Phase 3 (`tui -> domain -> adapters` seam; CLI-02 mapped to Phase 1).
 - Hardening is distributed to the phase owning the behavior (read-only git P1, terminal restore P2, tolerant parsing P3); only the end-to-end soak sits in Phase 5 beside the on-demand command.
 - Derived KPIs ship with the recap (Phase 4); measured KPIs — LOC, git state, on-demand command, provenance — are Phase 5.
+- [Phase 01]: TTY probe is x/term.IsTerminal, called once in internal/render/color.go; Profile.Terminal is published independently of Enabled
+- [Phase 01]: Fingerprint = sha256(HEAD contents + 0x00 + for-each-ref output) with a 4-attempt double-read guard; Extract/RefsList run with cmd.Dir = gitDir
+- [Phase 01]: The `--limit`/`--skip` window flags count commits, not rendered rows; the extraction budget is always skip+limit and `--skip` never reaches git (D-02/D-08)
 
 ### Pending Todos
 
@@ -87,6 +95,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-12T15:59:40.461Z
-Stopped at: Phase 1 context gathered
-Resume file: /Users/lmarques/Dev/efx-next/.planning/phases/01-headless-foundation/01-CONTEXT.md
+Last session: 2026-09-12T17:07:02.909Z
+Stopped at: Completed 01-01-PLAN.md
+Resume file: None

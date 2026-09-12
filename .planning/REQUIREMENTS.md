@@ -10,12 +10,12 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 ### CLI
 
 - [ ] **CLI-01**: User can run `efx-next` inside any git repository and get the interactive TUI, with the Log view shown by default, a `?` help overlay, and a manual refresh key
-- [ ] **CLI-02**: User can run scriptable subcommands (`efx-next log`, `efx-next recap`) with plain-text and JSON output usable outside a TTY (scripts, panes)
+- [x] **CLI-02**: User can run scriptable subcommands (`efx-next log`, `efx-next recap`) with plain-text and JSON output usable outside a TTY (scripts, panes)
 - [ ] **CLI-03**: Tool ships as a single self-contained binary with no runtime dependency beyond the system `git`
 
 ### LOG
 
-- [ ] **LOG-01**: Log view renders the repository's commit graph on launch from a bounded first window (never loads full history)
+- [x] **LOG-01**: Log view renders the repository's commit graph on launch from a bounded first window (never loads full history)
 - [ ] **LOG-02**: Log refreshes automatically within ~1 s of a new commit, checkout, or branch change — zero polling, exactly one redraw per change, ~0 idle CPU
 - [ ] **LOG-03**: User can scroll back through the full history beyond the initial window (incremental paging)
 - [ ] **LOG-04**: User can navigate with a cursor: single steps, page/half-page jumps, `g`/`G`, and return-to-HEAD
@@ -48,8 +48,8 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 - [ ] **ROBUST-01**: Terminal state is always restored on quit and crash (SIGINT, panics) — no mangled alt-screen
 - [ ] **ROBUST-02**: No goroutine or file-descriptor leaks under soak (watcher and subprocess lifecycles are clean across repeated commits/checkouts)
-- [ ] **ROBUST-03**: Untrusted content (commit messages, branch names, `.planning/` text) is sanitized at parse boundaries — terminal escape/OSC injection is neutralized
-- [ ] **ROBUST-04**: Tool is strictly read-only toward the repository and `.planning/` (never creates locks; sets `GIT_OPTIONAL_LOCKS=0`)
+- [x] **ROBUST-03**: Untrusted content (commit messages, branch names, `.planning/` text) is sanitized at parse boundaries — terminal escape/OSC injection is neutralized
+- [x] **ROBUST-04**: Tool is strictly read-only toward the repository and `.planning/` (never creates locks; sets `GIT_OPTIONAL_LOCKS=0`)
 
 ## v2 Requirements
 
@@ -97,9 +97,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | CLI-01 | Phase 2 | Pending |
-| CLI-02 | Phase 1 | Pending |
+| CLI-02 | Phase 1 | Complete |
 | CLI-03 | Phase 1 | Pending |
-| LOG-01 | Phase 1 | Pending |
+| LOG-01 | Phase 1 | Complete |
 | LOG-02 | Phase 1 | Pending |
 | LOG-03 | Phase 2 | Pending |
 | LOG-04 | Phase 2 | Pending |
@@ -123,15 +123,17 @@ Which phases cover which requirements. Updated during roadmap creation.
 | KPI-06 | Phase 5 | Pending |
 | ROBUST-01 | Phase 2 | Pending |
 | ROBUST-02 | Phase 5 | Pending |
-| ROBUST-03 | Phase 1 | Pending |
-| ROBUST-04 | Phase 1 | Pending |
+| ROBUST-03 | Phase 1 | Complete |
+| ROBUST-04 | Phase 1 | Complete |
 
 **Coverage:**
+
 - v1 requirements: 29 total
 - Mapped to phases: 29 ✓
 - Unmapped: 0
 
 **Per-phase counts:**
+
 - Phase 1 (Headless Foundation): 6 — CLI-02, CLI-03, LOG-01, LOG-02, ROBUST-03, ROBUST-04
 - Phase 2 (Live Log View): 11 — CLI-01, LOG-03, LOG-04, LOG-05, LOG-06, LOG-07, LOG-08, LOG-09, LOG-10, LOG-11, ROBUST-01
 - Phase 3 (GSD Parser, Headless): 2 — RECAP-01, RECAP-04
