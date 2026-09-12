@@ -205,6 +205,73 @@ func TestDebounceIgnoresChmodEvents(t *testing.T) {
 	}
 }
 
+// TestChmodBitsDoNotSwallowOtherOps pins the bit-set handling of Op: Chmod
+// alone is still ignored, but an event carrying Chmod together with Write must
+// not lose the Write bit. The old early return dropped the whole event, which
+// is the same class of silent stall the health path exists to prevent (WR-04).
+func TestChmodBitsDoNotSwallowOtherOps(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+	name := filepath.Join(gitDir, "index")
+
+	if err := f.onEvent(fsnotify.Event{Name: name, Op: fsnotify.Chmod}); err != nil {
+		t.Fatalf("onEvent(Chmod): %v", err)
+	}
+	if timerArmed(f) {
+		t.Error("a Chmod-only event armed the debounce timer")
+	}
+
+	if err := f.onEvent(fsnotify.Event{Name: name, Op: fsnotify.Chmod | fsnotify.Write}); err != nil {
+		t.Fatalf("onEvent(Chmod|Write): %v", err)
+	}
+	if !timerArmed(f) {
+		t.Error("a Chmod|Write event did not arm the debounce timer: the Chmod bit swallowed the other bits")
+	}
+}
+
+// TestCoverageExtendsOnCreateEvent is the in-package half of the Create path: a
+// namespace directory announced by a Create event must be added to the watch
+// set, and a ref written inside it afterwards must reach the emit callback.
+func TestCoverageExtendsOnCreateEvent(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f.Run(ctx) }()
+	rec.waitCount(t, 1, 5*time.Second) // the opening window
+
+	// `hot/first` creates refs/heads/hot and the ref in one command. The
+	// refresh for it comes from the Create event on refs/heads, and that same
+	// event is the only chance to extend coverage to the new namespace: kqueue
+	// never enumerates a directory it discovers inside another watch.
+	gitAt(t, filepath.Dir(gitDir), "branch", "hot/first")
+	rec.waitCount(t, 2, 5*time.Second)
+	time.Sleep(3 * debounceWindow)
+
+	// The falsifiable half: a second write inside the already-created namespace
+	// is observable only if the Create event bought coverage for it. The first
+	// write cannot prove that — its own Create event on refs/heads arms the
+	// debounce whether or not the namespace was added.
+	gitAt(t, filepath.Dir(gitDir), "branch", "hot/again")
+	rec.waitCount(t, 3, 5*time.Second)
+	time.Sleep(3 * debounceWindow)
+	if got := rec.count(); got != 3 {
+		t.Errorf("emitted %d windows, want exactly 3: the opening window, the namespace-creating write, and the write inside the covered namespace", got)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after its context was cancelled")
+	}
+}
+
 func TestGateInitialWindowIsEmittedExactlyOnce(t *testing.T) {
 	gitDir := initRepo(t)
 	f, rec := newFollower(t, gitDir)

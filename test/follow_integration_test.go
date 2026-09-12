@@ -130,6 +130,66 @@ func TestFollowNestedRefNamespacesRefresh(t *testing.T) {
 		}
 		noRefreshWithin(t, c, quietPeriod)
 	})
+
+	t.Run("runtime-created-namespace", func(t *testing.T) {
+		repo := newTempRepo(t)
+		c := startChild(t, repo, "log", "--follow", "--json")
+		nextEnvelope(t, c)
+
+		// `hot/new` creates refs/heads/hot and the ref in one command: the
+		// refresh here comes from the Create event on refs/heads, and that same
+		// event is the only chance to extend coverage to the new namespace.
+		gitAt(t, repo, "branch", "hot/new")
+		first := nextEnvelope(t, c)
+		if !refsContain(t, first, "hot/new") {
+			t.Errorf("the refresh after `git branch hot/new` does not carry hot/new in its commit refs: %v", first["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		// The proof that coverage was extended: a write inside the namespace now
+		// produces exactly one more refresh, with no restart. This is the case
+		// the verification probe measured as delta=0.
+		gitAt(t, repo, "branch", "hot/again")
+		second := nextEnvelope(t, c)
+		if !refsContain(t, second, "hot/again") {
+			t.Errorf("the refresh after `git branch hot/again` does not carry hot/again in its commit refs: %v", second["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+	})
+}
+
+// TestFollowDegradedWatchSetIsVisible is the D-12 visibility proof: a
+// repository whose ref directories cannot be watched must not look like a
+// healthy idle log. refs/heads is packed away and removed, so the watch set is
+// genuinely degraded; the stream still opens and stderr names what is missing.
+func TestFollowDegradedWatchSetIsVisible(t *testing.T) {
+	repo := newTempRepo(t)
+	// Packing first keeps the repository usable with the loose-ref directory
+	// gone, so the stream still opens — the point is that the degradation is
+	// announced before the opening envelope, not hidden behind it.
+	gitAt(t, repo, "pack-refs", "--all")
+	heads := filepath.Join(repo, ".git", "refs", "heads")
+	if err := os.RemoveAll(heads); err != nil {
+		t.Fatalf("remove %s: %v", heads, err)
+	}
+
+	c := startChild(t, repo, "log", "--follow", "--json")
+	opening := nextEnvelope(t, c)
+	if opening["head"] == nil {
+		t.Fatal("opening head is null although packed-refs still holds the branch")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		stderr := c.stderrText()
+		if strings.Contains(stderr, "watch diagnostic:") && strings.Contains(stderr, "refs/heads") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stderr still does not contain a watch diagnostic naming refs/heads after 2s: %q", stderr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // TestFollowEmitsExactlyOneLinePerCommit is the exactly-one-refresh proof:
