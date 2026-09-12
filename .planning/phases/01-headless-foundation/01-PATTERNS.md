@@ -93,7 +93,7 @@ Because every file is greenfield, each assignment below names its **authoritativ
 - `tformat:`, never `format:` — `format:` omits the trailing newline on the final record (verified byte counts in RESEARCH.md Pattern 4).
 - Field order is the published contract (D-07): `%H\x1f%h\x1f%P\x1f%D\x1f%s\x1f%an\x1f%ae\x1f%aI\x1f%cI`.
 - `--abbrev=7` pins the short hash (`%h` otherwise honours `core.abbrev` — Pitfall 10).
-- `--no-show-signature` (defeats `log.showSignature=true` gpg output — Pitfall 11), `--no-pager`.
+- `--no-show-signature` — defeats `log.showSignature=true` gpg output (Pitfall 11) — is a **`git log` option and must follow the `log` subcommand**; passed before it, git exits 129 `unknown option`. `--no-pager` is git-wide and precedes the subcommand.
 - **No `%C()` placeholders, ever.** This is the single decision that makes ROBUST-03 tractable: the text presenter reconstructs the `lg1` look in Go from sanitized fields, so no git-produced ESC byte can reach stdout.
 - All argv is `[]string` literals; multiple spaces between fields are deliberate and removed by the sender-side split, so the JSON parser must tolerate them.
 

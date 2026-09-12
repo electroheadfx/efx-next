@@ -459,7 +459,7 @@ NO-TOKEN-LINE=[|/  ]
 ### Pitfall 11: Extra output injected by user git config
 **What goes wrong:** A line appears between commit lines and the parser mis-attributes it.
 **Why it happens:** `log.showSignature=true` makes git log run `gpg --verify` and print its verdict (documented: *"Check the validity of a signed commit object by passing the signature to gpg --verify and show the output."*). Other candidates in the same class: `format.pretty`, `log.date`, `core.pager`, `i18n.logOutputEncoding`.
-**How to avoid:** Pass `--no-show-signature` explicitly (accepted by git 2.50.1 — verified) and `--no-pager`; supply every formatting decision via explicit argv rather than relying on defaults. Consider `LC_ALL=C`/`GIT_CONFIG_NOSYSTEM` only if a concrete need appears — do **not** set `GIT_CONFIG_NOSYSTEM` by default, since the user's aliases and config are part of the "identical semantics" promise.
+**How to avoid:** Pass `--no-show-signature` explicitly (accepted by git 2.50.1 — verified) **as a `git log` option, after the subcommand** — as a git-wide option it is rejected with exit 129 — and `--no-pager` (a git-wide option, before the subcommand); supply every formatting decision via explicit argv rather than relying on defaults. Consider `LC_ALL=C`/`GIT_CONFIG_NOSYSTEM` only if a concrete need appears — do **not** set `GIT_CONFIG_NOSYSTEM` by default, since the user's aliases and config are part of the "identical semantics" promise.
 **Warning signs:** A repository with signed commits as the only failing fixture.
 
 ### Pitfall 12: Passing user input into argv as a flag
@@ -566,9 +566,12 @@ func Register(w *fsnotify.Watcher, gitdir string) (*WatchSet, error) {
 //    properly. Cannot be combined with --no-walk."
 func LogArgs(token string, maxCommits int) []string {
     return []string{
-        "--no-pager",
-        "--no-show-signature", // log.showSignature=true would inject gpg output
+        "--no-pager",  // git-wide option: must precede the subcommand
         "log",
+        "--no-show-signature", // git-log option: MUST follow the subcommand. Verified
+                               // on git 2.50.1: a top-level `git --no-show-signature`
+                               // exits 129 "unknown option" and prints no stdout.
+                               // Defeats log.showSignature=true injecting gpg output.
         "--graph",
         "--all",
         "--abbrev=7",                       // pin: core.abbrev otherwise changes %h
@@ -685,24 +688,26 @@ func (f *Follower) onTick() {
 | A6 | No user-controlled revisions or paths are passed to git in Phase 1 (`--all` only) | Pitfall 12 | If a `--branch`/path flag is added, argv hardening (`--` after options) becomes mandatory. |
 | A7 | Git 2.50.1 (Apple Git-155) behaviour generalises to the user's other machines | whole document | Minor version differences in ref transactions are conceivable. The fingerprint approach is robust to them by construction; the watch set could need a new directory on an exotic git. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Do `--limit`/`--skip` count commits or rendered rows?**
+All four questions below were settled in the phase plans' Decision Locks; the resolutions are recorded inline so a reader of this document alone does not see them as still open.
+
+1. **Do `--limit`/`--skip` count commits or rendered rows?** — RESOLVED: **commits.** Settled in 01-01's Decision Locks ("LOCK `--limit`/`--skip` unit = commits, not rendered rows"), which the recommendation below matches: raccord lines attach to their commit and are never counted, and the extraction budget is `--max-count=(skip+limit)`.
    - What we know: `--max-count=N` counts commits and raccord lines are extra; D-08 calls them "window flags" without specifying the unit.
    - What's unclear: which unit the user means when paging in Phase 2.
    - Recommendation: commits (matches `git log -n` intuition and the D-02 formula `-n (offset + window)`), with rows derived. Flag for confirmation in discuss/plan since it is a published contract.
 
-2. **Should the short-hash width be pinned?**
+2. **Should the short-hash width be pinned?** — RESOLVED: **pinned at `--abbrev=7`** for both text and JSON. Settled in 01-01's Decision Locks ("LOCK short-hash width = pinned `--abbrev=7`"), which records the deliberate deviation from `lg1`'s `core.abbrev`-honouring width.
    - What we know: `%h` honours `core.abbrev` (verified).
    - What's unclear: whether stable width or alias-fidelity matters more to the user.
    - Recommendation: pin at 7 for the JSON contract; note the deviation.
 
-3. **What is the fd-budget policy for extreme repositories?**
+3. **What is the fd-budget policy for extreme repositories?** — RESOLVED: **keep the full bounded set and fail loudly on exhaustion** (typed error, stderr message, non-zero exit — never a silent downgrade). Settled in 01-02's Decision Locks ("LOCK fd-budget policy = keep the full bounded set, fail loudly on exhaustion"), backed by the measured 1048576 soft limit; `.git/objects` stays out of the set.
    - What we know: one fd per file in each watched ref directory; measured 301 fds for 300 tags; the soft limit is 1048576 here.
    - What's unclear: the user's largest real repository's tag/remote count.
    - Recommendation: measure the ref count during discovery, log the projected watch cost, and fail visibly (never silently) if `Add` reports a descriptor error.
 
-4. **Should a debounce window be user-tunable from day one?**
+4. **Should a debounce window be user-tunable from day one?** — RESOLVED: **no — 100 ms as an unexported constant.** Settled in 01-02's Decision Locks ("LOCK debounce window = 100 ms, an unexported constant, not user-tunable in Phase 1"), with the 1 s budget leaving ~900 ms of headroom against observed 30–55 ms bursts.
    - What we know: it is a tuning constant with wide margin.
    - What's unclear: whether exposing it invites misconfiguration.
    - Recommendation: keep it internal in Phase 1; revisit if a real repo needs a different value.
