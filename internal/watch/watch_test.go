@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
@@ -62,9 +63,12 @@ func hasPath(paths []string, want string) bool {
 	return false
 }
 
-// allPaths flattens the set's two halves for property assertions.
+// allPaths flattens the set's halves for property assertions, including the
+// repository-derived namespace list: the T-02-01 containment invariant must be
+// asserted over the paths the filesystem proposes, not only the fixed literals.
 func allPaths(set *Set) []string {
-	return append(append([]string{}, set.Required...), set.Optional...)
+	out := append(append([]string{}, set.Required...), set.Optional...)
+	return append(out, set.Namespaces...)
 }
 
 // waitEventFor drains the watcher's event channel until an event naming path
@@ -230,6 +234,74 @@ func TestBuildRecordsProjectedDescriptorCount(t *testing.T) {
 	}
 	if set.ProjectedDescriptors != 5 {
 		t.Errorf("ProjectedDescriptors = %d, want 5 (3 tag entries + 2 remote entries)", set.ProjectedDescriptors)
+	}
+}
+
+func TestBuildRecordsNamespaceDirectories(t *testing.T) {
+	gitDir := initRepo(t)
+	namespace := filepath.Join(gitDir, relRefsHeads, "feature")
+	writeFiles(t, namespace, "one")
+
+	set, err := Build(gitDir)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !hasPath(set.Namespaces, namespace) {
+		t.Errorf("Namespaces does not record the nested ref directory %s: %v", namespace, set.Namespaces)
+	}
+	if hasPath(set.Namespaces, filepath.Join(gitDir, relRefsHeads)) {
+		t.Errorf("refs/heads is registered separately and must not be duplicated into Namespaces: %v", set.Namespaces)
+	}
+	if !sort.StringsAreSorted(set.Namespaces) {
+		t.Errorf("Namespaces is not sorted: %v", set.Namespaces)
+	}
+
+	// Discovery adds to the set; it does not repartition the static lists.
+	for _, want := range []string{gitDir, filepath.Join(gitDir, relRefs), filepath.Join(gitDir, relRefsHeads)} {
+		if !hasPath(set.Required, want) {
+			t.Errorf("Required lost %s: %v", want, set.Required)
+		}
+	}
+	if len(set.Required) != 3 {
+		t.Errorf("Required has %d entries, want exactly the three fixed paths: %v", len(set.Required), set.Required)
+	}
+	for _, want := range []string{filepath.Join(gitDir, relRefsTags), filepath.Join(gitDir, relRefsRem), filepath.Join(gitDir, "logs")} {
+		if !hasPath(set.Optional, want) {
+			t.Errorf("Optional lost %s: %v", want, set.Optional)
+		}
+	}
+	if len(set.Optional) != 3 {
+		t.Errorf("Optional has %d entries, want exactly the three fixed paths: %v", len(set.Optional), set.Optional)
+	}
+}
+
+func TestNamespaceDepthBound(t *testing.T) {
+	gitDir := fakeGitDir(t, relRefs, relRefsHeads)
+	// refs/heads/a/b/c/d/e/f/g is exactly maxNamespaceDepth levels below refs;
+	// the next level down must be truncated with a diagnostic, not watched and
+	// not fatal.
+	deep := filepath.Join(gitDir, relRefsHeads, "a", "b", "c", "d", "e", "f", "g")
+	truncated := filepath.Join(deep, "h")
+	mkdirAll(t, truncated)
+
+	set, err := Build(gitDir)
+	if err != nil {
+		t.Fatalf("Build must truncate a deep namespace, not fail: %v", err)
+	}
+	if !hasPath(set.Namespaces, deep) {
+		t.Errorf("Namespaces does not record the depth-%d directory %s: %v", maxNamespaceDepth, deep, set.Namespaces)
+	}
+	if hasPath(set.Namespaces, truncated) {
+		t.Errorf("the descent did not stop at maxNamespaceDepth=%d: %v", maxNamespaceDepth, set.Namespaces)
+	}
+	found := false
+	for _, d := range set.Diagnostics {
+		if strings.Contains(d, truncated) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("truncation produced no diagnostic naming %s: %v", truncated, set.Diagnostics)
 	}
 }
 

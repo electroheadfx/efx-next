@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -22,6 +23,21 @@ import (
 // repository has thousands of loose objects. hooks/, info/ and worktrees/ are
 // simply never mutated by a commit, a checkout, a branch or a tag.
 var forbiddenWatchDirs = []string{"objects", "hooks", "info", "worktrees"}
+
+// namespaceRoots are the only git-internal trees the watch set ever enters: the
+// ref trees that grow nested branch/tag/remote namespaces and their reflog
+// mirrors. refs/heads, refs/tags and refs/remotes are the entry points into
+// refs/; logs/ mirrors them (logs/refs/heads/<ns>/…). Nothing else under .git
+// is descended into.
+var namespaceRoots = []string{"refs", "logs"}
+
+// maxNamespaceDepth bounds the descent below each namespace root. kqueue costs
+// one descriptor per watched directory plus one per file inside it, and the
+// number of namespace directories is repository-derived, so a pathologically
+// deep ref tree truncates with a diagnostic rather than becoming an fd bomb
+// (T-04-02). Eight levels covers refs/heads/<team>/<subteam>/<release>/… with
+// room to spare.
+const maxNamespaceDepth = 8
 
 // Set is the bounded watch set: exactly the git-internal directories that git
 // actually mutates for ref/HEAD changes, and nothing else.
@@ -43,6 +59,14 @@ type Set struct {
 	// Optional entries are registered only when they already exist: they are
 	// absent in a fresh repository and after some ref backends repack.
 	Optional []string
+	// Namespaces is the declared coverage list: the absolute namespace
+	// directories discovered beneath the namespace roots at build time, sorted.
+	// Register adds it after Required and Optional. It exists because a ref
+	// named feature/one lives in refs/heads/feature/, and fsnotify's kqueue
+	// backend never enumerates a directory it discovers inside another watch —
+	// only an explicit Add on the namespace directory makes a later write
+	// inside it observable.
+	Namespaces []string
 	// Diagnostics records the non-fatal observations made while building the
 	// set — an absent required ref directory is reported here rather than
 	// aborting startup, which is the hedge against an exotic (reftable) layout.
@@ -67,7 +91,10 @@ type Set struct {
 //   - `<gitDir>/refs/tags` — required for `git tag`, which produced literally
 //     zero events without it (D-03's `--all` scope depends on this).
 //   - `<gitDir>/refs/remotes` — same argument for remote-tracking refs, which
-//     `--all` also covers.
+//     `--all` also covers. The directory itself only reveals the creation of a
+//     remote namespace; the namespace directory itself is covered by the
+//     discovered Namespaces list, because kqueue never enumerates a directory
+//     it discovers inside another watch.
 //   - `<gitDir>/logs` — reflog writes; redundant with refs/heads, cheap.
 func Build(gitDir string) (*Set, error) {
 	if strings.TrimSpace(gitDir) == "" {
@@ -111,10 +138,19 @@ func Build(gitDir string) (*Set, error) {
 	}
 	set.ProjectedDescriptors = projectDescriptors(set.Optional)
 
+	// Namespace coverage: every directory beneath the ref trees. The fixed
+	// entries above are the entry points into those trees, not the leaves — a
+	// ref named feature/one lives one directory deeper, and kqueue will not
+	// report a write there unless the directory itself was added.
+	namespaces, nsDiagnostics := discoverNamespaces(abs, set.Required, set.Optional)
+	set.Namespaces = namespaces
+	set.Diagnostics = append(set.Diagnostics, nsDiagnostics...)
+
 	// Assertion of the security invariant (T-02-01): every path must live
-	// inside the git directory and outside the unbounded directories. The paths
-	// above are fixed literals plus gitDir, so this cannot fire today; it fires
-	// the day someone edits that list.
+	// inside the git directory and outside the unbounded directories. The fixed
+	// literals cannot violate it by construction; the namespace list is
+	// repository-derived, so asserting over it is what keeps the invariant
+	// meaningful for paths the filesystem proposes.
 	for _, p := range setPaths(set) {
 		if reason := unsafeWatchPath(abs, p); reason != "" {
 			return nil, &Error{Op: "build", Path: p, Err: fmt.Errorf("refusing to watch: %s", reason)}
@@ -123,11 +159,71 @@ func Build(gitDir string) (*Set, error) {
 	return set, nil
 }
 
-// setPaths returns Required followed by Optional.
+// setPaths returns Required, Optional and the discovered Namespaces.
 func setPaths(set *Set) []string {
-	out := make([]string, 0, len(set.Required)+len(set.Optional))
+	out := make([]string, 0, len(set.Required)+len(set.Optional)+len(set.Namespaces))
 	out = append(out, set.Required...)
 	out = append(out, set.Optional...)
+	out = append(out, set.Namespaces...)
+	return out
+}
+
+// discoverNamespaces walks the namespace roots and returns every directory
+// found beneath them, sorted, together with one diagnostic for each directory
+// whose descent was truncated by maxNamespaceDepth.
+//
+// registered lists the paths the set registers separately (the fixed literals
+// in Build): they are not repeated in the result — refs/heads is an entry
+// point, not a namespace — but they are still descended through, because that
+// is exactly where a namespace such as refs/heads/feature lives. Symlinks are
+// never followed: os.ReadDir reports a symlink as a non-directory, so a link
+// out of the git directory cannot drag the watch set with it. Paths
+// unsafeWatchPath rejects are skipped without being descended.
+func discoverNamespaces(gitDir string, registered ...[]string) (dirs []string, diagnostics []string) {
+	skip := make(map[string]struct{})
+	for _, list := range registered {
+		for _, p := range list {
+			skip[p] = struct{}{}
+		}
+	}
+	for _, root := range namespaceRoots {
+		base := filepath.Join(gitDir, root)
+		if !isDir(base) {
+			continue
+		}
+		dirs = append(dirs, walkNamespaces(gitDir, base, 0, skip, &diagnostics)...)
+	}
+	sort.Strings(dirs)
+	return dirs, diagnostics
+}
+
+// walkNamespaces recurses through one namespace root. depth counts the path
+// components below the root, so refs/heads/feature is depth 2 under refs.
+func walkNamespaces(gitDir, dir string, depth int, skip map[string]struct{}, diagnostics *[]string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil // unreadable or vanished: nothing to cover, nothing to report
+	}
+	var out []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue // ref files, and symlinks (never followed)
+		}
+		child := filepath.Join(dir, entry.Name())
+		if unsafeWatchPath(gitDir, child) != "" {
+			continue
+		}
+		if depth+1 > maxNamespaceDepth {
+			*diagnostics = append(*diagnostics, fmt.Sprintf(
+				"ref namespace %s is deeper than the %d-level watch bound; it and its descendants are not watched",
+				child, maxNamespaceDepth))
+			continue
+		}
+		if _, ok := skip[child]; !ok {
+			out = append(out, child)
+		}
+		out = append(out, walkNamespaces(gitDir, child, depth+1, skip, diagnostics)...)
+	}
 	return out
 }
 

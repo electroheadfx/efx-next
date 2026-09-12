@@ -55,8 +55,15 @@ type Watcher struct {
 	// expected is every path Register actually added: the expected-state
 	// invariant Health compares the kernel's WatchList against. Without it a
 	// removed directory produces a silent stall with no heartbeat to notice it
-	// (Pitfall 4).
+	// (Pitfall 4). It covers exactly Required plus Optional: a namespace
+	// directory that git later prunes is not a lost registration, so it must
+	// not turn a normal ref deletion into watcher death.
 	expected []string
+	// namespaces is the namespace directories this watcher actually registered,
+	// as distinct from Set.Namespaces, which is the build-time declaration. A
+	// directory that vanished between ReadDir and Add is absent from both this
+	// list and the watch set.
+	namespaces []string
 }
 
 // New builds the bounded watch set for gitDir and creates the buffered
@@ -74,7 +81,7 @@ func New(gitDir string) (*Watcher, error) {
 }
 
 // Register adds every required directory, then every optional directory that
-// exists.
+// exists, then every discovered namespace directory.
 //
 // Required failures are fatal and typed: an absent required directory means the
 // watch set cannot be established in full, and the fd-budget lock says a
@@ -82,8 +89,15 @@ func New(gitDir string) (*Watcher, error) {
 // (a directory deleted between the Lstat and the Add) become diagnostics —
 // absence is normal, not an error, and Add would otherwise hand back the raw
 // os.Lstat error for a path that simply is not there.
+//
+// Namespace directories are repository-derived rather than fixed literals, so
+// the same absent-skip rule applies, but with one exception: descriptor
+// exhaustion stays fatal. A set that silently covers fewer namespaces than it
+// declared is precisely the degraded mode D-12 forbids, and it must not be
+// discoverable only as a diagnostic.
 func (w *Watcher) Register() error {
 	w.expected = nil
+	w.namespaces = nil
 	for _, p := range w.set.Required {
 		if err := w.raw.Add(p); err != nil {
 			return classifyAddError(p, err)
@@ -100,6 +114,20 @@ func (w *Watcher) Register() error {
 			continue
 		}
 		w.expected = append(w.expected, p)
+	}
+	for _, p := range w.set.Namespaces {
+		if _, err := os.Lstat(p); err != nil {
+			continue
+		}
+		if err := w.raw.Add(p); err != nil {
+			if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENOSPC) {
+				return classifyAddError(p, err)
+			}
+			w.set.Diagnostics = append(w.set.Diagnostics,
+				fmt.Sprintf("namespace watch directory %s could not be added: %v", p, err))
+			continue
+		}
+		w.namespaces = append(w.namespaces, p)
 	}
 	sort.Strings(w.expected)
 	return nil
