@@ -48,7 +48,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. Two commits in a row are both observed without restarting the process, and `git gc`, packed refs, and detached or unborn HEAD never silently kill the watcher.
   4. The deliverable is a single self-contained binary that runs with no runtime dependency beyond the system `git`.
   5. Hostile commit messages or branch names cannot inject terminal escapes, and after any run the repository shows no lock files, no writes, and no `.planning/` modification.
-**Plans**: TBD
+**Plans**: 3 plans
+Plans:
+- [ ] 01-01-PLAN.md — Headless log seam: bounded replay-from-root window, sentinel-token ingestion, sanitized model, lg1 text and JSON presenters (tracer)
+- [ ] 01-02-PLAN.md — Live refresh, zero polling: bounded directory watch set, debounce plus gc-invariant fingerprint gate, `--follow` and watcher-death contract
+- [ ] 01-03-PLAN.md — Adversarial proof: hostile-content matrix, frozen CLI/exit-code contract, read-only invariant and static single-binary promise
 
 ### Phase 2: Live Log View
 **Goal**: A user in a narrow pane can read, navigate, and search the repository's live commit history without ever relaunching the tool.
@@ -111,7 +115,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Headless Foundation | 0/TBD | Not started | - |
+| 1. Headless Foundation | 0/3 | Not started | - |
 | 2. Live Log View | 0/TBD | Not started | - |
 | 3. GSD Parser (Headless) | 0/TBD | Not started | - |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |
