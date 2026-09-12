@@ -55,8 +55,9 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. The deliverable is a single self-contained binary that runs with no runtime dependency beyond the system `git`.
   5. Hostile commit messages or branch names cannot inject terminal escapes, and after any run the repository shows no lock files, no writes, and no `.planning/` modification.
 
-**Plans**: 3/3 plans executed
+**Plans**: 5 plans (3 executed; 2 gap-closure after `01-VERIFICATION.md`)
 Plans:
+
 **Wave 1**
 
 - [x] 01-01-PLAN.md — Headless log seam: bounded replay-from-root window, sentinel-token ingestion, sanitized model, lg1 text and JSON presenters (tracer)
@@ -68,6 +69,14 @@ Plans:
 **Wave 3** *(blocked on Wave 2 completion)*
 
 - [x] 01-03-PLAN.md — Adversarial proof: hostile-content matrix, frozen CLI/exit-code contract, read-only invariant and static single-binary promise
+
+**Gap closure** (from `01-VERIFICATION.md` — truth #5 / LOG-02; `gaps[].missing` items 1, 2 and 4)
+
+- [ ] 01-04-PLAN.md — Watch coverage for nested ref namespaces: registration-time traversal, `Create`-time extension, nested-ref regression tests, `watch.Diagnostics()` surfaced on stderr (wave 1, tracer)
+
+**Gap closure continuation** *(blocked on 01-04)*
+
+- [ ] 01-05-PLAN.md — Linked-worktree common-dir coverage: two-root watch set (`--git-common-dir`), canonicalised roots, containment guard pinned, proven end-to-end (wave 2, tracer)
 
 ### Phase 2: Live Log View
 
@@ -142,7 +151,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Headless Foundation | 3/3 | In Progress|  |
+| 1. Headless Foundation | 3/5 | In Progress|  |
 | 2. Live Log View | 0/TBD | Not started | - |
 | 3. GSD Parser (Headless) | 0/TBD | Not started | - |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |
