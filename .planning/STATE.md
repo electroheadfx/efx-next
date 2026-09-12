@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Headless Foundation
-status: executing
-stopped_at: Completed 01-02-PLAN.md
-last_updated: "2026-09-12T17:24:05.768Z"
+status: verifying
+stopped_at: Completed 01-03-PLAN.md
+last_updated: "2026-09-12T17:35:31.610Z"
 last_activity: 2026-09-12
 last_activity_desc: Phase 01 execution started
-state_head: 25618c266f15343b54b2f7cca28927d1ab76a130
+state_head: b19e2b1e974bb7a22cd2fc853653aac870c07189
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 3
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-12)
 
 Phase: 01 (Headless Foundation) — EXECUTING
 Plan: 3 of 3
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-12 — Phase 01 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -60,6 +60,7 @@ Progress: [░░░░░░░░░░] 0%
 |------|----------|-------|-------|
 | Phase 01 P01 | 13 min | 3 tasks | 18 files |
 | Phase 01 P02 | 14min | 3 tasks | 11 files |
+| Phase 01 P03 | 12min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -79,6 +80,9 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 01]: isRegistered consults the bounded set's expected paths, never the live kernel watch list (fsnotify deregisters before dispatching Remove/Rename)
 - [Phase 01]: The --follow text guard keys on Profile.Terminal, never Profile.Enabled: colour and terminal-ness are independent decisions
 - [Phase 01]: Windowing happens on parsed commits after the replay-from-root extraction, so raccord rows are never counted
+- [Phase 01]: Exit contract is two-valued: 0 success (including unborn HEAD), 1 for every rejected flag, unknown invocation, outside-a-repository run and runtime failure; --limit >= 1 and --skip >= 0 are validated on the parsed integers before any git process is spawned
+- [Phase 01]: The parse boundary stays the single sanitize site: encoding/json escapes C0 as \u00XX but leaves DEL (0x7F) raw, so a presenter-level strip would remove our own SGR styling and hide parse-boundary regressions
+- [Phase 01]: Read-only is proven on state, not intent: no *.lock anywhere under .git, unchanged .git/index mtime/status/HEAD after each one-shot run, and the recursive .planning/ digest reproduced after all three paths
 
 ### Pending Todos
 
@@ -101,6 +105,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-12T17:24:05.757Z
-Stopped at: Completed 01-02-PLAN.md
+Last session: 2026-09-12T17:35:31.599Z
+Stopped at: Completed 01-03-PLAN.md
 Resume file: None

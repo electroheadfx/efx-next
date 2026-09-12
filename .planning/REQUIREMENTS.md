@@ -11,7 +11,7 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 - [ ] **CLI-01**: User can run `efx-next` inside any git repository and get the interactive TUI, with the Log view shown by default, a `?` help overlay, and a manual refresh key
 - [x] **CLI-02**: User can run scriptable subcommands (`efx-next log`, `efx-next recap`) with plain-text and JSON output usable outside a TTY (scripts, panes)
-- [ ] **CLI-03**: Tool ships as a single self-contained binary with no runtime dependency beyond the system `git`
+- [x] **CLI-03**: Tool ships as a single self-contained binary with no runtime dependency beyond the system `git`
 
 ### LOG
 
@@ -98,7 +98,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 |-------------|-------|--------|
 | CLI-01 | Phase 2 | Pending |
 | CLI-02 | Phase 1 | Complete |
-| CLI-03 | Phase 1 | Pending |
+| CLI-03 | Phase 1 | Complete |
 | LOG-01 | Phase 1 | Complete |
 | LOG-02 | Phase 1 | Complete |
 | LOG-03 | Phase 2 | Pending |
