@@ -30,11 +30,25 @@ func gitEnv() []string {
 }
 
 // runGit executes the system git binary with an explicit argv slice and the
-// read-only child environment. There is never a shell, so an argument can
-// never be re-parsed (Pitfall 12). It returns stdout, stderr and the process
-// error separately so callers can classify by exit code and message.
+// read-only child environment, in the process working directory (used by
+// Discover and HeadSHA, which read the repository the user is standing in).
+// There is never a shell, so an argument can never be re-parsed (Pitfall 12).
+// It returns stdout, stderr and the process error separately so callers can
+// classify by exit code and message.
 func runGit(ctx context.Context, args ...string) (stdout, stderr []byte, err error) {
+	return runGitIn(ctx, "", args...)
+}
+
+// runGitIn is runGit with an explicit working directory: the operations that
+// were handed a gitDir (Extract, RefsList) run there, so they read exactly the
+// repository discovery resolved — not whatever directory the process happens
+// to be in. Verified to work for a plain repository's gitDir and for a linked
+// worktree's gitDir alike; git log and for-each-ref need no working tree.
+func runGitIn(ctx context.Context, dir string, args ...string) (stdout, stderr []byte, err error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
 	cmd.Env = gitEnv()
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
@@ -57,8 +71,12 @@ func isExitCode(err error, code int) bool {
 // is never passed to git. Git re-derives the graph from wherever its traversal
 // starts, so delegating the offset would silently rewrite lane prefixes at the
 // page boundary and break the replay-from-root continuity guarantee (D-02).
+//
+// maxCommits counts commits, not rendered lines: raccord (continuation) lines
+// are extra and may push len(lines) past maxCommits. Callers never index rows
+// as if they were commits — windowing happens on the parsed commits.
 func Extract(ctx context.Context, gitDir string, maxCommits int, token string) ([]string, error) {
-	stdout, stderr, err := runGit(ctx, LogArgs(token, maxCommits)...)
+	stdout, stderr, err := runGitIn(ctx, gitDir, LogArgs(token, maxCommits)...)
 	if err != nil {
 		return nil, fmt.Errorf("git log in %s: %w: %s", gitDir, err, strings.TrimSpace(string(stderr)))
 	}

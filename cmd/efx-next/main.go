@@ -97,7 +97,26 @@ func runLog(args []string) int {
 	// a valid state: head stays null and the window stays empty (D-09).
 	var lines []string
 	if headOK {
-		lines, err = git.Extract(ctx, gitDir, *limit, token)
+		// The extraction budget is always skip+limit and --skip is never
+		// passed to git: git re-derives the graph from wherever its traversal
+		// starts, so delegating the offset would rewrite lane prefixes at the
+		// page boundary (D-02). The double-read guard around it means a repo
+		// that moved mid-extraction is retried, never rendered (Pattern 2).
+		lines, err = log.GuardedExtract(4,
+			func() ([]string, error) {
+				return git.Extract(ctx, gitDir, *skip+*limit, token)
+			},
+			func() (string, error) {
+				headBytes, err := git.ReadHead(gitDir)
+				if err != nil {
+					return "", err
+				}
+				refs, err := git.RefsList(ctx, gitDir)
+				if err != nil {
+					return "", err
+				}
+				return log.Fingerprint(headBytes, refs), nil
+			})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
 			return exitFailure
@@ -105,6 +124,9 @@ func runLog(args []string) int {
 	}
 
 	win := log.ParseWindow(lines, token)
+	// Windowing happens on parsed commits, after the replay-from-root
+	// extraction, so raccord rows are never counted (decision lock).
+	win.Commits = log.Slice(win.Commits, *skip, *limit)
 	win.Head = headPtr
 
 	if *asJSON {

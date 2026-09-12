@@ -54,8 +54,8 @@ func newRepo(t *testing.T, commits int) *repo {
 }
 
 // initBranchyRepo builds a repository with two merged side branches and 14
-// reachable commits, so the graph renderer must draw real lanes instead of the
-// single leading `* ` of a linear history.
+// reachable commits (verified below), so the graph renderer must draw real
+// lanes instead of the single leading `* ` of a linear history.
 func initBranchyRepo(t *testing.T) *repo {
 	t.Helper()
 	r := newRepo(t, 3) // main: file-000..002
@@ -73,6 +73,10 @@ func initBranchyRepo(t *testing.T) *repo {
 	r.git("merge", "-q", "--no-ff", "-m", "merge second", "second")
 	r.commit("main-5.txt")
 	r.commit("main-6.txt")
+	r.commit("main-7.txt")
+	if got := strings.TrimSpace(r.git("rev-list", "--count", "--all")); got != "14" {
+		t.Fatalf("branchy fixture has %s reachable commits, want 14", got)
+	}
 	return r
 }
 
