@@ -270,7 +270,7 @@ Every invocation: explicit `[]string` argv, `exec.CommandContext`, and `Env = ap
 
 ### Read-only invariant (applies to: all packages)
 **Source:** CONTEXT.md "Already locked upstream", ROBUST-04, security table "Repository mutation" row.
-`internal/git` is the only package that executes git. No git subcommand that writes is ever invoked. `internal/watch` only registers watches. `internal/render` and `internal/log` do no I/O on `.git` at all (except `internal/log/window.go`'s HEAD read, which is a read of an atomically-replaced file). The phase test asserts no lock files and unchanged `.git/index` mtime.
+`internal/git` is the only package that executes git, and the only package that touches `.git` at all. No git subcommand that writes is ever invoked. `internal/watch` only registers watches (which do not open the watched files). `internal/render` does no I/O on `.git`. Neither does `internal/log`: the HEAD read lives in `internal/git/refs.go` (`ReadHead`, reading an atomically-replaced file) alongside the `for-each-ref` invocation, and `internal/log/window.go`'s `Fingerprint(head, refs []byte)` is a pure function over bytes its caller supplies — that is what keeps the no-`os` tier boundary on the domain package. The phase test asserts no lock files, unchanged `.git/index` mtime, and an unchanged `.planning/` digest.
 
 ### Sanitization at parse boundary (applies to: every field entering the model)
 **Source:** RESEARCH.md Pattern 5, ROBUST-03.
