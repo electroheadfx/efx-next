@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Headless Foundation
 status: executing
-stopped_at: Completed 01-01-PLAN.md
-last_updated: "2026-09-12T17:07:16.230Z"
+stopped_at: Completed 01-02-PLAN.md
+last_updated: "2026-09-12T17:24:05.768Z"
 last_activity: 2026-09-12
 last_activity_desc: Phase 01 execution started
-state_head: 56bdeac52aa2f2a616d65bb0741131148a7cbb1f
+state_head: 25618c266f15343b54b2f7cca28927d1ab76a130
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 3
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-12)
 ## Current Position
 
 Phase: 01 (Headless Foundation) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-09-12 — Phase 01 execution started
 
@@ -59,6 +59,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 01 P01 | 13 min | 3 tasks | 18 files |
+| Phase 01 P02 | 14min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -73,6 +74,11 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 01]: TTY probe is x/term.IsTerminal, called once in internal/render/color.go; Profile.Terminal is published independently of Enabled
 - [Phase 01]: Fingerprint = sha256(HEAD contents + 0x00 + for-each-ref output) with a 4-attempt double-read guard; Extract/RefsList run with cmd.Dir = gitDir
 - [Phase 01]: The `--limit`/`--skip` window flags count commits, not rendered rows; the extraction budget is always skip+limit and `--skip` never reaches git (D-02/D-08)
+- [Phase 01]: Debounce window is a 100 ms unexported constant (debounceWindow), deliberately not a flag and not an environment override
+- [Phase 01]: The watch set keeps its full bounded directory list and fails loudly rather than degrading silently under fd pressure
+- [Phase 01]: isRegistered consults the bounded set's expected paths, never the live kernel watch list (fsnotify deregisters before dispatching Remove/Rename)
+- [Phase 01]: The --follow text guard keys on Profile.Terminal, never Profile.Enabled: colour and terminal-ness are independent decisions
+- [Phase 01]: Windowing happens on parsed commits after the replay-from-root extraction, so raccord rows are never counted
 
 ### Pending Todos
 
@@ -95,6 +101,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-12T17:07:02.909Z
-Stopped at: Completed 01-01-PLAN.md
+Last session: 2026-09-12T17:24:05.757Z
+Stopped at: Completed 01-02-PLAN.md
 Resume file: None
