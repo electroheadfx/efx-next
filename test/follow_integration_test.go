@@ -1,0 +1,249 @@
+package test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// refreshBudget is the ROADMAP's ~1 s refresh budget with margin: a false
+// negative here is worse than a slow test, so the waits are generous.
+const refreshBudget = 3 * time.Second
+
+// quietPeriod is how long the test listens for a second line before asserting
+// an exact count. It must exceed the debounce window plus the fingerprint and
+// extraction forks by a wide margin.
+const quietPeriod = 1500 * time.Millisecond
+
+// nextEnvelope reads the next stdout line, asserts that exactly one complete
+// newline-terminated JSON object came out of one refresh (no zero-length line
+// between emissions), and returns it decoded.
+func nextEnvelope(t *testing.T, c *child) map[string]any {
+	t.Helper()
+	line := c.nextLine(t, refreshBudget)
+	if line == "" {
+		t.Fatal("the scanner yielded a zero-length line: each refresh must be exactly one newline-terminated object")
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(line), &envelope); err != nil {
+		t.Fatalf("line %q is not a complete JSON object: %v", line, err)
+	}
+	return envelope
+}
+
+// noRefreshWithin asserts that no further line arrives during the quiet period
+// and that the follower is still alive at the end of it.
+func noRefreshWithin(t *testing.T, c *child, quiet time.Duration) {
+	t.Helper()
+	c.noLineWithin(t, quiet)
+}
+
+func countOf(t *testing.T, envelope map[string]any) int {
+	t.Helper()
+	raw, ok := envelope["count"].(float64)
+	if !ok {
+		t.Fatalf("envelope has no numeric count: %v", envelope)
+	}
+	return int(raw)
+}
+
+// TestFollowEmitsExactlyOneLinePerCommit is the exactly-one-refresh proof:
+// deltas are counted against the opening snapshot line, which is the
+// readiness signal emitted after the watch set was registered.
+func TestFollowEmitsExactlyOneLinePerCommit(t *testing.T) {
+	repo := newTempRepo(t)
+	c := startChild(t, repo, "log", "--follow", "--json")
+
+	opening := nextEnvelope(t, c)
+	if got := opening["schemaVersion"]; got != float64(1) {
+		t.Fatalf("opening schemaVersion = %v, want 1", got)
+	}
+	if got := countOf(t, opening); got != 1 {
+		t.Fatalf("opening count = %d, want 1 (the harness repository has one commit)", got)
+	}
+	if opening["head"] == nil {
+		t.Fatal("opening head is null for a repository with one commit")
+	}
+
+	commit(t, repo, "second")
+	second := nextEnvelope(t, c)
+	if got := countOf(t, second); got != 2 {
+		t.Errorf("after one commit count = %d, want 2", got)
+	}
+	noRefreshWithin(t, c, quietPeriod) // exactly one line, not "at least one"
+
+	commit(t, repo, "third")
+	third := nextEnvelope(t, c)
+	if got := countOf(t, third); got != 3 {
+		t.Errorf("after a second commit count = %d, want 3", got)
+	}
+	noRefreshWithin(t, c, quietPeriod) // the process observed both, without restarting
+}
+
+func TestFollowBranchCheckoutAndTagEachEmitExactlyOneLine(t *testing.T) {
+	repo := newTempRepo(t)
+	c := startChild(t, repo, "log", "--follow", "--json")
+	nextEnvelope(t, c)
+
+	createBranch(t, repo, "topic")
+	nextEnvelope(t, c)
+	noRefreshWithin(t, c, quietPeriod)
+
+	checkout(t, repo, "topic")
+	nextEnvelope(t, c)
+	noRefreshWithin(t, c, quietPeriod)
+
+	tag(t, repo, "v1")
+	nextEnvelope(t, c)
+	noRefreshWithin(t, c, quietPeriod)
+}
+
+func TestFollowWorkingTreeSaveEmitsNothing(t *testing.T) {
+	repo := newTempRepo(t)
+	c := startChild(t, repo, "log", "--follow", "--json")
+	nextEnvelope(t, c)
+
+	saveWorkingTreeFile(t, repo)
+	noRefreshWithin(t, c, quietPeriod)
+}
+
+func TestFollowGCSurvivesWithNoRefresh(t *testing.T) {
+	repo := newTempRepo(t)
+	c := startChild(t, repo, "log", "--follow", "--json")
+	nextEnvelope(t, c)
+
+	gitGC(t, repo)
+	noRefreshWithin(t, c, quietPeriod)
+
+	// gc must not kill the watcher: the next real change is still observed.
+	commit(t, repo, "after gc")
+	nextEnvelope(t, c)
+	noRefreshWithin(t, c, quietPeriod)
+}
+
+func TestFollowDetachedAndUnbornHeadStayAlive(t *testing.T) {
+	t.Run("detached", func(t *testing.T) {
+		repo := newTempRepo(t)
+		sha := strings.TrimSpace(gitAt(t, repo, "rev-parse", "HEAD"))
+		checkout(t, repo, sha)
+
+		c := startChild(t, repo, "log", "--follow", "--json")
+		opening := nextEnvelope(t, c)
+		if opening["head"] == nil {
+			t.Fatal("opening head is null for a detached HEAD with one commit")
+		}
+
+		commit(t, repo, "detached commit")
+		nextEnvelope(t, c)
+		noRefreshWithin(t, c, quietPeriod)
+	})
+
+	t.Run("unborn", func(t *testing.T) {
+		repo := newUnbornRepo(t)
+		c := startChild(t, repo, "log", "--follow", "--json")
+
+		// Empty input: a fresh repository with an unborn HEAD starts
+		// successfully and its opening line is an envelope with head null and
+		// count 0 — reading <gitdir>/HEAD succeeded with zero refs.
+		opening := nextEnvelope(t, c)
+		if opening["head"] != nil {
+			t.Errorf("unborn opening head = %v, want null", opening["head"])
+		}
+		if got := countOf(t, opening); got != 0 {
+			t.Errorf("unborn opening count = %d, want 0", got)
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		commit(t, repo, "first")
+		after := nextEnvelope(t, c)
+		if after["head"] == nil {
+			t.Error("head is still null after the first commit")
+		}
+		if got := countOf(t, after); got != 1 {
+			t.Errorf("after the first commit count = %d, want 1", got)
+		}
+	})
+}
+
+// TestFollowTextStreamsOnlyToATerminal pins the D-11 contract and the
+// Profile.Terminal key link: text --follow without a terminal is an explicit
+// error naming --json, and it must key on terminal-ness, not on colour.
+func TestFollowTextStreamsOnlyToATerminal(t *testing.T) {
+	repo := newTempRepo(t)
+	for _, args := range [][]string{
+		{"log", "--follow"},
+		{"log", "--follow", "--color=always"},
+	} {
+		stdout, stderr, code := runEf(t, repo, args...)
+		if code == 0 {
+			t.Errorf("%v with stdout redirected: exit code 0, want non-zero", args)
+		}
+		if !strings.Contains(string(stderr), "--json") {
+			t.Errorf("%v with stdout redirected: stderr does not name --json: %q", args, stderr)
+		}
+		if len(stdout) != 0 {
+			t.Errorf("%v with stdout redirected: wrote %q to stdout, want nothing", args, stdout)
+		}
+	}
+}
+
+// TestFollowWatcherDeathIsLoud exercises D-12 with the git-shim trigger: a
+// shim on the child's PATH delegates to the real git while the sentinel is
+// absent and fails once it exists. Creating the sentinel inside the git dir is
+// both a Create event in a watched directory (which arms the debounce) and the
+// cause of the next for-each-ref failing, so the failure surfaces through
+// onTick's fingerprint error and terminates the follower.
+func TestFollowWatcherDeathIsLoud(t *testing.T) {
+	repo := newTempRepo(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("look up git: %v", err)
+	}
+
+	shimDir := t.TempDir()
+	sentinel := filepath.Join(repo, ".git", "efx-next-fail")
+	shim := filepath.Join(shimDir, "git")
+	script := "#!/bin/sh\n" +
+		"if [ -e " + shellQuote(sentinel) + " ]; then\n" +
+		"  echo 'efx-next-test git shim is failing on purpose' >&2\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"exec " + shellQuote(realGit) + " \"$@\"\n"
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatalf("write shim: %v", err)
+	}
+
+	env := []string{"PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH")}
+	c := startChildEnv(t, repo, env, "log", "--follow", "--json")
+	nextEnvelope(t, c) // readiness: registration is done, the shim is in place
+
+	if err := os.WriteFile(sentinel, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write sentinel: %v", err)
+	}
+
+	final := nextEnvelope(t, c)
+	message, ok := final["error"].(string)
+	if !ok {
+		t.Fatalf("the final line is not an error object: %v", final)
+	}
+	if message == "" {
+		t.Error("the final error object carries an empty message")
+	}
+
+	if code := c.exitCode(t); code == 0 {
+		t.Error("watcher death exited 0, want non-zero")
+	}
+	if stderr := c.stderrText(); !strings.Contains(stderr, "shim is failing on purpose") {
+		t.Errorf("stderr does not carry the failure: %q", stderr)
+	}
+}
+
+// shellQuote single-quotes a string for /bin/sh, so a temp path containing a
+// quote or a space cannot break the shim.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

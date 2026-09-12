@@ -189,6 +189,13 @@ type child struct {
 // is registered for cleanup: t.Cleanup stops and reaps it.
 func startChild(t *testing.T, dir string, args ...string) *child {
 	t.Helper()
+	return startChildEnv(t, dir, nil, args...)
+}
+
+// startChildEnv is startChild with extra environment entries appended, so a
+// test can put a shim in front of git on the child's PATH.
+func startChildEnv(t *testing.T, dir string, env []string, args ...string) *child {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -197,6 +204,9 @@ func startChild(t *testing.T, dir string, args ...string) *child {
 	}
 	cmd := exec.CommandContext(ctx, efxBinary, args...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stdout = pw
 	stderr := &lockedBuffer{}
 	cmd.Stderr = stderr
@@ -289,14 +299,24 @@ func (c *child) nextLine(t *testing.T, timeout time.Duration) string {
 	}
 }
 
-// noLineWithin asserts that no stdout line arrives during the quiet period.
+// noLineWithin asserts that no stdout line arrives during the quiet period and
+// that the child is still running at the end of it: every caller of this
+// helper expects a live follower, so a closed stream is itself a failure.
 func (c *child) noLineWithin(t *testing.T, quiet time.Duration) {
 	t.Helper()
+	timer := time.NewTimer(quiet)
+	defer timer.Stop()
 	select {
 	case line, ok := <-c.lines:
 		if ok {
 			t.Fatalf("unexpected output line %q within %v", line, quiet)
 		}
-	case <-time.After(quiet):
+		t.Fatal("the child exited while it was expected to stay alive")
+	case <-timer.C:
+	}
+	select {
+	case <-c.waitCh:
+		t.Fatal("the child exited while it was expected to stay alive")
+	default:
 	}
 }
