@@ -2,17 +2,36 @@ package watch
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"syscall"
+
+	"github.com/fsnotify/fsnotify"
 )
+
+// eventBuffer is the event-channel buffer size. A single `git gc` was measured
+// at ~155 raw kernel events and a `git gc` on a larger repository is worse, so
+// the buffer is cheap insurance; overflow is still handled — it arrives on the
+// Errors channel as ErrEventOverflow and the follow loop treats it as a
+// refresh-now signal rather than as a failure.
+const eventBuffer = 4096
 
 // Sentinel errors carried by the typed Error below.
 var (
-	ErrWatchLost        = errors.New("watch registration lost")
-	ErrMissingPath      = errors.New("watch path does not exist")
+	// ErrWatchLost means a path we registered is no longer in the kernel's
+	// watch list. It is the signature of the silent stall D-12 forbids.
+	ErrWatchLost = errors.New("watch registration lost")
+	// ErrMissingPath means the path to register does not exist.
+	ErrMissingPath = errors.New("watch path does not exist")
+	// ErrDescriptorBudget means Add failed with EMFILE or ENOSPC: the watch set
+	// could not be established in full, and a partially established set is
+	// never silently accepted.
 	ErrDescriptorBudget = errors.New("file descriptor budget exhausted")
 )
 
 // Error is the typed watch error: every failure names the operation and the
-// path it concerns.
+// path it concerns, so the caller can surface it (D-12) without guessing.
 type Error struct {
 	Op   string
 	Path string
@@ -20,43 +39,155 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return "watch " + e.Op + " " + e.Path + ": " + e.Err.Error()
+	return fmt.Sprintf("watch %s %s: %v", e.Op, e.Path, e.Err)
 }
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// Watcher owns one fsnotify watcher and the bounded watch set it registered.
+// Watcher owns one fsnotify watcher and the bounded set it registered.
+//
+// The fsnotify watcher is deliberately unexported: registration goes through
+// Register and ReAdd, so no caller can add a path that the bounded set — and
+// its health invariant — does not know about.
 type Watcher struct {
-	gitDir string
-	added  map[string]bool
+	raw *fsnotify.Watcher
+	set *Set
+	// expected is every path Register actually added: the expected-state
+	// invariant Health compares the kernel's WatchList against. Without it a
+	// removed directory produces a silent stall with no heartbeat to notice it
+	// (Pitfall 4).
+	expected []string
 }
 
-// New creates the watcher and builds the bounded set it will register.
+// New builds the bounded watch set for gitDir and creates the buffered
+// fsnotify watcher. It registers nothing — call Register.
 func New(gitDir string) (*Watcher, error) {
-	return &Watcher{gitDir: gitDir, added: map[string]bool{}}, nil
+	set, err := Build(gitDir)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := fsnotify.NewBufferedWatcher(eventBuffer)
+	if err != nil {
+		return nil, fmt.Errorf("watch: create watcher: %w", err)
+	}
+	return &Watcher{raw: raw, set: set}, nil
 }
 
-// Register adds every required path and every optional path that exists.
-func (w *Watcher) Register() error { return nil }
-
-// WatchList returns the paths currently registered with the kernel.
-func (w *Watcher) WatchList() []string { return nil }
-
-// Health compares the expected set against what is actually registered.
-func (w *Watcher) Health() error { return nil }
-
-// ReAdd re-registers a path that was lost.
-func (w *Watcher) ReAdd(path string) error { return nil }
-
-// Remove deregisters a path.
-func (w *Watcher) Remove(path string) error { return nil }
-
-// Diagnostics returns the non-fatal observations made while building the set.
-func (w *Watcher) Diagnostics() []string { return nil }
-
-// Close releases the watcher.
-func (w *Watcher) Close() error { return nil }
-
-func classifyAddError(path string, err error) *Error {
-	return &Error{Op: "register", Path: path, Err: err}
+// Register adds every required directory, then every optional directory that
+// exists.
+//
+// Required failures are fatal and typed: an absent required directory means the
+// watch set cannot be established in full, and the fd-budget lock says a
+// silently partial watch is strictly worse than a loud exit. Optional failures
+// (a directory deleted between the Lstat and the Add) become diagnostics —
+// absence is normal, not an error, and Add would otherwise hand back the raw
+// os.Lstat error for a path that simply is not there.
+func (w *Watcher) Register() error {
+	w.expected = nil
+	for _, p := range w.set.Required {
+		if err := w.raw.Add(p); err != nil {
+			return classifyAddError(p, err)
+		}
+		w.expected = append(w.expected, p)
+	}
+	for _, p := range w.set.Optional {
+		if _, err := os.Lstat(p); err != nil {
+			continue
+		}
+		if err := w.raw.Add(p); err != nil {
+			w.set.Diagnostics = append(w.set.Diagnostics,
+				fmt.Sprintf("optional watch directory %s could not be added: %v", p, err))
+			continue
+		}
+		w.expected = append(w.expected, p)
+	}
+	sort.Strings(w.expected)
+	return nil
 }
+
+// WatchList returns the paths currently registered with the kernel, sorted.
+func (w *Watcher) WatchList() []string {
+	list := append([]string{}, w.raw.WatchList()...)
+	sort.Strings(list)
+	return list
+}
+
+// Health returns a typed error naming the first expected path that is no longer
+// registered. Call it after any Remove or Rename event that names a registered
+// directory: fsnotify re-adds only the directory itself after an external
+// recreation, never the user-added state or the children, so a recreation that
+// is not noticed becomes a silent stall (Pitfall 3).
+func (w *Watcher) Health() error {
+	registered := make(map[string]struct{}, len(w.expected))
+	for _, p := range w.raw.WatchList() {
+		registered[p] = struct{}{}
+	}
+	for _, p := range w.expected {
+		if _, ok := registered[p]; !ok {
+			return &Error{Op: "health", Path: p, Err: ErrWatchLost}
+		}
+	}
+	return nil
+}
+
+// ReAdd re-registers a path that was lost. It is the transparent resubscribe
+// D-12 calls normal and invisible; a path that cannot be re-added comes back as
+// a typed error instead of a panic or a silent no-op.
+func (w *Watcher) ReAdd(path string) error {
+	if _, err := os.Lstat(path); err != nil {
+		return &Error{Op: "readd", Path: path, Err: fmt.Errorf("%w: %v", ErrMissingPath, err)}
+	}
+	if err := w.raw.Add(path); err != nil {
+		return watchError("readd", path, err)
+	}
+	return nil
+}
+
+// Remove deregisters a path. The watcher normally loses registrations on its
+// own — detecting that is Health's job — but a deliberate drop (and the test
+// that exercises the health path) needs an explicit counterpart to ReAdd.
+func (w *Watcher) Remove(path string) error {
+	if err := w.raw.Remove(path); err != nil {
+		return watchError("remove", path, err)
+	}
+	return nil
+}
+
+// Events exposes the kernel event channel. Every consumer must drain Errors
+// alongside it: a loop that reads Events but never Errors is the silent-death
+// signature (Pitfall 4).
+func (w *Watcher) Events() <-chan fsnotify.Event { return w.raw.Events }
+
+// Errors exposes the watcher's error channel.
+func (w *Watcher) Errors() <-chan error { return w.raw.Errors }
+
+// Set returns the watch set this watcher was built from.
+func (w *Watcher) Set() *Set { return w.set }
+
+// Diagnostics returns the non-fatal observations made while building and
+// registering the set: absent required ref directories, optional directories
+// that could not be added.
+func (w *Watcher) Diagnostics() []string {
+	return append([]string{}, w.set.Diagnostics...)
+}
+
+// Close releases the watcher and every descriptor it holds.
+func (w *Watcher) Close() error { return w.raw.Close() }
+
+// IsOverflow reports whether err is fsnotify's queue-overflow notification.
+// Overflow means events were dropped, so the caller must refresh rather than
+// treat it as a watcher failure.
+func IsOverflow(err error) bool { return errors.Is(err, fsnotify.ErrEventOverflow) }
+
+// watchError builds a typed error for one watch operation, classifying
+// descriptor exhaustion so the fd-budget policy can be enforced by errors.Is.
+func watchError(op, path string, err error) *Error {
+	if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENOSPC) {
+		return &Error{Op: op, Path: path, Err: errors.Join(ErrDescriptorBudget, err)}
+	}
+	return &Error{Op: op, Path: path, Err: err}
+}
+
+// classifyAddError is watchError specialised to registration — the path the
+// fd-budget policy is actually about.
+func classifyAddError(path string, err error) *Error { return watchError("register", path, err) }

@@ -298,6 +298,32 @@ func TestReAddNonexistentPathReturnsTypedError(t *testing.T) {
 	}
 }
 
+// The containment guard introduced with the implementation: it is what turns
+// "watch paths derive only from the git dir plus fixed literals" (T-02-01) into
+// something an edit to that literal list cannot quietly break.
+func TestUnsafeWatchPathRejectsForbiddenAndOutsidePaths(t *testing.T) {
+	gitDir := "/repo/.git"
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{gitDir, ""},
+		{filepath.Join(gitDir, relRefs, "heads"), ""},
+		{filepath.Join(gitDir, relRefs, "tags"), ""},
+		{"/repo/.git/objects", "under objects/"},
+		{"/repo/.git/objects/ab", "under objects/"},
+		{"/repo/.git/hooks", "under hooks/"},
+		{"/repo/.git/info", "under info/"},
+		{"/repo/.git/worktrees", "under worktrees/"},
+		{"/repo/.gitignore", "outside the git directory"},
+		{"/etc", "outside the git directory"},
+	} {
+		if got := unsafeWatchPath(gitDir, tc.path); got != tc.want {
+			t.Errorf("unsafeWatchPath(%q) = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestClassifyAddErrorFlagsDescriptorExhaustion(t *testing.T) {
 	for _, errno := range []error{syscall.EMFILE, syscall.ENOSPC} {
 		err := classifyAddError("/g/refs/tags", errno)
