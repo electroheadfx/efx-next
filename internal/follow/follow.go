@@ -189,6 +189,20 @@ func (f *Follower) Run(ctx context.Context) error {
 	}
 }
 
+// Diagnostics returns the non-fatal observations the watch tier made while
+// building and registering the set: an absent required ref directory, a
+// namespace directory that could not be added, a ref tree deeper than the
+// watch bound.
+//
+// They are recorded rather than returned as errors because absence is a normal
+// repository state, but they must not be swallowed either: a watch set that
+// covers less than it declared is exactly the degradation D-12 requires to be
+// visible. The production caller writes each one to stderr once, before the
+// stream opens, so a degraded watch can never look like a healthy idle log.
+func (f *Follower) Diagnostics() []string {
+	return f.watcher.Diagnostics()
+}
+
 // Close releases the watcher and the descriptors it holds.
 func (f *Follower) Close() error {
 	f.timer.Stop()
@@ -203,8 +217,30 @@ func (f *Follower) onEvent(ev fsnotify.Event) error {
 	// frequently from Spotlight, backup and anti-virus software on macOS. The
 	// fingerprint would reject any refresh they produced, so filtering them
 	// here only saves the forks.
-	if ev.Op.Has(fsnotify.Chmod) {
+	//
+	// The bit is *stripped*, not used to drop the whole event: a backend that
+	// reports Chmod together with Write would otherwise lose the Write bit and
+	// silence a real change (the same silent-stall class the health path
+	// exists to prevent).
+	ev.Op &^= fsnotify.Chmod
+	if ev.Op == 0 {
 		return nil
+	}
+	// A Create naming a ref namespace directory is a coverage event: extend
+	// the watch set to the new directory before falling through to arm. It is
+	// the runtime half of the coverage that Register performs at startup, and
+	// it is required even though the Create event itself is already observable
+	// — fsnotify's kqueue backend registers a directory it discovers inside
+	// another watch with NOTE_DELETE|NOTE_RENAME only and never enumerates it,
+	// so without this the *next* write inside the namespace is invisible.
+	//
+	// A failure here is watcher death, not a diagnostic: the watch set would
+	// silently cover less than it declared, which is the degraded mode D-12
+	// forbids (T-04-03).
+	if ev.Op.Has(fsnotify.Create) && f.watcher.Set().NamespaceDir(ev.Name) {
+		if err := f.watcher.WatchDir(ev.Name); err != nil {
+			return &Error{Op: "coverage", Path: ev.Name, Err: errors.Join(ErrWatcherDeath, err)}
+		}
 	}
 	// A Remove or Rename naming a registered directory is a liveness event,
 	// not a content event: fsnotify re-adds only the directory itself after an

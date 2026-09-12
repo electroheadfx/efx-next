@@ -197,6 +197,15 @@ func runFollow(ctx context.Context, gitDir string, opts follow.Options, profile 
 	}
 	defer f.Close()
 
+	// A degraded watch set is announced once, here, before the opening line:
+	// registration-time degradation (an absent required ref directory, a
+	// namespace directory that could not be added) is otherwise indistinguishable
+	// from a healthy idle log. stderr only — the stdout contract stays pure
+	// (T-04-04), and a diagnostic is not an error, so the stream still opens.
+	for _, d := range f.Diagnostics() {
+		fmt.Fprintf(os.Stderr, "efx-next: watch diagnostic: %s\n", d)
+	}
+
 	if err := f.Run(ctx); err != nil {
 		if asJSON {
 			// D-12: the stream closes with a final machine-readable error

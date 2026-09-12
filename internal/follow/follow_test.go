@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -269,6 +270,32 @@ func TestCoverageExtendsOnCreateEvent(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after its context was cancelled")
+	}
+}
+
+// TestDiagnosticsAreExposed pins the Watcher.Diagnostics ->
+// Follower.Diagnostics hand-off. A watch set that covers less than it declared
+// must be reportable by the caller: the degradation is recorded rather than
+// raised as an error (absence is a normal repository state), so without an
+// accessor the production caller would have no way to announce it and a
+// degraded watch would look exactly like a healthy idle log.
+//
+// refs/heads is packed away and removed so the set is genuinely degraded while
+// the repository stays readable and New still succeeds.
+func TestDiagnosticsAreExposed(t *testing.T) {
+	gitDir := initRepo(t)
+	gitAt(t, filepath.Dir(gitDir), "pack-refs", "--all")
+	if err := os.RemoveAll(filepath.Join(gitDir, "refs", "heads")); err != nil {
+		t.Fatalf("remove refs/heads: %v", err)
+	}
+
+	f, _ := newFollower(t, gitDir)
+	diagnostics := f.Diagnostics()
+	if diagnostics == nil {
+		t.Fatal("Diagnostics() returned nil, want the recorded observations")
+	}
+	if !strings.Contains(strings.Join(diagnostics, "\n"), "refs/heads") {
+		t.Errorf("Diagnostics() = %q, want an entry naming the absent refs/heads directory", diagnostics)
 	}
 }
 
