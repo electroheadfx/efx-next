@@ -1,32 +1,114 @@
 package render
 
 import (
+	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/lmarques/efx-next/internal/log"
 )
 
-// WriteText writes the lg1-shaped text mirror: one line per commit — graph
-// prefix, short hash, relative author date, subject, author, decorations —
-// followed by the commit's raccord lines, never word-wrapped.
+// SGR sequences reproducing the lg1 look. These constants are the only escape
+// bytes this binary writes to stdout, and they only ever wrap the sanitized
+// model fields — the presenter is the single write path and it reconstructs
+// the styling in Go instead of forwarding git-produced coloured output
+// (T-01-01, Anti-Pattern 6).
+const (
+	sgrReset      = "\x1b[0m"
+	sgrBoldBlue   = "\x1b[1;34m" // %h in lg1
+	sgrBoldGreen  = "\x1b[1;32m" // (%ar)
+	sgrWhite      = "\x1b[37m"   // %s
+	sgrDimWhite   = "\x1b[2;37m" // - %an
+	sgrBoldYellow = "\x1b[1;33m" // %d
+)
+
+// WriteText writes the lg1-shaped text mirror (D-04): one line per commit —
+// graph prefix, short hash, relative author date, subject, author,
+// decorations — followed by that commit's raccord lines. Commit lines are
+// never word-wrapped; horizontal scrolling is the answer. A zero-commit
+// window writes nothing.
 //
-// PLACEHOLDER: implemented in the GREEN phase of this task.
+// Styling is applied only when p.Enabled, so colour is a pure overlay on the
+// logical content and a pipe receives the same structure as a TTY (D-05).
 func WriteText(w io.Writer, win log.Window, p Profile) error {
+	now := time.Now()
+	for _, c := range win.Commits {
+		if _, err := fmt.Fprintln(w, textRow(c, p, now)); err != nil {
+			return err
+		}
+		for _, r := range c.Raccord {
+			if _, err := fmt.Fprintln(w, r); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
-// textRow renders one commit row, applying SGR only when p.Enabled.
-//
-// PLACEHOLDER: implemented in the GREEN phase of this task.
+// textRow renders one commit row, applying SGR only when p.Enabled. Every
+// styled value comes from the sanitized model; the graph prefix and the
+// raccord lines are git's own lane drawing and are emitted verbatim.
 func textRow(c log.Commit, p Profile, now time.Time) string {
-	return ""
+	var b strings.Builder
+	b.WriteString(c.GraphPrefix)
+	b.WriteString(style(c.ShortHash, sgrBoldBlue, p.Enabled))
+	b.WriteString(" - ")
+	b.WriteString(style("("+relativeAuthorDate(c.AuthorDate, now)+")", sgrBoldGreen, p.Enabled))
+	b.WriteString(" ")
+	b.WriteString(style(c.Subject, sgrWhite, p.Enabled))
+	b.WriteString(" ")
+	b.WriteString(style("- "+c.AuthorName, sgrDimWhite, p.Enabled))
+	if len(c.Refs) > 0 {
+		b.WriteString(style(" ("+strings.Join(c.Refs, ", ")+")", sgrBoldYellow, p.Enabled))
+	}
+	return b.String()
 }
 
-// relativeAuthorDate computes the "(N units ago)" label in Go from the ISO
-// authorDate, per the decision lock.
-//
-// PLACEHOLDER: implemented in the GREEN phase of this task.
+// style wraps s in the SGR sequence when colour is enabled and returns it
+// untouched otherwise, so toggling colour never changes the logical content.
+func style(s, sgr string, enabled bool) string {
+	if !enabled {
+		return s
+	}
+	return sgr + s + sgrReset
+}
+
+// relativeAuthorDate computes the "N units ago" label in Go from the ISO
+// authorDate, rather than freezing a git-rendered %ar into the machine
+// contract (D-07, decision lock). The ladder is years (365 days), months
+// (30 days), weeks (7 days), days, hours, minutes, seconds — asserted against
+// our own fixed clock and not byte-compared to git, whose thresholds are not
+// a stable interface. An unparseable or empty value yields the empty string,
+// and a date in the future clamps to zero.
 func relativeAuthorDate(iso string, now time.Time) string {
-	return ""
+	t, err := time.Parse(time.RFC3339, iso)
+	if err != nil {
+		return ""
+	}
+	d := now.Sub(t)
+	if d < 0 {
+		d = 0
+	}
+	units := [...]struct {
+		name string
+		size time.Duration
+	}{
+		{"year", 365 * 24 * time.Hour},
+		{"month", 30 * 24 * time.Hour},
+		{"week", 7 * 24 * time.Hour},
+		{"day", 24 * time.Hour},
+		{"hour", time.Hour},
+		{"minute", time.Minute},
+		{"second", time.Second},
+	}
+	for _, u := range units {
+		if d >= u.size {
+			if n := int(d / u.size); n > 1 {
+				return fmt.Sprintf("%d %ss ago", n, u.name)
+			}
+			return "1 " + u.name + " ago"
+		}
+	}
+	return "0 seconds ago"
 }

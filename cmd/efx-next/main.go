@@ -50,11 +50,10 @@ func runLog(args []string) int {
 	asJSON := fs.Bool("json", false, "print one JSON envelope instead of the text mirror")
 	limit := fs.Int("limit", defaultLimit, "maximum number of commits in the window")
 	skip := fs.Int("skip", 0, "number of commits to skip (paging offset)")
-	// --follow (plan 01-02) and --color (internal/render/color.go) are
-	// declared here from day one so the CLI surface is stable; each is wired
-	// in its own task.
+	// --follow (plan 01-02) is declared here from day one so the CLI surface
+	// is stable; it is wired in its own task.
 	fs.Bool("follow", false, "stream refreshes as they happen")
-	fs.String("color", "auto", "colour output: auto, always or never")
+	colorMode := fs.String("color", "auto", "colour output: auto, always or never")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -64,6 +63,10 @@ func runLog(args []string) int {
 		fmt.Fprintln(os.Stderr, "efx-next: --limit and --skip must be non-negative")
 		return exitUsage
 	}
+
+	// The colour profile is resolved exactly once per invocation and passed
+	// down; no presenter inspects the environment or the stream itself (D-05).
+	profile := render.ProfileFrom(*colorMode, os.Stdout)
 
 	ctx := context.Background()
 
@@ -137,8 +140,9 @@ func runLog(args []string) int {
 		return exitOK
 	}
 
-	// The lg1 text mirror arrives with internal/render/text.go later in this
-	// plan; until then say so instead of silently printing nothing.
-	fmt.Fprintln(os.Stderr, "efx-next: text output is not wired yet; use --json")
-	return exitFailure
+	if err := render.WriteText(os.Stdout, win, profile); err != nil {
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+	return exitOK
 }
