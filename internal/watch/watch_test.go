@@ -1,0 +1,318 @@
+package watch
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// initRepo creates a throwaway repository and returns its absolute git dir.
+// A real git is used on purpose: the watch set is derived from what git
+// actually creates, so mocking git would only test the mock.
+func initRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	cmd := exec.Command("git", "init", "-q", "-b", "main", dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	return filepath.Join(dir, ".git")
+}
+
+// fakeGitDir returns a .git-shaped directory containing only the named
+// subdirectories, so exotic layouts can be exercised without git.
+func fakeGitDir(t *testing.T, dirs ...string) string {
+	t.Helper()
+	gitDir := filepath.Join(t.TempDir(), ".git")
+	mkdirAll(t, gitDir)
+	for _, d := range dirs {
+		mkdirAll(t, filepath.Join(gitDir, d))
+	}
+	return gitDir
+}
+
+func mkdirAll(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+}
+
+func writeFiles(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	mkdirAll(t, dir)
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", n, err)
+		}
+	}
+}
+
+func hasPath(paths []string, want string) bool {
+	for _, p := range paths {
+		if p == want {
+			return true
+		}
+	}
+	return false
+}
+
+// allPaths flattens the set's two halves for property assertions.
+func allPaths(set *Set) []string {
+	return append(append([]string{}, set.Required...), set.Optional...)
+}
+
+const (
+	relRefs      = "refs"
+	relRefsHeads = "refs/heads"
+	relRefsTags  = "refs/tags"
+	relRefsRem   = "refs/remotes"
+)
+
+func TestBuildFreshRepository(t *testing.T) {
+	gitDir := initRepo(t)
+	set, err := Build(gitDir)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if set.GitDir != gitDir {
+		t.Errorf("GitDir = %q, want %q", set.GitDir, gitDir)
+	}
+	for _, want := range []string{gitDir, filepath.Join(gitDir, relRefs), filepath.Join(gitDir, relRefsHeads)} {
+		if !hasPath(set.Required, want) {
+			t.Errorf("required watch set is missing %s: required=%v", want, set.Required)
+		}
+	}
+	if len(set.Diagnostics) != 0 {
+		t.Errorf("a fresh repository produced diagnostics: %v", set.Diagnostics)
+	}
+}
+
+func TestBuildNeverReturnsForbiddenOrOutsidePaths(t *testing.T) {
+	gitDir := initRepo(t)
+	// Populate the directories that must never enter the set, plus the
+	// optional ones that legitimately may.
+	writeFiles(t, filepath.Join(gitDir, "objects", "ab"), "cdef")
+	writeFiles(t, filepath.Join(gitDir, relRefsTags), "v1")
+	writeFiles(t, filepath.Join(gitDir, relRefsRem, "origin"), "main")
+
+	set, err := Build(gitDir)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	forbidden := []string{"objects", "hooks", "info", "worktrees"}
+	for _, p := range allPaths(set) {
+		if !filepath.IsAbs(p) {
+			t.Errorf("watch path %q is not absolute", p)
+		}
+		if p != gitDir && !strings.HasPrefix(p, gitDir+string(os.PathSeparator)) {
+			t.Errorf("watch path %q is outside the git dir %q", p, gitDir)
+		}
+		for _, bad := range forbidden {
+			under := filepath.Join(gitDir, bad)
+			if p == under || strings.HasPrefix(p, under+string(os.PathSeparator)) {
+				t.Errorf("watch path %q is under the forbidden %s/", p, bad)
+			}
+		}
+	}
+	if !hasPath(set.Optional, filepath.Join(gitDir, relRefsRem)) {
+		t.Errorf("refs/remotes is not recorded as optional: %v", set.Optional)
+	}
+}
+
+func TestBuildDiagnosticWhenRequiredRefDirectoryIsAbsent(t *testing.T) {
+	// A bare .git directory with neither refs/ nor refs/heads/ stands in for an
+	// exotic ref backend: Build must report, not crash.
+	gitDir := fakeGitDir(t)
+	set, err := Build(gitDir)
+	if err != nil {
+		t.Fatalf("Build must not fail when a required ref directory is absent: %v", err)
+	}
+	if len(set.Diagnostics) == 0 {
+		t.Error("absent required ref directories produced no diagnostic")
+	}
+	if !hasPath(set.Required, gitDir) {
+		t.Errorf("the git dir itself must stay required: %v", set.Required)
+	}
+	for _, p := range set.Required {
+		if p != gitDir {
+			t.Errorf("absent required directory %s stayed in Required: %v", p, set.Required)
+		}
+	}
+}
+
+func TestBuildRecordsProjectedDescriptorCount(t *testing.T) {
+	gitDir := fakeGitDir(t, relRefs, relRefsHeads, relRefsTags, relRefsRem)
+	writeFiles(t, filepath.Join(gitDir, relRefsTags), "v1", "v2", "v3")
+	writeFiles(t, filepath.Join(gitDir, relRefsRem), "origin", "upstream")
+
+	set, err := Build(gitDir)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if set.ProjectedDescriptors != 5 {
+		t.Errorf("ProjectedDescriptors = %d, want 5 (3 tag entries + 2 remote entries)", set.ProjectedDescriptors)
+	}
+}
+
+func TestRegisterSkipsAbsentOptionalPaths(t *testing.T) {
+	gitDir := initRepo(t)
+	if _, err := os.Stat(filepath.Join(gitDir, relRefsRem)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fixture assumption broken: %s exists after git init", relRefsRem)
+	}
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register on a fresh repository must skip absent optional paths, got: %v", err)
+	}
+	list := w.WatchList()
+	for _, want := range []string{gitDir, filepath.Join(gitDir, relRefs), filepath.Join(gitDir, relRefsHeads)} {
+		if !hasPath(list, want) {
+			t.Errorf("WatchList is missing %s: %v", want, list)
+		}
+	}
+	objects := filepath.Join(gitDir, "objects")
+	for _, p := range list {
+		if p == objects || strings.HasPrefix(p, objects+string(os.PathSeparator)) {
+			t.Errorf("WatchList contains an objects path: %s", p)
+		}
+	}
+}
+
+func TestWatchListContainsOnlyDirectories(t *testing.T) {
+	gitDir := initRepo(t)
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	list := w.WatchList()
+	if len(list) == 0 {
+		t.Fatal("WatchList is empty after Register")
+	}
+	for _, p := range list {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Errorf("registered path %s does not exist: %v", p, err)
+			continue
+		}
+		if !fi.IsDir() {
+			t.Errorf("registered path %s is not a directory (%s)", p, fi.Mode().Type())
+		}
+	}
+}
+
+func TestRegisterTypedErrorNamesThePath(t *testing.T) {
+	gitDir := initRepo(t)
+	heads := filepath.Join(gitDir, relRefsHeads)
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := os.RemoveAll(heads); err != nil {
+		t.Fatalf("remove %s: %v", heads, err)
+	}
+
+	err = w.Register()
+	if err == nil {
+		t.Fatal("Register must fail when a required directory cannot be added")
+	}
+	var we *Error
+	if !errors.As(err, &we) {
+		t.Fatalf("Register error is not the typed watch error: %T %v", err, err)
+	}
+	if we.Path != heads {
+		t.Errorf("typed error names %q, want %q", we.Path, heads)
+	}
+}
+
+func TestHealthDetectsLostWatchAndReAddRestoresIt(t *testing.T) {
+	gitDir := initRepo(t)
+	heads := filepath.Join(gitDir, relRefsHeads)
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := w.Health(); err != nil {
+		t.Fatalf("Health before any loss: %v", err)
+	}
+
+	if err := w.Remove(heads); err != nil {
+		t.Fatalf("Remove(%s): %v", heads, err)
+	}
+	err = w.Health()
+	if err == nil {
+		t.Fatal("Health must report a registered path that went missing")
+	}
+	var we *Error
+	if !errors.As(err, &we) {
+		t.Fatalf("Health error is not the typed watch error: %T %v", err, err)
+	}
+	if we.Path != heads {
+		t.Errorf("Health error names %q, want %q", we.Path, heads)
+	}
+	if !errors.Is(err, ErrWatchLost) {
+		t.Errorf("Health error does not carry ErrWatchLost: %v", err)
+	}
+
+	if err := w.ReAdd(heads); err != nil {
+		t.Fatalf("ReAdd(%s): %v", heads, err)
+	}
+	if err := w.Health(); err != nil {
+		t.Errorf("Health after ReAdd: %v", err)
+	}
+}
+
+func TestReAddNonexistentPathReturnsTypedError(t *testing.T) {
+	gitDir := initRepo(t)
+	missing := filepath.Join(gitDir, relRefsRem) // absent after git init
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+
+	err = w.ReAdd(missing)
+	if err == nil {
+		t.Fatalf("ReAdd(%s) returned nil for a path that does not exist", missing)
+	}
+	var we *Error
+	if !errors.As(err, &we) {
+		t.Fatalf("ReAdd error is not the typed watch error: %T %v", err, err)
+	}
+}
+
+func TestClassifyAddErrorFlagsDescriptorExhaustion(t *testing.T) {
+	for _, errno := range []error{syscall.EMFILE, syscall.ENOSPC} {
+		err := classifyAddError("/g/refs/tags", errno)
+		var we *Error
+		if !errors.As(err, &we) {
+			t.Fatalf("classifyAddError(%v) = %T, want a typed watch error", errno, err)
+		}
+		if we.Path != "/g/refs/tags" {
+			t.Errorf("typed error path = %q, want /g/refs/tags", we.Path)
+		}
+		if !errors.Is(err, ErrDescriptorBudget) {
+			t.Errorf("classifyAddError(%v) does not carry ErrDescriptorBudget: %v", errno, err)
+		}
+	}
+	if errors.Is(classifyAddError("/g", os.ErrPermission), ErrDescriptorBudget) {
+		t.Error("an unrelated error must not be classified as descriptor exhaustion")
+	}
+}
