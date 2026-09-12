@@ -1,0 +1,467 @@
+package follow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+
+	"github.com/lmarques/efx-next/internal/log"
+)
+
+// initRepo creates a throwaway repository with one commit and returns its
+// absolute git directory. Real git is used on purpose: the follower's whole
+// subject is git's own ref and HEAD behaviour, so mocking git would only test
+// the mock.
+func initRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	gitAt(t, dir, "init", "-q", "-b", "main")
+	gitAt(t, dir, "config", "user.email", "follow@example.com")
+	gitAt(t, dir, "config", "user.name", "Follower")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	gitAt(t, dir, "add", "README.md")
+	gitAt(t, dir, "commit", "-q", "-m", "initial")
+	return filepath.Join(dir, ".git")
+}
+
+func gitAt(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v: %s", args, dir, err, out)
+	}
+	return string(out)
+}
+
+// commit adds a real commit with a real file change, so the files git moves on
+// a plain `git commit` — index, reflog, branch ref — are the ones the watcher
+// sees. An --allow-empty commit would skip the index write.
+func commit(t *testing.T, gitDir, msg string) {
+	t.Helper()
+	dir := filepath.Dir(gitDir)
+	name := fmt.Sprintf("file-%d.txt", time.Now().UnixNano())
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(msg+"\n"), 0o644); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+	gitAt(t, dir, "add", name)
+	gitAt(t, dir, "commit", "-q", "-m", msg)
+}
+
+// recorder is the test emit callback: it counts refreshes and keeps the
+// windows, guarded because Run emits from its own goroutine.
+type recorder struct {
+	mu      sync.Mutex
+	windows []log.Window
+}
+
+func (r *recorder) emit(w log.Window) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.windows = append(r.windows, w)
+	return nil
+}
+
+func (r *recorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.windows)
+}
+
+func (r *recorder) window(i int) log.Window {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.windows[i]
+}
+
+// waitCount polls until n windows have been emitted or the deadline passes.
+// Polling in a test is fine; polling in the follower is what the design
+// forbids.
+func (r *recorder) waitCount(t *testing.T, n int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if r.count() >= n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("waited %v for %d emitted windows, got %d", timeout, n, r.count())
+}
+
+func newFollower(t *testing.T, gitDir string) (*Follower, *recorder) {
+	t.Helper()
+	rec := &recorder{}
+	f, err := New(gitDir, Options{Limit: 20}, rec.emit)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f, rec
+}
+
+// timerArmed reports whether the debounce timer is currently running, then
+// leaves it stopped and drained: Reset arms the timer as a side effect, so the
+// probe restores the state it found.
+func timerArmed(f *Follower) bool {
+	armed := f.timer.Reset(debounceWindow)
+	f.timer.Stop()
+	return armed
+}
+
+func TestDebounceCoalescesABurstIntoExactlyOneFire(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+
+	// One empty commit was measured at roughly forty raw kernel events: the
+	// debounce must collapse any burst into a single armed window.
+	var lastEvent time.Time
+	for i := 0; i < 40; i++ {
+		if err := f.onEvent(fsnotify.Event{Name: filepath.Join(gitDir, "index"), Op: fsnotify.Write}); err != nil {
+			t.Fatalf("onEvent: %v", err)
+		}
+		lastEvent = time.Now()
+	}
+
+	select {
+	case <-f.timer.C:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the debounce timer never fired for a burst of 40 events")
+	}
+	if elapsed := time.Since(lastEvent); elapsed < debounceWindow/2 {
+		t.Errorf("the timer fired %v after the last event, want at least %v: the window did not cover the burst",
+			elapsed, debounceWindow/2)
+	}
+
+	// A timer cannot fire twice for one armed window: a re-fire here would mean
+	// something periodic, which the zero-polling invariant forbids.
+	select {
+	case <-f.timer.C:
+		t.Error("the debounce timer fired a second time without any further event")
+	case <-time.After(2 * debounceWindow):
+	}
+}
+
+func TestDebounceResetsOnEachEvent(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+
+	name := filepath.Join(gitDir, "index")
+	if err := f.onEvent(fsnotify.Event{Name: name, Op: fsnotify.Write}); err != nil {
+		t.Fatalf("first onEvent: %v", err)
+	}
+	time.Sleep(80 * time.Millisecond) // less than the window: it must not have fired
+	if err := f.onEvent(fsnotify.Event{Name: name, Op: fsnotify.Write}); err != nil {
+		t.Fatalf("second onEvent: %v", err)
+	}
+	lastEvent := time.Now()
+
+	select {
+	case <-f.timer.C:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the debounce timer never fired after the second event")
+	}
+	// Without a reset the fire would have happened debounceWindow after the
+	// FIRST event, i.e. only ~20 ms after the second.
+	if elapsed := time.Since(lastEvent); elapsed < debounceWindow/2 {
+		t.Errorf("the timer fired %v after the second event, want at least %v: the second event must restart the window",
+			elapsed, debounceWindow/2)
+	}
+}
+
+func TestDebounceIgnoresChmodEvents(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+
+	name := filepath.Join(gitDir, "index")
+
+	// Chmod (kqueue NOTE_ATTRIB) storms come from Spotlight, backup and
+	// anti-virus software; they must not arm the timer.
+	if err := f.onEvent(fsnotify.Event{Name: name, Op: fsnotify.Chmod}); err != nil {
+		t.Fatalf("onEvent(Chmod): %v", err)
+	}
+	if timerArmed(f) {
+		t.Error("a Chmod event armed the debounce timer")
+	}
+
+	// Positive control in the same test: a Write event does arm it, so the
+	// assertion above cannot pass because events are ignored wholesale.
+	if err := f.onEvent(fsnotify.Event{Name: name, Op: fsnotify.Write}); err != nil {
+		t.Fatalf("onEvent(Write): %v", err)
+	}
+	if !timerArmed(f) {
+		t.Error("a Write event did not arm the debounce timer")
+	}
+}
+
+func TestGateInitialWindowIsEmittedExactlyOnce(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- f.Run(ctx) }()
+
+	rec.waitCount(t, 1, 5*time.Second)
+
+	// Nothing has happened in the repository: the follower must stay silent.
+	// A ticker or a safety-net tick would emit again here.
+	time.Sleep(3 * debounceWindow)
+	if got := rec.count(); got != 1 {
+		t.Errorf("emitted %d windows while idle, want 1: nothing may fire without a filesystem event", got)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after its context was cancelled")
+	}
+	if got := rec.count(); got != 1 {
+		t.Errorf("emitted %d windows in total, want 1", got)
+	}
+}
+
+func TestGateEmitsOnceOnFingerprintChange(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	// The loop is not started: the gate is driven directly, so the assertion is
+	// about the gate and not about event delivery.
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick before any change: %v", err)
+	}
+	if got := rec.count(); got != 0 {
+		t.Fatalf("onTick emitted %d windows without a repository change, want 0", got)
+	}
+
+	commit(t, gitDir, "second")
+
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick after a commit: %v", err)
+	}
+	if got := rec.count(); got != 1 {
+		t.Fatalf("onTick after a commit emitted %d windows, want exactly 1", got)
+	}
+	if f.lastFP == "" {
+		t.Error("the gate did not store the fingerprint of the state it emitted")
+	}
+}
+
+func TestGateFingerprintErrorTerminatesTheFollower(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	if err := os.Remove(filepath.Join(gitDir, "HEAD")); err != nil {
+		t.Fatalf("remove HEAD: %v", err)
+	}
+
+	err := f.onTick(ctx)
+	if err == nil {
+		t.Fatal("onTick returned nil while the repository state could not be read")
+	}
+	var fe *Error
+	if !errors.As(err, &fe) {
+		t.Fatalf("onTick error is not the typed follow error: %T %v", err, err)
+	}
+	if fe.Op != "fingerprint" {
+		t.Errorf("typed error op = %q, want %q", fe.Op, "fingerprint")
+	}
+}
+
+func TestGateRunTerminatesOnFingerprintError(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f.Run(ctx) }()
+	rec.waitCount(t, 1, 5*time.Second)
+
+	// Break the repository read, then give the watcher something to react to:
+	// the Create event in the git dir arms the debounce, and the tick that
+	// follows cannot compute a fingerprint.
+	if err := os.Remove(filepath.Join(gitDir, "HEAD")); err != nil {
+		t.Fatalf("remove HEAD: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "efx-next-trigger"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write trigger: %v", err)
+	}
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Run returned nil after the repository state became unreadable")
+		}
+		var fe *Error
+		if !errors.As(err, &fe) {
+			t.Fatalf("Run error is not the typed follow error: %T %v", err, err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the follower did not terminate after the repository state became unreadable")
+	}
+}
+
+func TestNoEmitWhenUnchanged(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	commit(t, gitDir, "change")
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick after a commit: %v", err)
+	}
+	if got := rec.count(); got != 1 {
+		t.Fatalf("a changed fingerprint emitted %d windows, want 1", got)
+	}
+
+	// Adjacency (EDGE-ABSENT / ROBUST-04): a repository state that differs only
+	// in mtimes and lock-file existence is equal, not merely touching.
+	now := time.Now()
+	if err := os.Chtimes(gitDir, now, now); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	lock := filepath.Join(gitDir, "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatalf("write lock: %v", err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatalf("remove lock: %v", err)
+	}
+
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick with an unchanged fingerprint: %v", err)
+	}
+	if got := rec.count(); got != 1 {
+		t.Errorf("an unchanged fingerprint emitted %d windows in total, want 1: mtime churn must not refresh", got)
+	}
+}
+
+func TestFingerprintGCIsInvariant(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	// A tag gives gc something to pack: gc deletes every loose ref and moves it
+	// into packed-refs, which must be invisible to the fingerprint.
+	gitAt(t, filepath.Dir(gitDir), "tag", "v1")
+
+	before, err := f.fingerprint(ctx)
+	if err != nil {
+		t.Fatalf("fingerprint before gc: %v", err)
+	}
+	if len(before) != 64 {
+		t.Fatalf("fingerprint = %q, want 64 hex characters", before)
+	}
+
+	gitAt(t, filepath.Dir(gitDir), "gc", "--prune=now")
+	if _, err := os.Stat(filepath.Join(gitDir, "packed-refs")); err != nil {
+		t.Fatalf("fixture assumption broken: gc did not create packed-refs: %v", err)
+	}
+
+	after, err := f.fingerprint(ctx)
+	if err != nil {
+		t.Fatalf("fingerprint after gc: %v", err)
+	}
+	if before != after {
+		t.Errorf("the fingerprint moved across git gc --prune=now:\n before %s\n after  %s", before, after)
+	}
+}
+
+func TestFingerprintGCProducesZeroRefreshesWhileTheFollowerSurvives(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	gitAt(t, filepath.Dir(gitDir), "tag", "v1")
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick after a tag: %v", err)
+	}
+	if got := rec.count(); got != 1 {
+		t.Fatalf("tag creation emitted %d windows, want 1", got)
+	}
+
+	gitAt(t, filepath.Dir(gitDir), "gc", "--prune=now")
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick after gc: %v", err)
+	}
+	if got := rec.count(); got != 1 {
+		t.Fatalf("git gc emitted a refresh: %d windows in total, want 1", got)
+	}
+
+	// gc must not kill the follower: the next real change is still observed.
+	commit(t, gitDir, "after gc")
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick after a commit following gc: %v", err)
+	}
+	if got := rec.count(); got != 2 {
+		t.Errorf("the follower stopped observing after gc: %d windows in total, want 2", got)
+	}
+}
+
+func TestHealthOnRemoveResubscribesWithoutBlindRefresh(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+	heads := filepath.Join(gitDir, "refs", "heads")
+
+	// Simulate the kernel dropping the registration, which is what fsnotify
+	// does silently after an external recreation of a watched directory.
+	if err := f.watcher.Remove(heads); err != nil {
+		t.Fatalf("Remove(%s): %v", heads, err)
+	}
+	if err := f.watcher.Health(); err == nil {
+		t.Fatal("fixture assumption broken: the watch registration was not lost")
+	}
+
+	if err := f.onEvent(fsnotify.Event{Name: heads, Op: fsnotify.Remove}); err != nil {
+		t.Fatalf("onEvent(Remove) must transparently re-add a lost directory: %v", err)
+	}
+	if err := f.watcher.Health(); err != nil {
+		t.Errorf("the lost watch was not restored: %v", err)
+	}
+	if timerArmed(f) {
+		t.Error("a Remove event on a registered directory armed a blind refresh")
+	}
+}
+
+func TestHealthOnRemoveUnrestorableDirectoryIsWatcherDeath(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+	heads := filepath.Join(gitDir, "refs", "heads")
+
+	if err := f.watcher.Remove(heads); err != nil {
+		t.Fatalf("Remove(%s): %v", heads, err)
+	}
+	if err := os.RemoveAll(heads); err != nil {
+		t.Fatalf("remove %s: %v", heads, err)
+	}
+
+	err := f.onEvent(fsnotify.Event{Name: heads, Op: fsnotify.Rename})
+	if err == nil {
+		t.Fatal("onEvent returned nil for a registered directory that cannot be re-added")
+	}
+	var fe *Error
+	if !errors.As(err, &fe) {
+		t.Fatalf("onEvent error is not the typed follow error: %T %v", err, err)
+	}
+	if !errors.Is(err, ErrWatcherDeath) {
+		t.Errorf("onEvent error does not carry ErrWatcherDeath: %v", err)
+	}
+}
