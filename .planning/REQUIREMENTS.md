@@ -16,7 +16,7 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 ### LOG
 
 - [ ] **LOG-01**: Log view renders the repository's commit graph on launch from a bounded first window (never loads full history)
-- [ ] **LOG-02**: Log refreshes automatically within ~1 s of a new commit, checkout, or branch change — zero polling, exactly one redraw per change, ~0 idle CPU
+- [x] **LOG-02**: Log refreshes automatically within ~1 s of a new commit, checkout, or branch change — zero polling, exactly one redraw per change, ~0 idle CPU
 - [ ] **LOG-03**: User can scroll back through the full history beyond the initial window (incremental paging)
 - [ ] **LOG-04**: User can navigate with a cursor: single steps, page/half-page jumps, `g`/`G`, and return-to-HEAD
 - [ ] **LOG-05**: User can scroll horizontally to read long commit lines; the commit graph and selection indicator stay pinned while only the line body pans
@@ -100,7 +100,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CLI-02 | Phase 1 | Gaps Found |
 | CLI-03 | Phase 1 | Gaps Found |
 | LOG-01 | Phase 1 | Gaps Found |
-| LOG-02 | Phase 1 | Gaps Found |
+| LOG-02 | Phase 1 | Complete |
 | LOG-03 | Phase 2 | Pending |
 | LOG-04 | Phase 2 | Pending |
 | LOG-05 | Phase 2 | Pending |
