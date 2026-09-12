@@ -170,4 +170,4 @@ Phase 1's headless foundation is complete: the bounded read path, windowing, pre
 
 - All 11 plan files exist at their recorded paths (7 created, 4 modified).
 - All 6 task commits exist in history: `926ddb4`, `f5d524a`, `1936114`, `a60bf19`, `5f25f72`, `25618c2`.
-- `actuals.commits` measured from the ledger, not narrated: `git rev-list --count 9f7c24174ca126c98a68118523220a3dc43c84a3..HEAD` = 6.
+- `actuals.commits` measured from the ledger, not narrated: `git rev-list --count 9f7c24174ca126c98a68118523220a3dc43c84a3..HEAD` = 6 at SUMMARY write time, over the six task commits only. The plan's metadata commit (`docs(01-02): complete…`) is deliberately excluded by that measurement window, so a later re-measurement over the same base returns 7, not 6 — the one extra commit is the metadata commit itself.
