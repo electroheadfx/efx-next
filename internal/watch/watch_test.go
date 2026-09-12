@@ -470,6 +470,164 @@ func TestUnsafeWatchPathRejectsForbiddenAndOutsidePaths(t *testing.T) {
 	}
 }
 
+// TestNamespaceDirGuard pins the single structural guard on repository-derived
+// watch paths (T-04-01): only a real directory beneath refs/ or logs/ inside
+// the git directory may be handed to WatchDir. The guard deliberately does not
+// consult Set.Namespaces — its whole job is to admit a directory that was
+// created after Build ran.
+func TestNamespaceDirGuard(t *testing.T) {
+	gitDir := initRepo(t)
+	writeFiles(t, filepath.Join(gitDir, relRefsHeads, "feature"), "two")
+	writeFiles(t, filepath.Join(gitDir, relRefsTags, "rel"), "v1")
+	mkdirAll(t, filepath.Join(gitDir, "logs", "refs", "heads", "feature"))
+	mkdirAll(t, filepath.Join(gitDir, "objects", "ab"))
+	mkdirAll(t, filepath.Join(gitDir, "hooks"))
+	mkdirAll(t, filepath.Join(gitDir, "info"))
+	mkdirAll(t, filepath.Join(gitDir, "worktrees", "wt"))
+
+	set, err := Build(gitDir)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{filepath.Join(gitDir, relRefsHeads, "feature"), true},
+		{filepath.Join(gitDir, relRefsTags, "rel"), true},
+		{filepath.Join(gitDir, "logs", "refs", "heads", "feature"), true},
+		{filepath.Join(gitDir, relRefsHeads, "feature", "two"), false}, // a ref file
+		{filepath.Join(gitDir, "objects", "ab"), false},
+		{filepath.Join(gitDir, "hooks"), false},
+		{filepath.Join(gitDir, "info"), false},
+		{filepath.Join(gitDir, "worktrees", "wt"), false},
+		{"/etc", false},
+		{filepath.Join(gitDir, "refs", "..", "objects", "ab"), false}, // escape spelling
+	} {
+		if got := set.NamespaceDir(tc.path); got != tc.want {
+			t.Errorf("NamespaceDir(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
+
+// TestWatchDirExtendsCoverage is the runtime half of the LOG-02 fix: a
+// namespace directory created after registration becomes observable only
+// because WatchDir adds it explicitly.
+func TestWatchDirExtendsCoverage(t *testing.T) {
+	gitDir := initRepo(t)
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	// The namespace does not exist at registration time — the case a Create
+	// event announces — so WatchDir is the only way it can become covered.
+	hot := filepath.Join(gitDir, relRefsHeads, "hot")
+	mkdirAll(t, hot)
+	if err := w.WatchDir(hot); err != nil {
+		t.Fatalf("WatchDir(%s): %v", hot, err)
+	}
+	drainEvents(w)
+
+	writeFiles(t, hot, "again")
+	if !waitEventFor(t, w, filepath.Join(hot, "again"), time.Second) {
+		t.Errorf("no event within 1s for a ref written inside a namespace covered by WatchDir: %s", hot)
+	}
+}
+
+func TestWatchDirRefusesNonNamespacePaths(t *testing.T) {
+	gitDir := initRepo(t)
+	// The refused trees must exist on disk: a path that is already gone is a
+	// benign race (TestWatchDirOnVanishedPathIsNotAnError), so existence is
+	// what makes this a structural refusal rather than a vanished path.
+	writeFiles(t, filepath.Join(gitDir, "objects", "ab"), "cdef")
+
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	for _, refused := range []string{
+		filepath.Join(gitDir, "objects", "ab"),
+		filepath.Join(gitDir, "hooks"),
+		"/etc",
+	} {
+		err := w.WatchDir(refused)
+		if err == nil {
+			t.Errorf("WatchDir(%q) returned nil, want a typed refusal", refused)
+			continue
+		}
+		var we *Error
+		if !errors.As(err, &we) {
+			t.Errorf("WatchDir(%q) error is not the typed watch error: %T %v", refused, err, err)
+			continue
+		}
+		if we.Path != refused {
+			t.Errorf("WatchDir(%q) refusal names %q, want %q", refused, we.Path, refused)
+		}
+	}
+
+	// Nothing was added: a write inside the refused tree stays invisible.
+	drainEvents(w)
+	writeFiles(t, filepath.Join(gitDir, "objects", "ab"), "ef01")
+	if waitEventFor(t, w, filepath.Join(gitDir, "objects", "ab", "ef01"), 300*time.Millisecond) {
+		t.Error("an event arrived for a write inside objects/: the descriptor bomb must never be watched")
+	}
+}
+
+func TestWatchDirOnVanishedPathIsNotAnError(t *testing.T) {
+	gitDir := initRepo(t)
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	// A Create event naming a directory can be delivered after that directory
+	// has already been removed. There is nothing left to cover, so the race is
+	// benign rather than watcher death.
+	if err := w.WatchDir(filepath.Join(gitDir, relRefsHeads, "gone")); err != nil {
+		t.Errorf("WatchDir on a directory that no longer exists = %v, want nil", err)
+	}
+}
+
+func TestWatchDirIsIdempotent(t *testing.T) {
+	gitDir := initRepo(t)
+	w, err := New(gitDir)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+
+	hot := filepath.Join(gitDir, relRefsHeads, "hot")
+	mkdirAll(t, hot)
+	for i := 0; i < 2; i++ {
+		if err := w.WatchDir(hot); err != nil {
+			t.Fatalf("WatchDir call %d on the same directory: %v", i+1, err)
+		}
+	}
+	count := 0
+	for _, p := range w.WatchList() {
+		if p == hot {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("WatchList contains %s %d times, want exactly once: %v", hot, count, w.WatchList())
+	}
+}
+
 func TestClassifyAddErrorFlagsDescriptorExhaustion(t *testing.T) {
 	for _, errno := range []error{syscall.EMFILE, syscall.ENOSPC} {
 		err := classifyAddError("/g/refs/tags", errno)
