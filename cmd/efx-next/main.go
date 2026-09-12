@@ -21,12 +21,13 @@ import (
 // defaultLimit is the size of the bounded first window (D-08).
 const defaultLimit = 100
 
-// Exit codes: 0 success, 1 runtime failure (outside a repository, git error),
-// 2 usage error (unknown flag, negative window value).
+// Exit codes. The published contract is deliberately two-valued so a script
+// can branch on a single condition (01-03 decision lock): 0 is success,
+// including the empty-repository case; 1 is every rejected flag, unknown
+// invocation, outside-a-repository run and runtime failure.
 const (
 	exitOK      = 0
 	exitFailure = 1
-	exitUsage   = 2
 )
 
 func main() {
@@ -36,14 +37,14 @@ func main() {
 func run(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: efx-next log [--json] [--limit N] [--skip M]")
-		return exitUsage
+		return exitFailure
 	}
 	switch args[0] {
 	case "log":
 		return runLog(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "efx-next: unknown command %q\n", args[0])
-		return exitUsage
+		return exitFailure
 	}
 }
 
@@ -56,13 +57,17 @@ func runLog(args []string) int {
 	followMode := fs.Bool("follow", false, "stream refreshes as they happen")
 	colorMode := fs.String("color", "auto", "colour output: auto, always or never")
 	if err := fs.Parse(args); err != nil {
-		return exitUsage
+		// The flag package already names the offending flag on stderr; the
+		// contract only fixes the exit code (decision lock).
+		return exitFailure
 	}
-	// Validated before any argv is constructed, so a user value can never
-	// reach git as a flag (T-01-03).
-	if *limit < 0 || *skip < 0 {
-		fmt.Fprintln(os.Stderr, "efx-next: --limit and --skip must be non-negative")
-		return exitUsage
+	// Validated on the parsed integers, before any argv is constructed and
+	// before any git process is spawned, so a user value can never reach git
+	// as a flag (T-01-03, T-03-03). A limit below 1 is rejected rather than
+	// silently treated as unlimited.
+	if *limit < 1 || *skip < 0 {
+		fmt.Fprintln(os.Stderr, "efx-next: --limit must be at least 1 and --skip must be at least 0")
+		return exitFailure
 	}
 
 	// The colour profile is resolved exactly once per invocation and passed
