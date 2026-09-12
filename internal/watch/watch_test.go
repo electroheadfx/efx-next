@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"syscall"
@@ -17,19 +18,76 @@ import (
 // actually creates, so mocking git would only test the mock.
 func initRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	cmd := exec.Command("git", "init", "-q", "-b", "main", dir)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	dir := canonicalPath(t, t.TempDir())
+	if out, err := exec.Command("git", "init", "-q", "-b", "main", dir).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
 	return filepath.Join(dir, ".git")
+}
+
+// canonicalPath resolves the symlinks in a temporary path: t.TempDir() spells
+// /var/... on darwin while git answers with the realpath /private/var/..., and
+// Build canonicalises every root to the realpath.
+func canonicalPath(t *testing.T, p string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%s): %v", p, err)
+	}
+	return resolved
+}
+
+// gitCmd runs one git command in dir and fails the test on a non-zero exit.
+func gitCmd(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v in %s: %v: %s", args, dir, err, out)
+	}
+}
+
+// gitOutput runs one git command in dir and returns its trimmed stdout.
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v: %s", args, dir, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// initWorktreeRepo creates a repository with one commit plus two linked
+// worktrees on their own branches, and returns the canonical common git dir and
+// the first worktree's own git dir: the two roots a follower started in that
+// worktree resolves. The second worktree exists to pin that a SIBLING worktree,
+// which sits under the common root's forbidden worktrees/ directory, is never
+// covered.
+func initWorktreeRepo(t *testing.T) (common, wtGitDir string) {
+	t.Helper()
+	dir := canonicalPath(t, t.TempDir())
+	gitCmd(t, dir, "init", "-q", "-b", "main")
+	gitCmd(t, dir, "config", "user.email", "watch@example.com")
+	gitCmd(t, dir, "config", "user.name", "Watcher")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	gitCmd(t, dir, "add", "README.md")
+	gitCmd(t, dir, "commit", "-q", "-m", "initial")
+
+	wt := filepath.Join(canonicalPath(t, t.TempDir()), "wt")
+	gitCmd(t, dir, "worktree", "add", "-q", "-b", "wtbranch", wt)
+	sibling := filepath.Join(canonicalPath(t, t.TempDir()), "sibling")
+	gitCmd(t, dir, "worktree", "add", "-q", "-b", "siblingbranch", sibling)
+
+	wtGitDir = canonicalPath(t, gitOutput(t, wt, "rev-parse", "--absolute-git-dir"))
+	common = canonicalPath(t, gitOutput(t, wt, "rev-parse", "--git-common-dir"))
+	return common, wtGitDir
 }
 
 // fakeGitDir returns a .git-shaped directory containing only the named
 // subdirectories, so exotic layouts can be exercised without git.
 func fakeGitDir(t *testing.T, dirs ...string) string {
 	t.Helper()
-	gitDir := filepath.Join(t.TempDir(), ".git")
+	gitDir := filepath.Join(canonicalPath(t, t.TempDir()), ".git")
 	mkdirAll(t, gitDir)
 	for _, d := range dirs {
 		mkdirAll(t, filepath.Join(gitDir, d))
@@ -115,7 +173,7 @@ func TestNamespaceCoverageAtRegistration(t *testing.T) {
 	covered := filepath.Join(gitDir, relRefsHeads, "feature")
 	writeFiles(t, covered, "one")
 
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -153,12 +211,12 @@ const (
 
 func TestBuildFreshRepository(t *testing.T) {
 	gitDir := initRepo(t)
-	set, err := Build(gitDir)
+	set, err := Build(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if set.GitDir != gitDir {
-		t.Errorf("GitDir = %q, want %q", set.GitDir, gitDir)
+	if set.Roots.GitDir != gitDir {
+		t.Errorf("Roots.GitDir = %q, want %q", set.Roots.GitDir, gitDir)
 	}
 	for _, want := range []string{gitDir, filepath.Join(gitDir, relRefs), filepath.Join(gitDir, relRefsHeads)} {
 		if !hasPath(set.Required, want) {
@@ -170,6 +228,83 @@ func TestBuildFreshRepository(t *testing.T) {
 	}
 }
 
+// TestBuildRootsFoldWhenCommonDirMatchesGitDir pins ordinary-checkout
+// equivalence: spelling the common dir out when it names the same directory as
+// the git dir must produce the identical watch set, with no path duplicated —
+// the shape every non-worktree repository had before the two-root change.
+func TestBuildRootsFoldWhenCommonDirMatchesGitDir(t *testing.T) {
+	gitDir := initRepo(t)
+	one, err := Build(Roots{GitDir: gitDir})
+	if err != nil {
+		t.Fatalf("Build(single-root spelling): %v", err)
+	}
+	two, err := Build(Roots{GitDir: gitDir, CommonDir: gitDir})
+	if err != nil {
+		t.Fatalf("Build(folded two-root spelling): %v", err)
+	}
+
+	for _, list := range []struct {
+		name     string
+		one, two []string
+	}{
+		{name: "Required", one: one.Required, two: two.Required},
+		{name: "Optional", one: one.Optional, two: two.Optional},
+		{name: "Namespaces", one: one.Namespaces, two: two.Namespaces},
+	} {
+		if !reflect.DeepEqual(list.one, list.two) {
+			t.Errorf("%s differs between the one- and two-spelling forms:\n one: %v\n two: %v",
+				list.name, list.one, list.two)
+		}
+		counts := make(map[string]int, len(list.one))
+		for _, p := range list.one {
+			counts[p]++
+		}
+		for p, n := range counts {
+			if n != 1 {
+				t.Errorf("%s contains %s %d times: a folded root must not watch one directory twice", list.name, p, n)
+			}
+		}
+	}
+	if one.ProjectedDescriptors != two.ProjectedDescriptors {
+		t.Errorf("ProjectedDescriptors differ: %d (one root) vs %d (folded roots)",
+			one.ProjectedDescriptors, two.ProjectedDescriptors)
+	}
+}
+
+// TestBuildRecordsBothRoots pins the linked-worktree derivation: the shared ref
+// trees are reached through the COMMON root (the worktree's own refs/ is
+// empty), so both roots must be declared — and the forbidden worktrees/
+// directory must still not leak into the set.
+func TestBuildRecordsBothRoots(t *testing.T) {
+	common, wtGitDir := initWorktreeRepo(t)
+	set, err := Build(Roots{GitDir: wtGitDir, CommonDir: common})
+	if err != nil {
+		t.Fatalf("Build over a linked worktree: %v", err)
+	}
+	for _, want := range []string{wtGitDir, common, filepath.Join(common, relRefsHeads)} {
+		if !hasPath(set.Required, want) {
+			t.Errorf("Required is missing %s: %v", want, set.Required)
+		}
+	}
+	// The per-worktree root itself sits inside <common>/worktrees/, so paths at
+	// or under it are expected — they are admitted through the declared root,
+	// never discovered — while any OTHER path under worktrees/ (a sibling
+	// worktree, say) must stay out of the set (T-05-01).
+	worktrees := filepath.Join(common, "worktrees")
+	sibling := filepath.Join(worktrees, "sibling")
+	for _, p := range allPaths(set) {
+		if p == wtGitDir || strings.HasPrefix(p, wtGitDir+string(os.PathSeparator)) {
+			continue
+		}
+		if p == worktrees || strings.HasPrefix(p, worktrees+string(os.PathSeparator)) {
+			t.Errorf("watch path %s is under the forbidden worktrees/ tree and outside this worktree's root", p)
+		}
+		if p == sibling || strings.HasPrefix(p, sibling+string(os.PathSeparator)) {
+			t.Errorf("watch path %s belongs to a sibling worktree", p)
+		}
+	}
+}
+
 func TestBuildNeverReturnsForbiddenOrOutsidePaths(t *testing.T) {
 	gitDir := initRepo(t)
 	// Populate the directories that must never enter the set, plus the
@@ -178,7 +313,7 @@ func TestBuildNeverReturnsForbiddenOrOutsidePaths(t *testing.T) {
 	writeFiles(t, filepath.Join(gitDir, relRefsTags), "v1")
 	writeFiles(t, filepath.Join(gitDir, relRefsRem, "origin"), "main")
 
-	set, err := Build(gitDir)
+	set, err := Build(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -206,7 +341,7 @@ func TestBuildDiagnosticWhenRequiredRefDirectoryIsAbsent(t *testing.T) {
 	// A bare .git directory with neither refs/ nor refs/heads/ stands in for an
 	// exotic ref backend: Build must report, not crash.
 	gitDir := fakeGitDir(t)
-	set, err := Build(gitDir)
+	set, err := Build(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("Build must not fail when a required ref directory is absent: %v", err)
 	}
@@ -228,7 +363,7 @@ func TestBuildRecordsProjectedDescriptorCount(t *testing.T) {
 	writeFiles(t, filepath.Join(gitDir, relRefsTags), "v1", "v2", "v3")
 	writeFiles(t, filepath.Join(gitDir, relRefsRem), "origin", "upstream")
 
-	set, err := Build(gitDir)
+	set, err := Build(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -242,7 +377,7 @@ func TestBuildRecordsNamespaceDirectories(t *testing.T) {
 	namespace := filepath.Join(gitDir, relRefsHeads, "feature")
 	writeFiles(t, namespace, "one")
 
-	set, err := Build(gitDir)
+	set, err := Build(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -284,7 +419,7 @@ func TestNamespaceDepthBound(t *testing.T) {
 	truncated := filepath.Join(deep, "h")
 	mkdirAll(t, truncated)
 
-	set, err := Build(gitDir)
+	set, err := Build(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("Build must truncate a deep namespace, not fail: %v", err)
 	}
@@ -310,7 +445,7 @@ func TestRegisterSkipsAbsentOptionalPaths(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(gitDir, relRefsRem)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fixture assumption broken: %s exists after git init", relRefsRem)
 	}
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -335,7 +470,7 @@ func TestRegisterSkipsAbsentOptionalPaths(t *testing.T) {
 
 func TestWatchListContainsOnlyDirectories(t *testing.T) {
 	gitDir := initRepo(t)
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -362,7 +497,7 @@ func TestWatchListContainsOnlyDirectories(t *testing.T) {
 func TestRegisterTypedErrorNamesThePath(t *testing.T) {
 	gitDir := initRepo(t)
 	heads := filepath.Join(gitDir, relRefsHeads)
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -387,7 +522,7 @@ func TestRegisterTypedErrorNamesThePath(t *testing.T) {
 func TestHealthDetectsLostWatchAndReAddRestoresIt(t *testing.T) {
 	gitDir := initRepo(t)
 	heads := filepath.Join(gitDir, relRefsHeads)
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -428,7 +563,7 @@ func TestHealthDetectsLostWatchAndReAddRestoresIt(t *testing.T) {
 func TestReAddNonexistentPathReturnsTypedError(t *testing.T) {
 	gitDir := initRepo(t)
 	missing := filepath.Join(gitDir, relRefsRem) // absent after git init
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -464,7 +599,7 @@ func TestUnsafeWatchPathRejectsForbiddenAndOutsidePaths(t *testing.T) {
 		{"/repo/.gitignore", "outside the git directory"},
 		{"/etc", "outside the git directory"},
 	} {
-		if got := unsafeWatchPath(gitDir, tc.path); got != tc.want {
+		if got := unsafeWatchPath(Roots{GitDir: gitDir}, tc.path); got != tc.want {
 			t.Errorf("unsafeWatchPath(%q) = %q, want %q", tc.path, got, tc.want)
 		}
 	}
@@ -485,7 +620,7 @@ func TestNamespaceDirGuard(t *testing.T) {
 	mkdirAll(t, filepath.Join(gitDir, "info"))
 	mkdirAll(t, filepath.Join(gitDir, "worktrees", "wt"))
 
-	set, err := Build(gitDir)
+	set, err := Build(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -515,7 +650,7 @@ func TestNamespaceDirGuard(t *testing.T) {
 // because WatchDir adds it explicitly.
 func TestWatchDirExtendsCoverage(t *testing.T) {
 	gitDir := initRepo(t)
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -546,7 +681,7 @@ func TestWatchDirRefusesNonNamespacePaths(t *testing.T) {
 	// what makes this a structural refusal rather than a vanished path.
 	writeFiles(t, filepath.Join(gitDir, "objects", "ab"), "cdef")
 
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -585,7 +720,7 @@ func TestWatchDirRefusesNonNamespacePaths(t *testing.T) {
 
 func TestWatchDirOnVanishedPathIsNotAnError(t *testing.T) {
 	gitDir := initRepo(t)
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -604,7 +739,7 @@ func TestWatchDirOnVanishedPathIsNotAnError(t *testing.T) {
 
 func TestWatchDirIsIdempotent(t *testing.T) {
 	gitDir := initRepo(t)
-	w, err := New(gitDir)
+	w, err := New(Roots{GitDir: gitDir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

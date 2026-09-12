@@ -15,7 +15,20 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/lmarques/efx-next/internal/log"
+	"github.com/lmarques/efx-next/internal/watch"
 )
+
+// canonical resolves the symlinks in a temporary path: t.TempDir() spells
+// /var/... on darwin while git answers with the realpath /private/var/..., and
+// the watch set canonicalises every root to the realpath.
+func canonical(t *testing.T, p string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%s): %v", p, err)
+	}
+	return resolved
+}
 
 // initRepo creates a throwaway repository with one commit and returns its
 // absolute git directory. Real git is used on purpose: the follower's whole
@@ -23,7 +36,7 @@ import (
 // the mock.
 func initRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := canonical(t, t.TempDir())
 	gitAt(t, dir, "init", "-q", "-b", "main")
 	gitAt(t, dir, "config", "user.email", "follow@example.com")
 	gitAt(t, dir, "config", "user.name", "Follower")
@@ -104,7 +117,7 @@ func (r *recorder) waitCount(t *testing.T, n int, timeout time.Duration) {
 func newFollower(t *testing.T, gitDir string) (*Follower, *recorder) {
 	t.Helper()
 	rec := &recorder{}
-	f, err := New(gitDir, Options{Limit: 20}, rec.emit)
+	f, err := New(watch.Roots{GitDir: gitDir}, Options{Limit: 20}, rec.emit)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

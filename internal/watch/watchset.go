@@ -39,6 +39,68 @@ var namespaceRoots = []string{"refs", "logs"}
 // room to spare.
 const maxNamespaceDepth = 8
 
+// Roots are the directories the bounded watch set is derived from: the git
+// directory git resolved for the process working directory
+// (`git rev-parse --absolute-git-dir`), and the shared directory that holds the
+// refs (`git rev-parse --git-common-dir`).
+//
+// In an ordinary checkout the two name the same directory. Inside a linked
+// worktree they are distinct: GitDir is <main>/.git/worktrees/<name> — whose
+// refs/ is empty — while CommonDir is its ancestor <main>/.git, where every ref
+// the worktree creates is actually written. An empty CommonDir is the
+// documented single-root spelling and folds onto GitDir.
+type Roots struct {
+	GitDir    string
+	CommonDir string
+}
+
+// dirs returns the canonical root list: trimmed, absolutised, cleaned and
+// symlink-resolved, deduped, and sorted so every derived list is deterministic.
+//
+// EvalSymlinks is load-bearing on macOS: `git rev-parse --absolute-git-dir`
+// answers with the realpath (/private/var/...) while filepath.Abs of
+// `--git-common-dir` answers with the path as spelled (/var/...), so the two
+// spellings of one directory would otherwise be treated as two roots and
+// watched twice. A path that cannot be resolved keeps its cleaned spelling and
+// is rejected loudly by Build's os.Stat instead of being dropped here.
+func (r Roots) dirs() []string {
+	var out []string
+	seen := make(map[string]struct{}, 2)
+	for _, raw := range []string{r.GitDir, r.CommonDir} {
+		p := canonicalRoot(raw)
+		if p == "" {
+			continue
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// canonicalRoot resolves one root spelling to the canonical path every derived
+// literal is built from. It never fails: a path that cannot be made absolute or
+// resolved keeps its cleaned spelling, so the caller's os.Stat produces the
+// loud error naming it rather than a silently dropped root.
+func canonicalRoot(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = p
+	}
+	p = filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return p
+}
+
 // Set is the bounded watch set: exactly the git-internal directories that git
 // actually mutates for ref/HEAD changes, and nothing else.
 //
@@ -48,11 +110,12 @@ const maxNamespaceDepth = 8
 // for good, and a file watch on HEAD never fires on a plain commit at all
 // because HEAD's content does not change when committing (Anti-Pattern 1).
 type Set struct {
-	// GitDir is the absolute git directory every entry is derived from. It is
-	// the only path component taken from outside this file, and it comes from
-	// `git rev-parse --absolute-git-dir` — never from ref-name data, so a
-	// crafted branch name cannot become a path-traversal vector (T-02-01).
-	GitDir string
+	// Roots are the canonical directories every entry is derived from. They are
+	// the only path components taken from outside this file, and they come from
+	// `git rev-parse` — never from ref-name data, so a crafted branch name
+	// cannot become a path-traversal vector (T-02-01). CommonDir is empty when
+	// the two roots fold onto one directory.
+	Roots Roots
 	// Required entries must stay registered; losing one is a watcher-death
 	// event, not a degraded mode.
 	Required []string
@@ -96,15 +159,11 @@ type Set struct {
 //     discovered Namespaces list, because kqueue never enumerates a directory
 //     it discovers inside another watch.
 //   - `<gitDir>/logs` — reflog writes; redundant with refs/heads, cheap.
-func Build(gitDir string) (*Set, error) {
-	if strings.TrimSpace(gitDir) == "" {
-		return nil, &Error{Op: "build", Path: gitDir, Err: fmt.Errorf("empty git directory")}
+func Build(roots Roots) (*Set, error) {
+	if strings.TrimSpace(roots.GitDir) == "" {
+		return nil, &Error{Op: "build", Path: roots.GitDir, Err: fmt.Errorf("empty git directory")}
 	}
-	abs, err := filepath.Abs(gitDir)
-	if err != nil {
-		return nil, &Error{Op: "build", Path: gitDir, Err: err}
-	}
-	abs = filepath.Clean(abs)
+	abs := canonicalRoot(roots.GitDir)
 	info, err := os.Stat(abs)
 	if err != nil {
 		return nil, &Error{Op: "build", Path: abs, Err: err}
@@ -113,7 +172,7 @@ func Build(gitDir string) (*Set, error) {
 		return nil, &Error{Op: "build", Path: abs, Err: fmt.Errorf("not a directory")}
 	}
 
-	set := &Set{GitDir: abs, Required: []string{abs}}
+	set := &Set{Roots: Roots{GitDir: abs}, Required: []string{abs}}
 
 	// The required ref directories are asserted, not assumed. A missing one is
 	// reported and dropped from Required rather than failing startup: a crash
@@ -142,7 +201,7 @@ func Build(gitDir string) (*Set, error) {
 	// entries above are the entry points into those trees, not the leaves — a
 	// ref named feature/one lives one directory deeper, and kqueue will not
 	// report a write there unless the directory itself was added.
-	namespaces, nsDiagnostics := discoverNamespaces(abs, set.Required, set.Optional)
+	namespaces, nsDiagnostics := discoverNamespaces(set.Roots)
 	set.Namespaces = namespaces
 	set.Diagnostics = append(set.Diagnostics, nsDiagnostics...)
 
@@ -152,7 +211,7 @@ func Build(gitDir string) (*Set, error) {
 	// repository-derived, so asserting over it is what keeps the invariant
 	// meaningful for paths the filesystem proposes.
 	for _, p := range setPaths(set) {
-		if reason := unsafeWatchPath(abs, p); reason != "" {
+		if reason := unsafeWatchPath(set.Roots, p); reason != "" {
 			return nil, &Error{Op: "build", Path: p, Err: fmt.Errorf("refusing to watch: %s", reason)}
 		}
 	}
@@ -168,30 +227,44 @@ func setPaths(set *Set) []string {
 	return out
 }
 
+// rootLiterals are the fixed paths derived from one root: the root itself, its
+// ref entry points and its reflog tree. discoverNamespaces uses them to leave
+// the paths Build registers out of the namespace list while still descending
+// through them, because that is exactly where a namespace such as
+// refs/heads/feature lives.
+func rootLiterals(root string) []string {
+	return []string{
+		root,
+		filepath.Join(root, "refs"),
+		filepath.Join(root, "refs", "heads"),
+		filepath.Join(root, "refs", "tags"),
+		filepath.Join(root, "refs", "remotes"),
+		filepath.Join(root, "logs"),
+	}
+}
+
 // discoverNamespaces walks the namespace roots and returns every directory
 // found beneath them, sorted, together with one diagnostic for each directory
 // whose descent was truncated by maxNamespaceDepth.
 //
-// registered lists the paths the set registers separately (the fixed literals
-// in Build): they are not repeated in the result — refs/heads is an entry
-// point, not a namespace — but they are still descended through, because that
-// is exactly where a namespace such as refs/heads/feature lives. Symlinks are
-// never followed: os.ReadDir reports a symlink as a non-directory, so a link
-// out of the git directory cannot drag the watch set with it. Paths
+// The root's fixed literals are skipped rather than repeated — refs/heads is an
+// entry point, not a namespace — but they are still descended through, because
+// that is exactly where a namespace such as refs/heads/feature lives. Symlinks
+// are never followed: os.ReadDir reports a symlink as a non-directory, so a
+// link out of the git directory cannot drag the watch set with it. Paths
 // unsafeWatchPath rejects are skipped without being descended.
-func discoverNamespaces(gitDir string, registered ...[]string) (dirs []string, diagnostics []string) {
+func discoverNamespaces(roots Roots) (dirs []string, diagnostics []string) {
+	gitDir := canonicalRoot(roots.GitDir)
 	skip := make(map[string]struct{})
-	for _, list := range registered {
-		for _, p := range list {
-			skip[p] = struct{}{}
-		}
+	for _, p := range rootLiterals(gitDir) {
+		skip[p] = struct{}{}
 	}
 	for _, root := range namespaceRoots {
 		base := filepath.Join(gitDir, root)
 		if !isDir(base) {
 			continue
 		}
-		dirs = append(dirs, walkNamespaces(gitDir, base, 0, skip, &diagnostics)...)
+		dirs = append(dirs, walkNamespaces(roots, base, 0, skip, &diagnostics)...)
 	}
 	sort.Strings(dirs)
 	return dirs, diagnostics
@@ -199,7 +272,7 @@ func discoverNamespaces(gitDir string, registered ...[]string) (dirs []string, d
 
 // walkNamespaces recurses through one namespace root. depth counts the path
 // components below the root, so refs/heads/feature is depth 2 under refs.
-func walkNamespaces(gitDir, dir string, depth int, skip map[string]struct{}, diagnostics *[]string) []string {
+func walkNamespaces(roots Roots, dir string, depth int, skip map[string]struct{}, diagnostics *[]string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil // unreadable or vanished: nothing to cover, nothing to report
@@ -210,7 +283,7 @@ func walkNamespaces(gitDir, dir string, depth int, skip map[string]struct{}, dia
 			continue // ref files, and symlinks (never followed)
 		}
 		child := filepath.Join(dir, entry.Name())
-		if unsafeWatchPath(gitDir, child) != "" {
+		if unsafeWatchPath(roots, child) != "" {
 			continue
 		}
 		if depth+1 > maxNamespaceDepth {
@@ -222,14 +295,16 @@ func walkNamespaces(gitDir, dir string, depth int, skip map[string]struct{}, dia
 		if _, ok := skip[child]; !ok {
 			out = append(out, child)
 		}
-		out = append(out, walkNamespaces(gitDir, child, depth+1, skip, diagnostics)...)
+		out = append(out, walkNamespaces(roots, child, depth+1, skip, diagnostics)...)
 	}
 	return out
 }
 
 // NamespaceDir reports whether p may be added to the watch set at runtime: an
 // absolute path that is a real directory (never a symlink) beneath one of the
-// namespace roots, with no `..` component anywhere in its spelling.
+// namespace roots of a watched root, with no `..` component anywhere in its
+// spelling. The predicate is evaluated against every root, because one spelling
+// can be outside one root's namespace trees and inside another's.
 //
 // It is the single structural guard on repository-derived watch paths, which is
 // what the runtime path introduces: the path arrives from an fsnotify Create
@@ -239,7 +314,7 @@ func walkNamespaces(gitDir, dir string, depth int, skip map[string]struct{}, dia
 // It deliberately does not consult s.Namespaces: its whole purpose is to admit
 // a directory that did not exist when Build ran.
 func (s *Set) NamespaceDir(p string) bool {
-	if s == nil || s.GitDir == "" || !filepath.IsAbs(p) {
+	if s == nil || s.Roots.GitDir == "" || !filepath.IsAbs(p) {
 		return false
 	}
 	// Reject a raw `..` component before anything else: the guard must not rely
@@ -255,33 +330,60 @@ func (s *Set) NamespaceDir(p string) bool {
 	if err != nil || !fi.IsDir() {
 		return false
 	}
-	rel, err := filepath.Rel(s.GitDir, p)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false
-	}
-	first, _, _ := strings.Cut(rel, string(filepath.Separator))
-	for _, root := range namespaceRoots {
-		if first == root {
-			return unsafeWatchPath(s.GitDir, p) == ""
+	for _, root := range s.Roots.dirs() {
+		rel, err := filepath.Rel(root, p)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		first, _, _ := strings.Cut(rel, string(filepath.Separator))
+		for _, ns := range namespaceRoots {
+			if first == ns {
+				return unsafeWatchPath(s.Roots, p) == ""
+			}
 		}
 	}
 	return false
 }
 
 // unsafeWatchPath reports why p may not enter the watch set, or "" when it is
-// acceptable. A path is acceptable only when it is the git directory itself or
-// lives beneath it, and is not one of the forbidden directories.
-func unsafeWatchPath(gitDir, p string) string {
-	rel, err := filepath.Rel(gitDir, p)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "outside the git directory"
-	}
-	for _, bad := range forbiddenWatchDirs {
-		if rel == bad || strings.HasPrefix(rel, bad+string(filepath.Separator)) {
-			return "under " + bad + "/"
+// acceptable. A path is acceptable when some root contains it and the
+// root-relative path is not one of the forbidden directories (T-02-01). The
+// roots themselves are authoritative and are accepted outright: they come from
+// `git rev-parse`, never from an event name, which is the only reason a
+// per-worktree root nested inside `<common>/worktrees/` may be watched while
+// `worktrees/` stays forbidden for every repository-derived path.
+func unsafeWatchPath(roots Roots, p string) string {
+	dirs := roots.dirs()
+	firstBad := ""
+	for _, root := range dirs {
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			continue
+		}
+		if rel == "." {
+			return "" // the root itself
+		}
+		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue // this root does not contain p
+		}
+		bad := ""
+		for _, forbidden := range forbiddenWatchDirs {
+			if rel == forbidden || strings.HasPrefix(rel, forbidden+string(filepath.Separator)) {
+				bad = "under " + forbidden + "/"
+				break
+			}
+		}
+		if bad == "" {
+			return "" // some root contains it and no forbidden component
+		}
+		if firstBad == "" {
+			firstBad = bad
 		}
 	}
-	return ""
+	if firstBad != "" {
+		return firstBad
+	}
+	return "outside the git directory"
 }
 
 // projectDescriptors is an upper-bound projection of the descriptors the watch

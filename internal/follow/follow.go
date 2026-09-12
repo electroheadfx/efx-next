@@ -92,28 +92,28 @@ type Follower struct {
 	timer *time.Timer
 }
 
-// New registers the bounded watch set for gitDir and computes the initial
-// fingerprint, without emitting anything (the initial-emission contract lives
-// on Run).
+// New registers the bounded watch set for a repository's roots and computes the
+// initial fingerprint, without emitting anything (the initial-emission contract
+// lives on Run).
 //
 // Registration happens here, before Run emits, which is what makes the first
 // emitted line a readiness signal: a reader that has seen it knows the watch
 // set is registered and cannot race the next git operation against
 // registration.
-func New(gitDir string, opts Options, emit EmitFunc) (*Follower, error) {
+func New(roots watch.Roots, opts Options, emit EmitFunc) (*Follower, error) {
 	if emit == nil {
-		return nil, &Error{Op: "new", Path: gitDir, Err: errors.New("nil emit callback")}
+		return nil, &Error{Op: "new", Path: roots.GitDir, Err: errors.New("nil emit callback")}
 	}
-	w, err := watch.New(gitDir)
+	w, err := watch.New(roots)
 	if err != nil {
-		return nil, &Error{Op: "new", Path: gitDir, Err: err}
+		return nil, &Error{Op: "new", Path: roots.GitDir, Err: err}
 	}
 	if err := w.Register(); err != nil {
 		_ = w.Close()
-		return nil, &Error{Op: "new", Path: gitDir, Err: err}
+		return nil, &Error{Op: "new", Path: roots.GitDir, Err: err}
 	}
 	f := &Follower{
-		gitDir:  gitDir,
+		gitDir:  roots.GitDir,
 		opts:    opts,
 		emit:    emit,
 		watcher: w,
@@ -122,7 +122,7 @@ func New(gitDir string, opts Options, emit EmitFunc) (*Follower, error) {
 	fp, err := f.fingerprint(context.Background())
 	if err != nil {
 		_ = w.Close()
-		return nil, &Error{Op: "new", Path: gitDir, Err: err}
+		return nil, &Error{Op: "new", Path: roots.GitDir, Err: err}
 	}
 	f.lastFP = fp
 	return f, nil

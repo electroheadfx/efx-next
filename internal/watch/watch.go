@@ -66,10 +66,10 @@ type Watcher struct {
 	namespaces []string
 }
 
-// New builds the bounded watch set for gitDir and creates the buffered
-// fsnotify watcher. It registers nothing — call Register.
-func New(gitDir string) (*Watcher, error) {
-	set, err := Build(gitDir)
+// New builds the bounded watch set for a repository's roots and creates the
+// buffered fsnotify watcher. It registers nothing — call Register.
+func New(roots Roots) (*Watcher, error) {
+	set, err := Build(roots)
 	if err != nil {
 		return nil, err
 	}

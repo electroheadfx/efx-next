@@ -16,6 +16,7 @@ import (
 	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
+	"github.com/lmarques/efx-next/internal/watch"
 )
 
 // defaultLimit is the size of the bounded first window (D-08).
@@ -190,7 +191,7 @@ func runFollow(ctx context.Context, gitDir string, opts follow.Options, profile 
 		emit = func(win log.Window) error { return repaint(os.Stdout, win, profile) }
 	}
 
-	f, err := follow.New(gitDir, opts, emit)
+	f, err := follow.New(watch.Roots{GitDir: gitDir}, opts, emit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
 		return exitFailure

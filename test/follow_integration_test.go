@@ -158,6 +158,68 @@ func TestFollowNestedRefNamespacesRefresh(t *testing.T) {
 	})
 }
 
+// TestFollowLinkedWorktreeCoversCommonRefs is the truth-#5 gap-closure proof:
+// inside a linked worktree `git.Discover` resolves
+// <main>/.git/worktrees/<name> — whose refs/ is EMPTY — while every branch and
+// tag the user creates is written into the SHARED common dir
+// <main>/.git/refs/.... A watch set rooted at the worktree's git dir alone
+// therefore opens a healthy-looking stream that never refreshes (LOG-02).
+func TestFollowLinkedWorktreeCoversCommonRefs(t *testing.T) {
+	repo := newTempRepo(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitAt(t, repo, "worktree", "add", "-q", "-b", "wtbranch", wt)
+
+	// A namespace in the SHARED ref tree, created before the follower starts:
+	// the pre-existing-namespace shape, now on the common root.
+	createBranch(t, wt, "feature/one")
+
+	c := startChild(t, wt, "log", "--follow", "--json")
+	opening := nextEnvelope(t, c)
+	head := strings.TrimSpace(gitAt(t, wt, "rev-parse", "HEAD"))
+	if got := opening["head"]; got != head {
+		t.Fatalf("opening head = %v, want the worktree's own HEAD %s: the stream must be rooted in the worktree", got, head)
+	}
+
+	// 1. A branch in the shared ref namespace: written to the common dir, which
+	// the worktree's own git dir does not contain.
+	createBranch(t, wt, "shared")
+	second := nextEnvelope(t, c)
+	if !refsContain(t, second, "shared") {
+		t.Errorf("the refresh after `git branch shared` in the worktree does not carry shared in its commit refs: %v", second["commits"])
+	}
+	noRefreshWithin(t, c, quietPeriod)
+
+	// 2. The 01-04 x 01-05 interaction: a branch inside a namespace of the
+	// common root that already existed when the follower started.
+	createBranch(t, wt, "feature/two")
+	third := nextEnvelope(t, c)
+	if !refsContain(t, third, "feature/two") {
+		t.Errorf("the refresh after `git branch feature/two` in the worktree does not carry feature/two in its commit refs: %v", third["commits"])
+	}
+	noRefreshWithin(t, c, quietPeriod)
+
+	// 3. A commit made in the worktree: the per-worktree git dir (index,
+	// COMMIT_EDITMSG, logs/HEAD, HEAD) must stay covered alongside the common
+	// dir the refs live in.
+	commit(t, wt, "worktree commit")
+	newHead := strings.TrimSpace(gitAt(t, wt, "rev-parse", "HEAD"))
+	fourth := nextEnvelope(t, c)
+	if got := fourth["head"]; got != newHead {
+		t.Errorf("after a commit in the worktree head = %v, want %s", got, newHead)
+	}
+	if got := countOf(t, fourth); got != 2 {
+		t.Errorf("after one worktree commit count = %d, want 2", got)
+	}
+	noRefreshWithin(t, c, quietPeriod)
+
+	// The per-worktree git dir legitimately has no refs/heads (its refs live in
+	// the common dir), so that absence must be skipped silently rather than
+	// announced on every worktree run (T-05-04).
+	if stderr := c.stderrText(); strings.Contains(stderr, "watch diagnostic:") {
+		t.Errorf("a linked worktree produced a watch diagnostic: %q", stderr)
+	}
+}
+
 // TestFollowDegradedWatchSetIsVisible is the D-12 visibility proof: a
 // repository whose ref directories cannot be watched must not look like a
 // healthy idle log. refs/heads is packed away and removed, so the watch set is
