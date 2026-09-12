@@ -1,8 +1,13 @@
 // Package follow is the application tier that turns the watcher's filesystem
-// events into refresh decisions.
+// events into refresh decisions: one debounce timer armed by events, one
+// gc-invariant repository fingerprint as the refresh gate, and one emit per
+// observable change.
 //
-// RED stub: the types and signatures exist so the tests compile; no behaviour
-// is implemented yet. Every method below deliberately does nothing.
+// It is the only package that combines the watch tier (internal/watch) with
+// the git tier (internal/git). The watch set says when to look; the
+// fingerprint says whether anything observable changed; only a changed
+// fingerprint reaches the extraction path. Wiring an event straight to a
+// render is what produces roughly forty refreshes for one empty commit.
 package follow
 
 import (
@@ -13,26 +18,47 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/watch"
 )
 
-// debounceWindow is the coalescing window (decision lock: 100 ms, unexported).
+// debounceWindow is how long the follower waits for a burst of filesystem
+// events to finish before it looks at the repository. Decision lock: 100 ms as
+// an unexported constant — deliberately not a flag and not an environment
+// override, because a tuning knob invites misconfiguring a value with a wide
+// margin (observed bursts complete within ~30 ms against the 1 s budget).
+//
+// A debounce timer is NOT polling: it is armed only by a filesystem event and
+// cannot fire on its own, so the zero-idle-CPU invariant holds. Nothing in
+// this package creates a ticker, and nothing sleeps in a loop.
 const debounceWindow = 100 * time.Millisecond
 
-// Options are the window options one refresh extracts with.
+// extractAttempts is the double-read guard budget, inherited from gitlglive's
+// `while (( ++attempt <= 4 ))` loop.
+const extractAttempts = 4
+
+// Options are the window options one refresh extracts with: the same values
+// cmd/efx-next resolves from --limit/--skip for the one-shot path, so a
+// refresh is always the bounded window the CLI would have printed.
 type Options struct {
 	Limit int
 	Skip  int
 }
 
-// EmitFunc receives one decoded window per refresh.
+// EmitFunc receives one decoded window per refresh. The follower hands over
+// the model value; the caller decides whether that becomes an NDJSON line, a
+// full TTY repaint, or a test's counter.
 type EmitFunc func(log.Window) error
 
-// ErrWatcherDeath reports that the watch tier can no longer guarantee liveness.
+// ErrWatcherDeath reports that the watch tier can no longer guarantee
+// liveness: the event or error channel closed, a registered directory was lost
+// and could not be re-added, or the repository state could not be read. It is
+// the signature of the silent stall D-12 forbids, surfaced loudly instead.
 var ErrWatcherDeath = errors.New("watcher death")
 
-// Error is the typed follow error.
+// Error is the typed follow error: every failure names the operation and, when
+// one is involved, the path it concerns.
 type Error struct {
 	Op   string
 	Path string
@@ -48,19 +74,36 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// Follower owns the debounce timer, the refresh gate and the watch tier.
+// Follower owns the one debounce timer, the refresh gate and the watch tier.
 type Follower struct {
-	gitDir  string
-	opts    Options
-	emit    EmitFunc
+	gitDir string
+	opts   Options
+	emit   EmitFunc
+	// watcher is the only fsnotify watcher in this package: registration goes
+	// through internal/watch, so no path outside the bounded set can ever be
+	// added and the health invariant always covers everything registered.
 	watcher *watch.Watcher
-	lastFP  string
-	timer   *time.Timer
+	// lastFP is the fingerprint of the repository state the last emitted
+	// window reflects. It is the gate: an event burst whose fingerprint lands
+	// back on this value emits nothing.
+	lastFP string
+	// timer is the one and only timer in this package, and it is created
+	// stopped. Every arm is an event; nothing re-arms it on a schedule.
+	timer *time.Timer
 }
 
-// New registers the watch set and computes the initial fingerprint without
-// emitting.
+// New registers the bounded watch set for gitDir and computes the initial
+// fingerprint, without emitting anything (the initial-emission contract lives
+// on Run).
+//
+// Registration happens here, before Run emits, which is what makes the first
+// emitted line a readiness signal: a reader that has seen it knows the watch
+// set is registered and cannot race the next git operation against
+// registration.
 func New(gitDir string, opts Options, emit EmitFunc) (*Follower, error) {
+	if emit == nil {
+		return nil, &Error{Op: "new", Path: gitDir, Err: errors.New("nil emit callback")}
+	}
 	w, err := watch.New(gitDir)
 	if err != nil {
 		return nil, &Error{Op: "new", Path: gitDir, Err: err}
@@ -69,22 +112,253 @@ func New(gitDir string, opts Options, emit EmitFunc) (*Follower, error) {
 		_ = w.Close()
 		return nil, &Error{Op: "new", Path: gitDir, Err: err}
 	}
-	t := time.NewTimer(0)
-	<-t.C
-	return &Follower{gitDir: gitDir, opts: opts, emit: emit, watcher: w, timer: t}, nil
+	f := &Follower{
+		gitDir:  gitDir,
+		opts:    opts,
+		emit:    emit,
+		watcher: w,
+		timer:   newStoppedTimer(),
+	}
+	fp, err := f.fingerprint(context.Background())
+	if err != nil {
+		_ = w.Close()
+		return nil, &Error{Op: "new", Path: gitDir, Err: err}
+	}
+	f.lastFP = fp
+	return f, nil
 }
 
-// Run emits the initial window and then loops until ctx is cancelled.
-func (f *Follower) Run(ctx context.Context) error { return nil }
+// Run emits the initial window once and then loops until ctx is cancelled
+// (returning nil) or the watcher dies (returning a typed error).
+//
+// Initial-emission contract, stated once and never restated: New emits
+// nothing; Run emits the initial window exactly once before its loop; every
+// later emit comes only from onTick and only when the fingerprint has changed.
+// The initial window is what populates a TTY pane at startup rather than
+// leaving it blank until the next commit, and it is the NDJSON stream's
+// opening snapshot line. Because it reuses the state New() already recorded,
+// the first tick after an idle period cannot produce a duplicate render.
+func (f *Follower) Run(ctx context.Context) error {
+	win, settled, err := f.extractWindow(ctx)
+	if err != nil {
+		return err
+	}
+	f.lastFP = settled
+	if err := f.emit(win); err != nil {
+		return &Error{Op: "emit", Err: err}
+	}
 
-// Close releases the watcher and its descriptors.
+	events := f.watcher.Events()
+	watchErrors := f.watcher.Errors()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+
+		case ev, ok := <-events:
+			if !ok {
+				return &Error{Op: "run", Path: f.gitDir, Err: errors.Join(ErrWatcherDeath, errors.New("event channel closed"))}
+			}
+			if err := f.onEvent(ev); err != nil {
+				return err
+			}
+
+		case err, ok := <-watchErrors:
+			if !ok {
+				return &Error{Op: "run", Path: f.gitDir, Err: errors.Join(ErrWatcherDeath, errors.New("error channel closed"))}
+			}
+			if err == nil {
+				continue
+			}
+			// Overflow means the kernel dropped events. It is a refresh-now
+			// signal, not a failure: the fingerprint decides whether anything
+			// actually changed, so a dropped event can never strand the view.
+			if watch.IsOverflow(err) {
+				if err := f.onTick(ctx); err != nil {
+					return err
+				}
+				continue
+			}
+			return &Error{Op: "events", Path: f.gitDir, Err: err}
+
+		case <-f.timer.C:
+			if err := f.onTick(ctx); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// Close releases the watcher and the descriptors it holds.
 func (f *Follower) Close() error {
 	f.timer.Stop()
 	return f.watcher.Close()
 }
 
-func (f *Follower) onEvent(ev fsnotify.Event) error { return nil }
+// onEvent decides what one filesystem event means, and is the only place
+// events are interpreted.
+func (f *Follower) onEvent(ev fsnotify.Event) error {
+	// Chmod (kqueue's NOTE_ATTRIB) is filtered out of the arm condition:
+	// fsnotify's own documentation warns that attribute events fire very
+	// frequently from Spotlight, backup and anti-virus software on macOS. The
+	// fingerprint would reject any refresh they produced, so filtering them
+	// here only saves the forks.
+	if ev.Op.Has(fsnotify.Chmod) {
+		return nil
+	}
+	// A Remove or Rename naming a registered directory is a liveness event,
+	// not a content event: fsnotify re-adds only the directory itself after an
+	// external recreation, never the user-added state or the children, so a
+	// silent stall is the default outcome unless the watch is checked and
+	// re-added. No timer is armed on this path — a blind refresh would paper
+	// over the stall being repaired. A Remove naming a path *inside* a watched
+	// directory (a deleted branch ref, say) is content and falls through.
+	if ev.Op.Has(fsnotify.Remove) || ev.Op.Has(fsnotify.Rename) {
+		if f.isRegistered(ev.Name) {
+			return f.checkHealth(ev.Name)
+		}
+	}
+	f.arm()
+	return nil
+}
 
-func (f *Follower) onTick(ctx context.Context) error { return nil }
+// onTick is the refresh gate: it runs after a debounced event burst has
+// ended, and emits only when the fingerprint moved. One empty commit emits
+// roughly forty raw kernel events and one `git gc` roughly 155; this is the
+// step that turns "exactly one refresh per change" into an achieved number
+// rather than an aspiration.
+func (f *Follower) onTick(ctx context.Context) error {
+	fp, err := f.fingerprint(ctx)
+	if err != nil {
+		return err
+	}
+	if fp == f.lastFP {
+		return nil // nothing observable changed
+	}
+	win, settled, err := f.extractWindow(ctx)
+	if err != nil {
+		return err
+	}
+	if err := f.emit(win); err != nil {
+		return &Error{Op: "emit", Err: err}
+	}
+	f.lastFP = settled
+	return nil
+}
 
-func (f *Follower) fingerprint(ctx context.Context) (string, error) { return "", nil }
+// extractWindow runs the bounded extraction behind the double-read guard and
+// returns the decoded window together with the fingerprint the guard settled
+// on, so the gate stores the state the emitted window actually reflects.
+func (f *Follower) extractWindow(ctx context.Context) (log.Window, string, error) {
+	win := log.Window{Commits: []log.Commit{}}
+
+	head, headOK, err := git.HeadSHAIn(ctx, f.gitDir)
+	if err != nil {
+		return log.Window{}, "", &Error{Op: "head", Path: f.gitDir, Err: err}
+	}
+	if !headOK {
+		// An unborn repository has no history to walk; git log would fail on
+		// it. head stays null and the window stays empty (D-09).
+		fp, err := f.fingerprint(ctx)
+		if err != nil {
+			return log.Window{}, "", err
+		}
+		return win, fp, nil
+	}
+	win.Head = &head
+
+	token, err := git.NewToken()
+	if err != nil {
+		return log.Window{}, "", &Error{Op: "token", Err: err}
+	}
+
+	settled := ""
+	lines, err := log.GuardedExtract(extractAttempts,
+		func() ([]string, error) {
+			return git.Extract(ctx, f.gitDir, f.opts.Skip+f.opts.Limit, token)
+		},
+		func() (string, error) {
+			fp, err := f.fingerprint(ctx)
+			if err == nil {
+				settled = fp
+			}
+			return fp, err
+		})
+	if err != nil {
+		return log.Window{}, "", &Error{Op: "extract", Path: f.gitDir, Err: err}
+	}
+	win.Commits = log.Slice(log.ParseWindow(lines, token).Commits, f.opts.Skip, f.opts.Limit)
+	return win, settled, nil
+}
+
+// fingerprint recomputes the gc-invariant repository-state fingerprint:
+// sha256(HEAD contents + 0x00 + for-each-ref output). Both inputs come from
+// the git tier; this package never reads .git itself.
+func (f *Follower) fingerprint(ctx context.Context) (string, error) {
+	head, err := git.ReadHead(f.gitDir)
+	if err != nil {
+		return "", &Error{Op: "fingerprint", Path: f.gitDir, Err: err}
+	}
+	refs, err := git.RefsList(ctx, f.gitDir)
+	if err != nil {
+		return "", &Error{Op: "fingerprint", Path: f.gitDir, Err: err}
+	}
+	return log.Fingerprint(head, refs), nil
+}
+
+// arm restarts the debounce window. Stop-then-drain-then-Reset is the
+// documented-safe way to reuse one timer: a timer that already fired leaves a
+// value on its channel, and Reset must not be called with one pending.
+func (f *Follower) arm() {
+	if !f.timer.Stop() {
+		select {
+		case <-f.timer.C:
+		default:
+		}
+	}
+	f.timer.Reset(debounceWindow)
+}
+
+// isRegistered reports whether a path is one the bounded watch set covers. It
+// asks the set's expected paths rather than the kernel's current watch list on
+// purpose: fsnotify drops the registration while it is still dispatching the
+// Remove/Rename event, so by the time the event is delivered the live list can
+// no longer answer "was this path ours".
+func (f *Follower) isRegistered(name string) bool {
+	set := f.watcher.Set()
+	for _, p := range set.Required {
+		if p == name {
+			return true
+		}
+	}
+	for _, p := range set.Optional {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
+// checkHealth is the transparent resubscribe D-12 calls normal and invisible:
+// a registered directory that went missing is re-added and re-checked, and
+// only one that cannot be restored is a watcher-death event.
+func (f *Follower) checkHealth(name string) error {
+	if f.watcher.Health() == nil {
+		return nil // still fully registered
+	}
+	if err := f.watcher.ReAdd(name); err != nil {
+		return &Error{Op: "health", Path: name, Err: errors.Join(ErrWatcherDeath, err)}
+	}
+	if err := f.watcher.Health(); err != nil {
+		return &Error{Op: "health", Path: name, Err: errors.Join(ErrWatcherDeath, err)}
+	}
+	return nil
+}
+
+// newStoppedTimer returns a timer that is not running and whose channel is
+// empty, so the first arm() re-arms it cleanly.
+func newStoppedTimer() *time.Timer {
+	t := time.NewTimer(0)
+	<-t.C
+	return t
+}
