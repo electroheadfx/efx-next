@@ -5,11 +5,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
+	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
@@ -50,9 +53,7 @@ func runLog(args []string) int {
 	asJSON := fs.Bool("json", false, "print one JSON envelope instead of the text mirror")
 	limit := fs.Int("limit", defaultLimit, "maximum number of commits in the window")
 	skip := fs.Int("skip", 0, "number of commits to skip (paging offset)")
-	// --follow (plan 01-02) is declared here from day one so the CLI surface
-	// is stable; it is wired in its own task.
-	fs.Bool("follow", false, "stream refreshes as they happen")
+	followMode := fs.Bool("follow", false, "stream refreshes as they happen")
 	colorMode := fs.String("color", "auto", "colour output: auto, always or never")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
@@ -78,6 +79,10 @@ func runLog(args []string) int {
 		}
 		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
 		return exitFailure
+	}
+
+	if *followMode {
+		return runFollow(ctx, gitDir, follow.Options{Limit: *limit, Skip: *skip}, profile, *asJSON)
 	}
 
 	head, headOK, err := git.HeadSHA(ctx)
@@ -145,4 +150,79 @@ func runLog(args []string) int {
 		return exitFailure
 	}
 	return exitOK
+}
+
+// runFollow wires D-11's three --follow surfaces and D-12's watcher-death
+// contract. It is the only new stdout writer in the program, and every byte it
+// writes is rendered from the sanitized model by internal/render — raw git
+// output never reaches the terminal (T-02-06).
+//
+// Initial emission is the follower's contract, not re-decided here: Run emits
+// the initial window exactly once before entering its loop, so a TTY repaint is
+// populated at startup and the NDJSON stream opens with one complete snapshot
+// envelope. Adding a second initial render here would duplicate the opening
+// line.
+func runFollow(ctx context.Context, gitDir string, opts follow.Options, profile render.Profile, asJSON bool) int {
+	if !asJSON && !profile.Terminal {
+		// The guard reads Profile.Terminal and never Profile.Enabled: colour
+		// and terminal-ness are independent decisions, so keying on Enabled
+		// would refuse to repaint a --color=never TTY and would happily
+		// repaint a pipe under --color=always. Without a terminal, text output
+		// could only be a silently truncated stream, so it is an explicit
+		// error naming the machine-readable mode instead.
+		fmt.Fprintln(os.Stderr, "efx-next: --follow needs a terminal to repaint; use --json for a line-per-refresh stream")
+		return exitFailure
+	}
+
+	var emit follow.EmitFunc
+	if asJSON {
+		// render.WriteEnvelope marshals the whole object before writing and
+		// terminates every value with exactly one newline, so one call is one
+		// complete NDJSON line with no stray blank separator. os.Stdout is
+		// unbuffered, so a pipe reader sees each refresh as it happens.
+		emit = func(win log.Window) error { return render.WriteEnvelope(os.Stdout, win) }
+	} else {
+		emit = func(win log.Window) error { return repaint(os.Stdout, win, profile) }
+	}
+
+	f, err := follow.New(gitDir, opts, emit)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+	defer f.Close()
+
+	if err := f.Run(ctx); err != nil {
+		if asJSON {
+			// D-12: the stream closes with a final machine-readable error
+			// object, so a consumer can never mistake a dead follower for a
+			// live one that has nothing to report.
+			writeStreamError(os.Stdout, err)
+		}
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+	return exitOK
+}
+
+// repaint is the TTY full repaint, gitlglive-style: clear the screen, then
+// redraw the whole bounded window from the top rather than appending, because
+// the window is re-extracted whole. The escape sequence is the only one this
+// program emits outside the presenters' SGR styling.
+func repaint(w io.Writer, win log.Window, p render.Profile) error {
+	if _, err := io.WriteString(w, "\x1b[2J\x1b[H"); err != nil {
+		return err
+	}
+	return render.WriteText(w, win, p)
+}
+
+// writeStreamError writes the final NDJSON error object. A write failure is
+// deliberately ignored: the stream is already failing, and there is nowhere
+// left to report it to but the exit code, which the caller sets.
+func writeStreamError(w io.Writer, err error) {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(struct {
+		Error string `json:"error"`
+	}{Error: err.Error()})
 }
