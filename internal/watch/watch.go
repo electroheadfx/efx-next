@@ -140,6 +140,39 @@ func (w *Watcher) WatchList() []string {
 	return list
 }
 
+// WatchDir extends the watch set to a namespace directory that did not exist
+// when the watcher registered: the runtime half of namespace coverage.
+//
+// Add is the right call here, and re-adding is not merely cosmetic: fsnotify
+// registers a directory it discovers inside another watch with
+// NOTE_DELETE|NOTE_RENAME only and never enumerates it, while an explicit Add
+// registers NOTE_WRITE on the directory and walks its direct children
+// (backend_kqueue.go addWatch -> watchDirectoryFiles -> internalWatch). That is
+// exactly what makes a later ref write inside the directory observable.
+//
+// A refusal is loud: a path that is not a directory under the ref or log trees
+// returns a typed error rather than being ignored. A path that is already gone
+// returns nil — the Create event raced the directory's own removal, and there
+// is nothing left to cover.
+func (w *Watcher) WatchDir(path string) error {
+	if !w.set.NamespaceDir(path) {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return &Error{Op: "watchdir", Path: path, Err: errors.New("not a directory under the ref or log trees")}
+	}
+	for _, p := range w.namespaces {
+		if p == path {
+			return nil // idempotent: the same directory never costs two registrations
+		}
+	}
+	if err := w.raw.Add(path); err != nil {
+		return watchError("watchdir", path, err)
+	}
+	w.namespaces = append(w.namespaces, path)
+	return nil
+}
+
 // Health returns a typed error naming the first expected path that is no longer
 // registered. Call it after any Remove or Rename event that names a registered
 // directory: fsnotify re-adds only the directory itself after an external

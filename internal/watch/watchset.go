@@ -227,6 +227,47 @@ func walkNamespaces(gitDir, dir string, depth int, skip map[string]struct{}, dia
 	return out
 }
 
+// NamespaceDir reports whether p may be added to the watch set at runtime: an
+// absolute path that is a real directory (never a symlink) beneath one of the
+// namespace roots, with no `..` component anywhere in its spelling.
+//
+// It is the single structural guard on repository-derived watch paths, which is
+// what the runtime path introduces: the path arrives from an fsnotify Create
+// event — from the filesystem, not from this file's fixed literals — so it must
+// be validated before it can reach watcher.Add (T-04-01, extending T-02-01).
+//
+// It deliberately does not consult s.Namespaces: its whole purpose is to admit
+// a directory that did not exist when Build ran.
+func (s *Set) NamespaceDir(p string) bool {
+	if s == nil || s.GitDir == "" || !filepath.IsAbs(p) {
+		return false
+	}
+	// Reject a raw `..` component before anything else: the guard must not rely
+	// on filepath.Rel's cleaning to neutralise a traversal spelling.
+	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
+		if part == ".." {
+			return false
+		}
+	}
+	// Lstat, not Stat: a symlink is a non-directory here, so a link pointing out
+	// of the git directory can never extend the watch set to its target.
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	rel, err := filepath.Rel(s.GitDir, p)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	for _, root := range namespaceRoots {
+		if first == root {
+			return unsafeWatchPath(s.GitDir, p) == ""
+		}
+	}
+	return false
+}
+
 // unsafeWatchPath reports why p may not enter the watch set, or "" when it is
 // acceptable. A path is acceptable only when it is the git directory itself or
 // lives beneath it, and is not one of the forbidden directories.
