@@ -16,6 +16,7 @@ import (
 	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
+	"github.com/lmarques/efx-next/internal/watch"
 )
 
 // fixedNow is the clock the fixture labels are computed against, so a relative
@@ -89,7 +90,7 @@ func (s *loadSpy) count() int        { return len(s.budgets) }
 // the load-lifecycle tests whose assertions are about the budget boundary.
 func newTestModelLimit(profile render.Profile, limit int) (*model, *loadSpy) {
 	spy := &loadSpy{}
-	m := newModel(context.Background(), "/nonexistent/git", "/nonexistent/common", follow.Options{Limit: limit}, profile)
+	m := newModel(context.Background(), watch.Roots{GitDir: "/nonexistent/git", CommonDir: "/nonexistent/common"}, follow.Options{Limit: limit}, profile)
 	m.now = func() time.Time { return fixedNow }
 	m.send = func(tea.Msg) {}
 	m.launchLoad = spy.launch
@@ -984,7 +985,9 @@ func TestHeadJump(t *testing.T) {
 func TestClearCounter(t *testing.T) {
 	t.Run("stepping back to the top clears it", func(t *testing.T) {
 		m := frozenWithNew(t)
-		for i := 0; i < 3; i++ {
+		// The arrival prepended two commits, so the anchored cursor sits at
+		// index 5 on its way to the top.
+		for i := 0; i < 5; i++ {
 			pressKey(m, keyMsg('k'))
 		}
 		if m.cursor != 0 || m.vp.YOffset() != 0 {

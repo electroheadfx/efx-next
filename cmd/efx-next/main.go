@@ -100,7 +100,10 @@ func runTUI(args []string) int {
 		return exitFailure
 	}
 
-	err = tui.Run(ctx, gitDir, commonDir, follow.Options{Limit: defaultLimit}, profile)
+	// The model receives the same two-root watch set runFollow constructs: it is
+	// what a degraded `r` rebuilds the watcher from, and it must be the roots
+	// the follower was originally built on (D-13).
+	err = tui.Run(ctx, watch.Roots{GitDir: gitDir, CommonDir: commonDir}, follow.Options{Limit: defaultLimit}, profile)
 	code := tui.ExitCode(err)
 	if code != exitOK {
 		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)

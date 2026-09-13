@@ -1,14 +1,21 @@
 package tui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
+	"github.com/lmarques/efx-next/internal/watch"
 )
 
 // This file pins the liveness state machine live.go implements: D-02's
@@ -361,6 +368,501 @@ func TestJumpToNew(t *testing.T) {
 		}
 		if first := firstRow(frame); !strings.Contains(first, "new0") {
 			t.Fatalf("the newest commit is not the first row: %q", first)
+		}
+	})
+}
+
+// degradedModel is the D-12 fixture: a populated 80x24 frame whose watcher has
+// just died. The error it carries is deliberately hostile — a path and a
+// permission failure — so the "never enters the frame" assertions have
+// something to find if the boundary is ever crossed.
+func degradedModel(t *testing.T) (*model, error) {
+	t.Helper()
+	m, _ := newTestModelLimit(render.Profile{}, 100)
+	m.width, m.height = 80, 24
+	m.setWindow(seqWindow(12, 0))
+	err := errors.New("fatal: /Users/secret/.ssh/id_ed25519: permission denied")
+	m.Update(followErrMsg{gen: 0, err: err})
+	return m, err
+}
+
+// TestBannerWidth pins D-12's two width-keyed forms for both degradation
+// kinds, at every boundary the UI-SPEC's copywriting contract names: the long
+// literal from its own width (35 for death, 41 for coverage) and the short one
+// from the 24-cell floor up to it. The red flag is part of the same contract —
+// death is red, narrowed coverage is dim — and it is asserted beside the width
+// because both are decided by the same function.
+func TestBannerWidth(t *testing.T) {
+	cases := []struct {
+		width        int
+		death        string
+		coverage     string
+	}{
+		{minWidth, bannerShort, coverageShort},
+		{34, bannerShort, coverageShort},
+		{35, bannerLong, coverageShort},
+		{40, bannerLong, coverageShort},
+		{41, bannerLong, coverageLong},
+		{80, bannerLong, coverageLong},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("W=%d", tc.width), func(t *testing.T) {
+			m := newTestModel(render.Profile{})
+			m.width = tc.width
+
+			m.degraded = true
+			if text, red := m.banner(); text != tc.death || !red {
+				t.Fatalf("death at %d = %q (red %v), want %q red", tc.width, text, red, tc.death)
+			}
+
+			m.degraded = false
+			m.reducedCoverage = true
+			if text, red := m.banner(); text != tc.coverage || red {
+				t.Fatalf("coverage at %d = %q (red %v), want %q dim", tc.width, text, red, tc.coverage)
+			}
+		})
+	}
+
+	t.Run("the short forms fit the guard floor and the long ones do not", func(t *testing.T) {
+		// The widths are derived from the literals rather than stated twice, so
+		// editing a literal cannot silently desync the 35/41 boundaries.
+		if got := lipgloss.Width(bannerShort); got > minWidth {
+			t.Fatalf("the short death form is %d cells, wider than the %d-cell floor", got, minWidth)
+		}
+		if got := lipgloss.Width(coverageShort); got > minWidth {
+			t.Fatalf("the short coverage form is %d cells, wider than the %d-cell floor", got, minWidth)
+		}
+		if got := lipgloss.Width(bannerLong); got != 35 {
+			t.Fatalf("the long death form is %d cells, want the 35 the table pins", got)
+		}
+		if got := lipgloss.Width(coverageLong); got != 41 {
+			t.Fatalf("the long coverage form is %d cells, want the 41 the table pins", got)
+		}
+	})
+}
+
+// TestDegraded pins D-12's watcher-death state: the banner row appears, the
+// loaded history stays readable and navigable, the error value itself never
+// reaches the frame, and the state clears on the one kind of evidence that
+// counts — a window arriving from a live follower.
+func TestDegraded(t *testing.T) {
+	t.Run("a dead watcher shows the banner and keeps the history", func(t *testing.T) {
+		m, hostile := degradedModel(t)
+		if !m.degraded {
+			t.Fatal("followErrMsg did not raise the degraded state")
+		}
+		if m.loading {
+			t.Fatal("a dead watcher left a load in flight")
+		}
+		if m.followErr != hostile {
+			t.Fatal("the error value was not retained for stderr")
+		}
+		if before, after := 24-1, m.vp.Height(); after != before-1 {
+			t.Fatalf("the banner did not take a body row: vp.Height %d, want %d", after, before-1)
+		}
+
+		frame := m.render()
+		rows := strings.Split(frame, "\n")
+		if len(rows) != 24 {
+			t.Fatalf("the degraded frame is %d rows, want the pane's 24", len(rows))
+		}
+		if rows[0] != bannerLong {
+			t.Fatalf("the first row is not the death banner: %q", rows[0])
+		}
+		if footer := rows[len(rows)-1]; !strings.Contains(footer, "? help") || !strings.Contains(footer, "/") {
+			t.Fatalf("the degraded frame lost its footer: %q", footer)
+		}
+		if !strings.Contains(frame, "h0000") || !strings.Contains(frame, "h0004") {
+			t.Fatalf("the loaded history stopped rendering:\n%s", frame)
+		}
+		for _, leak := range []string{"id_ed25519", "permission denied", "fatal", hostile.Error()} {
+			if strings.Contains(stripSGR(frame), leak) {
+				t.Fatalf("the error text %q reached the frame:\n%s", leak, frame)
+			}
+		}
+	})
+
+	t.Run("the banner frame is exactly its pane at every width form", func(t *testing.T) {
+		for _, tc := range []struct{ w, h int }{{24, 24}, {35, 10}, {41, 8}} {
+			m, _ := newTestModelLimit(render.Profile{}, 100)
+			m.width, m.height = tc.w, tc.h
+			m.setWindow(seqWindow(12, 0))
+			m.Update(followErrMsg{gen: 0, err: errors.New("boom")})
+
+			rows := strings.Split(m.render(), "\n")
+			if len(rows) != tc.h {
+				t.Fatalf("the %dx%d degraded frame is %d rows", tc.w, tc.h, len(rows))
+			}
+			for i, row := range rows {
+				if w := lipgloss.Width(row); w > tc.w {
+					t.Fatalf("row %d measures %d cells against a %d-cell pane, so it wraps: %q", i, w, tc.w, row)
+				}
+			}
+			if footer := rows[len(rows)-1]; !strings.Contains(footer, "? help") {
+				t.Fatalf("the %d-cell degraded frame lost its footer: %q", tc.w, footer)
+			}
+			if !strings.Contains(m.render(), "h0000") {
+				t.Fatalf("the %d-cell degraded frame lost its rows:\n%s", tc.w, m.render())
+			}
+		}
+	})
+
+	t.Run("the death row is bold red and the coverage row is dim", func(t *testing.T) {
+		m, _ := degradedModel(t)
+		m.profile = render.Profile{Enabled: true}
+		if row := m.bannerRow(); !strings.HasPrefix(row, render.SGRBoldRed) {
+			t.Fatalf("the death banner is not bold red: %q", row)
+		}
+		m.degraded, m.reducedCoverage = false, true
+		if row := m.bannerRow(); !strings.HasPrefix(row, render.SGRDim) {
+			t.Fatalf("the coverage banner is not dim: %q", row)
+		}
+	})
+
+	t.Run("r alone does not clear it and an arrival does", func(t *testing.T) {
+		m, hostile := degradedModel(t)
+		if cmd := pressKey(m, keyMsg('r')); cmd == nil {
+			t.Fatal("r produced no command")
+		}
+		if !m.degraded {
+			t.Fatal("r cleared the banner without evidence the watcher works")
+		}
+		if m.followErr != hostile {
+			t.Fatal("r discarded the error value before it reached stderr")
+		}
+
+		m.Update(windowMsg{gen: 0, win: seqWindow(12, 0)})
+
+		if m.degraded {
+			t.Fatal("an arrival did not clear the degraded state")
+		}
+		if m.bannerVisible() {
+			t.Fatal("the banner row is still up after the arrival")
+		}
+		if got, want := m.vp.Height(), 24-1; got != want {
+			t.Fatalf("the body band did not grow back: vp.Height %d, want %d", got, want)
+		}
+		if frame := m.render(); strings.Contains(frame, bannerLong) {
+			t.Fatalf("the banner literal survived the recovery:\n%s", frame)
+		}
+	})
+
+	t.Run("a superseded epoch cannot raise the banner", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(12, 0))
+		m.followGen = 5
+		m.Update(followErrMsg{gen: 4, err: errors.New("shutdown")})
+		if m.degraded {
+			t.Fatal("a superseded follower's error raised the banner")
+		}
+	})
+}
+
+// TestReducedCoverage pins the second degradation kind: a non-empty
+// Diagnostics() is a narrowed watch set, announced dim on the same row, and it
+// clears only when a re-captured list is empty. Death outranks it.
+func TestReducedCoverage(t *testing.T) {
+	t.Run("a non-empty capture raises the dim banner", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(12, 0))
+
+		m.Update(diagnosticsMsg{gen: 0, diags: []string{"refs/heads: not watchable"}})
+
+		if !m.reducedCoverage || !m.bannerVisible() {
+			t.Fatal("a non-empty diagnostics list did not raise the coverage banner")
+		}
+		if text, red := m.banner(); text != coverageLong || red {
+			t.Fatalf("the coverage banner = %q (red %v), want the long dim form", text, red)
+		}
+		frame := m.render()
+		if !strings.Contains(frame, coverageLong) {
+			t.Fatalf("the coverage literal is not in the frame:\n%s", frame)
+		}
+		if !strings.Contains(frame, "h0000") {
+			t.Fatalf("the coverage banner swallowed the history:\n%s", frame)
+		}
+		if strings.Contains(stripSGR(frame), "not watchable") {
+			t.Fatalf("a diagnostic string reached the frame:\n%s", frame)
+		}
+	})
+
+	t.Run("an empty re-capture clears it", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(12, 0))
+		m.Update(diagnosticsMsg{gen: 0, diags: []string{"refs/heads: not watchable"}})
+
+		m.Update(diagnosticsMsg{gen: 0, diags: nil})
+
+		if m.reducedCoverage {
+			t.Fatal("an empty re-capture did not clear the coverage banner")
+		}
+		if frame := m.render(); strings.Contains(frame, coverageLong) {
+			t.Fatalf("the coverage literal survived the re-capture:\n%s", frame)
+		}
+	})
+
+	t.Run("death outranks coverage", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(12, 0))
+		m.Update(diagnosticsMsg{gen: 0, diags: []string{"refs/heads: not watchable"}})
+		m.Update(followErrMsg{gen: 0, err: errors.New("boom")})
+
+		if text, red := m.banner(); text != bannerLong || !red {
+			t.Fatalf("with both states set the banner = %q (red %v), want the death form", text, red)
+		}
+		frame := m.render()
+		if !strings.Contains(frame, bannerLong) || strings.Contains(frame, coverageLong) {
+			t.Fatalf("the frame does not show exactly the death form:\n%s", frame)
+		}
+	})
+}
+
+// fakeFollower is the follower double D-13's retry paths are driven through.
+// It is the whole reason the model holds an interface: `r`'s two branches —
+// force the live follower versus close it and build a replacement — are
+// asserted here without forking git or creating a watcher.
+//
+// Run parks on release until Close, so a production-shaped startFollower call
+// returns only when the test releases the follower; release and refreshed are
+// closed/signalled exactly once per event.
+type fakeFollower struct {
+	mu        sync.Mutex
+	limits    []int
+	refreshes int
+	closed    bool
+	diags     []string
+
+	release   chan struct{}
+	refreshed chan struct{}
+}
+
+func newFakeFollower(diags []string) *fakeFollower {
+	return &fakeFollower{
+		diags:     diags,
+		release:   make(chan struct{}),
+		refreshed: make(chan struct{}, 8),
+	}
+}
+
+func (f *fakeFollower) SetLimit(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.limits = append(f.limits, n)
+}
+
+func (f *fakeFollower) ForceRefresh(ctx context.Context) error {
+	f.mu.Lock()
+	f.refreshes++
+	f.mu.Unlock()
+	select {
+	case f.refreshed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (f *fakeFollower) Diagnostics() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.diags...)
+}
+
+func (f *fakeFollower) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.closed {
+		f.closed = true
+		close(f.release)
+	}
+	return nil
+}
+
+func (f *fakeFollower) Run(ctx context.Context) error {
+	select {
+	case <-f.release:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+func (f *fakeFollower) isClosed() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed
+}
+
+func (f *fakeFollower) refreshCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refreshes
+}
+
+// waitRefresh blocks until one ForceRefresh has been observed.
+func (f *fakeFollower) waitRefresh(t *testing.T) {
+	t.Helper()
+	select {
+	case <-f.refreshed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("r never forced a refresh on the live follower")
+	}
+}
+
+// followerFactory is the newFollower seam: it records every construction and
+// hands each new follower a channel on which the test can wait, so the rebuild
+// path needs no polling and no sleep.
+type followerFactory struct {
+	mu    sync.Mutex
+	built []*fakeFollower
+	ready chan *fakeFollower
+	// diags is handed to each constructed follower in order, so a test can
+	// assert that a rebuild re-captures the narrowed watch set.
+	diags []string
+}
+
+func newFollowerFactory(diags []string) *followerFactory {
+	return &followerFactory{ready: make(chan *fakeFollower, 8), diags: diags}
+}
+
+func (fa *followerFactory) new(roots watch.Roots, opts follow.Options, emit follow.EmitFunc) (follower, error) {
+	f := newFakeFollower(fa.diags)
+	fa.mu.Lock()
+	fa.built = append(fa.built, f)
+	fa.mu.Unlock()
+	fa.ready <- f
+	return f, nil
+}
+
+func (fa *followerFactory) count() int {
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	return len(fa.built)
+}
+
+// waitBuilt blocks until the next construction and returns it.
+func (fa *followerFactory) waitBuilt(t *testing.T) *fakeFollower {
+	t.Helper()
+	select {
+	case f := <-fa.ready:
+		return f
+	case <-time.After(5 * time.Second):
+		t.Fatal("r degraded did not build a replacement follower")
+		return nil
+	}
+}
+
+// liveFollower reads the model's follower handle under its own lock.
+func liveFollower(m *model) follower {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.follower
+}
+
+// installFollower puts a double behind the model's follower handle without
+// running it, the state a healthy view is in after Init's follower started.
+func installFollower(m *model, f *fakeFollower) {
+	m.mu.Lock()
+	m.follower = f
+	m.mu.Unlock()
+}
+
+// TestRetryRebuild pins D-13's two `r` branches: healthy, it forces a refresh
+// on the follower that is already live and builds nothing; degraded, it closes
+// the dead follower before building a replacement, and the replacement's
+// coverage diagnostics are captured and delivered under its own epoch.
+func TestRetryRebuild(t *testing.T) {
+	t.Run("r while healthy refreshes the same follower", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(12, 0))
+		live := newFakeFollower(nil)
+		installFollower(m, live)
+		factory := newFollowerFactory(nil)
+		m.newFollower = factory.new
+
+		cmd := pressKey(m, keyMsg('r'))
+		if cmd == nil {
+			t.Fatal("r produced no command")
+		}
+		if got := live.refreshCount(); got != 0 {
+			t.Fatalf("r ran synchronously in Update: %d refreshes before the command", got)
+		}
+		runCmd(cmd) // the event loop's dispatch: the work is a goroutine
+		live.waitRefresh(t)
+
+		if got := factory.count(); got != 0 {
+			t.Fatalf("a healthy r built %d replacement followers", got)
+		}
+		if got := liveFollower(m); got != follower(live) {
+			t.Fatal("a healthy r replaced the live follower handle")
+		}
+		if m.degraded {
+			t.Fatal("a healthy r raised the degraded state")
+		}
+		if frame := m.render(); strings.Contains(frame, bannerLong) || strings.Contains(frame, coverageLong) {
+			t.Fatalf("a healthy r raised a banner:\n%s", frame)
+		}
+	})
+
+	t.Run("r while degraded closes the dead follower and rebuilds", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(12, 0))
+		sent := make(chan tea.Msg, 8)
+		m.send = func(msg tea.Msg) { sent <- msg }
+
+		dead := newFakeFollower(nil)
+		installFollower(m, dead)
+		m.degraded = true
+		factory := newFollowerFactory([]string{"refs/heads: not watchable"})
+		m.newFollower = factory.new
+		genBefore := m.followGen
+
+		cmd := pressKey(m, keyMsg('r'))
+		if cmd == nil {
+			t.Fatal("r produced no command")
+		}
+		runCmd(cmd)
+		rebuilt := factory.waitBuilt(t)
+
+		if !dead.isClosed() {
+			t.Fatal("r rebuilt without closing the dead follower")
+		}
+		if got := liveFollower(m); got != follower(rebuilt) {
+			t.Fatal("the replacement follower is not the model's handle")
+		}
+		if m.followGen == genBefore {
+			t.Fatal("r degraded did not retire the old epoch")
+		}
+		if !m.degraded {
+			t.Fatal("the retry cleared the banner without evidence the watcher works")
+		}
+
+		// The replacement's own coverage diagnostics are re-captured and posted
+		// under its epoch: a rebuild is the one place a narrowed watch set can
+		// appear in a view that was previously healthy.
+		select {
+		case msg := <-sent:
+			dm, ok := msg.(diagnosticsMsg)
+			if !ok {
+				t.Fatalf("the rebuild posted %T, want diagnosticsMsg", msg)
+			}
+			if dm.gen != m.followGen {
+				t.Fatalf("the diagnostics carry epoch %d, want the rebuilt %d", dm.gen, m.followGen)
+			}
+			if len(dm.diags) != 1 {
+				t.Fatalf("the rebuilt follower's diagnostics were not captured: %v", dm.diags)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the rebuilt follower's diagnostics were never posted")
+		}
+
+		m.Close() // release the parked Run goroutine and the watcher seams
+		if !rebuilt.isClosed() {
+			t.Fatal("Close did not release the rebuilt follower")
 		}
 	})
 }

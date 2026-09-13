@@ -31,6 +31,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -72,15 +74,44 @@ type followErrMsg struct {
 	err error
 }
 
+// diagnosticsMsg carries the follower's watch-coverage diagnostics off the
+// goroutine that built it and onto the update goroutine. A non-empty list is
+// the non-fatal narrowed watch set D-12 forbids hiding; only the list's
+// emptiness is ever read — the strings themselves never enter the frame
+// (T-02-04, RESEARCH Open Question 3).
+type diagnosticsMsg struct {
+	gen   int
+	diags []string
+}
+
+// follower is the model's handle on one running follower: the operations the
+// model drives it through. It is an interface so the rebuild path — the one
+// place the model closes and re-creates a follower — is testable without
+// forking git; the production implementation is *follow.Follower.
+type follower interface {
+	SetLimit(n int)
+	ForceRefresh(ctx context.Context) error
+	Diagnostics() []string
+	Close() error
+	Run(ctx context.Context) error
+}
+
+// defaultNewFollower is the production constructor behind the newFollower seam.
+func defaultNewFollower(roots watch.Roots, opts follow.Options, emit follow.EmitFunc) (follower, error) {
+	return follow.New(roots, opts, emit)
+}
+
 // model is the tea.Model. It owns no I/O beyond the follower goroutine, and
 // every field it renders is written on the event-loop goroutine (the follower
 // only ever posts messages).
 type model struct {
-	ctx       context.Context
-	gitDir    string
-	commonDir string
-	opts      follow.Options
-	profile   render.Profile
+	ctx context.Context
+	// roots is the two-root watch set a follower is built on: the same
+	// {GitDir, CommonDir} pair runFollow constructs, kept here because a dead
+	// watcher must be rebuildable with the roots it was built from (D-13).
+	roots   watch.Roots
+	opts    follow.Options
+	profile render.Profile
 
 	win log.Window
 	// rows is the loaded region's body: one row per commit plus one per
@@ -148,10 +179,20 @@ type model struct {
 	// stays on the same commit while commits arrive and only falls back to a
 	// clamped index when that commit has genuinely left the region.
 	anchor string
-	// followErr is the last non-nil Follower.Run return. The banner renders a
-	// fixed literal for it; the error value itself never enters the frame
-	// (T-02-04) and reaches the user through stderr on exit.
+	// followErr is the last non-nil Follower.Run or ForceRefresh return. The
+	// banner renders a fixed literal selected by width; the error value itself
+	// never enters the frame (T-02-04, T-02-23) and reaches the user through
+	// stderr after the program exits.
 	followErr error
+	// degraded is D-12's watcher-death state. It clears only on evidence of
+	// success — a window arriving from a (rebuilt) follower — never on a key
+	// press, so the banner cannot blink out while the watcher is still dead
+	// (decision lock: no generation counter).
+	degraded bool
+	// reducedCoverage is a non-empty Follower.Diagnostics(): the watch set is
+	// narrowed but alive. It owns the same banner row as death, dim rather than
+	// red, and clears when a re-captured list is empty.
+	reducedCoverage bool
 
 	// now is the clock seam. Relative labels are computed when a window
 	// arrives and stored in the row strings, so render() itself never reads
@@ -167,13 +208,19 @@ type model struct {
 	// launchFollowLoad.
 	launchLoad func(budget int)
 
+	// newFollower builds one follower from the watch roots and options. It is a
+	// field so the rebuild path can be driven by a test double; the production
+	// value is defaultNewFollower. It is written only by the constructor, so
+	// the goroutines that read it need no lock.
+	newFollower func(roots watch.Roots, opts follow.Options, emit follow.EmitFunc) (follower, error)
+
 	// mu guards the follower handle, its epoch, Close(), and limit — the
 	// extraction size a follower started later must extract at. The emit
 	// closure and the follower goroutine run off the event loop and touch the
 	// first two; limit is written by the update goroutine and read when a
 	// follower (re)starts.
 	mu        sync.Mutex
-	follower  *follow.Follower
+	follower  follower
 	followGen int
 	limit     int
 
@@ -183,8 +230,9 @@ type model struct {
 }
 
 // newModel constructs the Log view for one repository. It performs no I/O:
-// the follower is created inside Init's goroutine.
-func newModel(ctx context.Context, gitDir, commonDir string, opts follow.Options, profile render.Profile) *model {
+// the follower is created inside Init's goroutine, from the same watch roots a
+// rebuild would use.
+func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, profile render.Profile) *model {
 	h := help.New()
 	// The chrome is dim default-foreground, never a palette of its own. The
 	// zero Styles render plain text, so the help component can never introduce
@@ -196,12 +244,11 @@ func newModel(ctx context.Context, gitDir, commonDir string, opts follow.Options
 	h.Ellipsis = ""
 
 	m := &model{
-		ctx:       ctx,
-		gitDir:    gitDir,
-		commonDir: commonDir,
-		opts:      opts,
-		profile:   profile,
-		win:       log.Window{Commits: []log.Commit{}},
+		ctx:     ctx,
+		roots:   roots,
+		opts:    opts,
+		profile: profile,
+		win:     log.Window{Commits: []log.Commit{}},
 		// The pane is never blank at launch: the first frame carries the
 		// loading row until the follower's initial emission lands, and Init
 		// arms the tick chain that animates it.
@@ -220,6 +267,7 @@ func newModel(ctx context.Context, gitDir, commonDir string, opts follow.Options
 	m.vp.SoftWrap = false
 	m.vp.SetHorizontalStep(panStep)
 	m.launchLoad = m.launchFollowLoad
+	m.newFollower = defaultNewFollower
 	return m
 }
 
@@ -233,12 +281,19 @@ func newModel(ctx context.Context, gitDir, commonDir string, opts follow.Options
 // read from the follower goroutine, which Init starts after the event loop is
 // live. The model is released on every return path — including a panic that
 // unwind-protects its way back here — because Close is deferred.
-func Run(ctx context.Context, gitDir, commonDir string, opts follow.Options, profile render.Profile) error {
-	m := newModel(ctx, gitDir, commonDir, opts, profile)
+func Run(ctx context.Context, roots watch.Roots, opts follow.Options, profile render.Profile) error {
+	m := newModel(ctx, roots, opts, profile)
 	defer m.Close()
 	p := tea.NewProgram(m)
 	m.send = p.Send
 	_, err := p.Run()
+	// The in-app banner told the user watching stopped; the error value itself
+	// never entered the frame, so it reaches stderr here, after the terminal has
+	// been restored (T-02-23, Phase 1's diagnostics discipline). The read is
+	// safe: followErr is written only on the event loop, which has stopped.
+	if followErr := m.followErr; followErr != nil {
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", followErr)
+	}
 	return err
 }
 
@@ -282,6 +337,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.current(msg.gen) {
 			return m, nil
 		}
+		// Evidence of a working watcher: the degraded banner clears on the
+		// first arrival after a rebuild, and never on the retry itself
+		// (decision lock: no generation counter).
+		m.degraded = false
 		return m, m.setWindow(msg.win)
 
 	case followErrMsg:
@@ -289,7 +348,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.followErr = msg.err
+		m.degraded = true
 		m.loading = false
+		m.syncBody()
+		return m, nil
+
+	case diagnosticsMsg:
+		if !m.current(msg.gen) {
+			return m, nil
+		}
+		// A re-captured list is the only thing that clears the flag, so a
+		// narrowed watch set stays visible until the rebuild proves otherwise.
+		m.reducedCoverage = len(msg.diags) > 0
 		m.syncBody()
 		return m, nil
 
@@ -585,7 +655,7 @@ func (m *model) bodyRows() int { return len(m.rows.rows) }
 
 // paneBodyRows is the body band's row count for the current frame: the
 // UI-SPEC's grid band, one row shorter while the banner is up.
-func (m *model) paneBodyRows() int { return paneRows(m.height, m.followErr != nil) }
+func (m *model) paneBodyRows() int { return paneRows(m.height, m.bannerVisible()) }
 
 // followCursor scrolls the viewport so the cursor's row is inside its band.
 // The offset is computed here, from the cursor; the viewport is never asked to
@@ -782,21 +852,48 @@ func sameCommitData(a, b log.Commit) bool {
 		slices.Equal(a.Raccord, b.Raccord)
 }
 
-// refreshCmd is the D-13 escape hatch: a full re-extract now, bypassing the
-// fingerprint gate, keeping the anchor. It is a command, never inline work:
-// the follower's emit closure calls Program.Send on an unbuffered channel, so
-// a synchronous restart from inside Update would deadlock against itself.
+// refreshCmd is the D-13 escape hatch, and the branch is taken here, on the
+// update goroutine, from the state the frame is showing: healthy, `r` forces a
+// full re-extract now (bypassing the fingerprint gate); degraded, it rebuilds
+// the watcher. Either way the work is a command, never inline: the follower's
+// emit closure calls Program.Send on an unbuffered channel, so a synchronous
+// restart or refresh from inside Update would deadlock against itself
+// (T-02-26). Neither path touches the anchor, the cursor, the filter or the
+// offset.
 func (m *model) refreshCmd() tea.Cmd {
+	if m.degraded {
+		return func() tea.Msg {
+			go m.rebuildFollower()
+			return nil
+		}
+	}
 	return func() tea.Msg {
-		go m.refresh()
+		go m.refreshNow()
 		return nil
 	}
 }
 
-// refresh retires the current follower and starts a new one. This is coarse
-// but correct: plan 02-02 adds ForceRefresh/SetLimit to internal/follow and
-// plan 02-05 rewires `r` onto them.
-func (m *model) refresh() {
+// refreshNow is the healthy `r`: one forced re-extract of the region the user
+// is already reading, at the current limit. It forks no new follower.
+func (m *model) refreshNow() {
+	m.mu.Lock()
+	f := m.follower
+	gen := m.followGen
+	m.mu.Unlock()
+	if f == nil {
+		return
+	}
+	if err := f.ForceRefresh(m.ctx); err != nil {
+		m.fail(gen, err)
+	}
+}
+
+// rebuildFollower is the degraded `r`: the current follower is closed —
+// releasing its descriptors and stopping its loop — and a replacement is built
+// and run on this goroutine (T-02-25). Closing first is what makes the banner's
+// clearing rule safe without a generation counter: the old follower emits
+// nothing further, and any arrival already in flight carries valid data.
+func (m *model) rebuildFollower() {
 	m.mu.Lock()
 	old := m.follower
 	m.follower = nil
@@ -831,7 +928,7 @@ func (m *model) startFollower() {
 		m.send(windowMsg{gen: gen, win: win})
 		return nil
 	}
-	f, err := follow.New(watch.Roots{GitDir: m.gitDir, CommonDir: m.commonDir}, opts, emit)
+	f, err := m.newFollower(m.roots, opts, emit)
 	if err != nil {
 		m.fail(gen, err)
 		return
@@ -846,6 +943,10 @@ func (m *model) startFollower() {
 		_ = f.Close()
 		return
 	}
+	// The diagnostics are captured once the follower exists and re-captured on
+	// every rebuild: a narrowed watch set is surfaced rather than swallowed
+	// (RESEARCH Open Question 3). Only the list's emptiness is read.
+	m.send(diagnosticsMsg{gen: gen, diags: f.Diagnostics()})
 	if err := f.Run(m.ctx); err != nil {
 		m.fail(gen, err)
 	}

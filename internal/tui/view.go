@@ -29,14 +29,18 @@ const tierFullWidth = 45
 // Copy fixed by the UI-SPEC's Copywriting Contract. No string in this file is
 // invented at execution time.
 const (
-	guardCopy       = "need 24x4"
-	emptyHeading    = "no commits yet"
-	emptyBody       = "make a commit and it will appear here without relaunching"
-	loadingLabel    = "loading..."
-	endOfHistory    = "end of history"
-	headNotLoaded   = "HEAD not loaded - r refreshes"
+	guardCopy     = "need 24x4"
+	emptyHeading  = "no commits yet"
+	emptyBody     = "make a commit and it will appear here without relaunching"
+	loadingLabel  = "loading..."
+	endOfHistory  = "end of history"
+	headNotLoaded = "HEAD not loaded - r refreshes"
+	// The banner row's four literals: the death pair (bold red) and the
+	// reduced-coverage pair (dim), each selected by width in live.go's banner().
 	bannerLong      = "! live updates stopped - r to retry"
 	bannerShort     = "! stopped - r to retry"
+	coverageLong    = "! watcher coverage reduced - r to rebuild"
+	coverageShort   = "! coverage reduced - r"
 	helpGrammarLine = "search  /   text = subject | author:<text> | path:<text> | Enter runs, Esc clears"
 )
 
@@ -83,7 +87,7 @@ func (m *model) render() string {
 	}
 
 	bands := make([]string, 0, 4)
-	if m.followErr != nil {
+	if m.bannerVisible() {
 		bands = append(bands, m.bannerRow())
 	}
 	bands = append(bands, m.body()...)
@@ -106,14 +110,16 @@ func (m *model) guardFrame() string {
 }
 
 // bannerRow is the D-12 degraded state: one row, a fixed literal, two
-// width-keyed forms. The underlying error is never rendered — it reaches the
-// user through stderr only (T-02-04).
+// width-keyed forms (four across the two degradation kinds), styled bold red
+// for watcher death and dim for reduced coverage. The underlying error is never
+// rendered — it reaches the user through stderr only (T-02-04, T-02-23).
 func (m *model) bannerRow() string {
-	copy := bannerShort
-	if m.width >= lipgloss.Width(bannerLong) {
-		copy = bannerLong
+	text, red := m.banner()
+	sgr := render.SGRDim
+	if red {
+		sgr = render.SGRBoldRed
 	}
-	return render.Style(copy, render.SGRBoldRed, m.profile.Enabled)
+	return render.Style(text, sgr, m.profile.Enabled)
 }
 
 // body is the body band: the loaded region's rows plus the trailing status

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 )
@@ -116,3 +117,31 @@ func (m *model) footerState() string {
 	}
 	return newCountLabel(m.newCount)
 }
+
+// banner is the D-12 degradation state's single precedence list: death
+// outranks reduced coverage — a stopped watcher is a bigger lie than a
+// narrowed one — and a healthy view has no banner at all. Both literals are
+// fixed and width-keyed; no error text can reach this row, which is why the
+// error itself is stored and written to stderr after exit (T-02-04, T-02-23).
+//
+// The red flag tells the frame which styling family to use: death is bold red,
+// reduced coverage is dim (UI-SPEC: "dim error styling, not red").
+func (m *model) banner() (text string, red bool) {
+	if m.degraded {
+		if m.width >= lipgloss.Width(bannerLong) {
+			return bannerLong, true
+		}
+		return bannerShort, true
+	}
+	if m.reducedCoverage {
+		if m.width >= lipgloss.Width(coverageLong) {
+			return coverageLong, false
+		}
+		return coverageShort, false
+	}
+	return "", false
+}
+
+// bannerVisible reports whether the banner row owns a row of the frame: the
+// body band is then one row shorter (UI-SPEC Layout grid).
+func (m *model) bannerVisible() bool { return m.degraded || m.reducedCoverage }
