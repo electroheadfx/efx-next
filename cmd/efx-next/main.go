@@ -180,6 +180,21 @@ func runFollow(ctx context.Context, gitDir string, opts follow.Options, profile 
 		return exitFailure
 	}
 
+	// diagnostics is filled once the watcher exists; the TTY emit wrapper reads
+	// it at the first emit, which can only happen inside f.Run — after
+	// follow.New has returned and the slice has been populated.
+	var diagnostics []string
+	diagnosticsReported := false
+	reportDiagnostics := func() {
+		if diagnosticsReported {
+			return
+		}
+		diagnosticsReported = true
+		for _, d := range diagnostics {
+			fmt.Fprintf(os.Stderr, "efx-next: watch diagnostic: %s\n", d)
+		}
+	}
+
 	var emit follow.EmitFunc
 	if asJSON {
 		// render.WriteEnvelope marshals the whole object before writing and
@@ -188,7 +203,17 @@ func runFollow(ctx context.Context, gitDir string, opts follow.Options, profile 
 		// unbuffered, so a pipe reader sees each refresh as it happens.
 		emit = func(win log.Window) error { return render.WriteEnvelope(os.Stdout, win) }
 	} else {
-		emit = func(win log.Window) error { return repaint(os.Stdout, win, profile) }
+		emit = func(win log.Window) error {
+			if err := repaint(os.Stdout, win, profile); err != nil {
+				return err
+			}
+			// The opening repaint begins by clearing the screen, so a
+			// diagnostic written before it would be erased before it could be
+			// read and a degraded watch set would look exactly like a healthy
+			// idle log (WR-03). Write it once the first frame has been painted.
+			reportDiagnostics()
+			return nil
+		}
 	}
 
 	// The second root is resolved HERE and nowhere else: --follow is the only
@@ -212,16 +237,24 @@ func runFollow(ctx context.Context, gitDir string, opts follow.Options, profile 
 	}
 	defer f.Close()
 
-	// A degraded watch set is announced once, here, before the opening line:
-	// registration-time degradation (an absent required ref directory, a
-	// namespace directory that could not be added) is otherwise indistinguishable
-	// from a healthy idle log. stderr only — the stdout contract stays pure
-	// (T-04-04), and a diagnostic is not an error, so the stream still opens.
-	for _, d := range f.Diagnostics() {
-		fmt.Fprintf(os.Stderr, "efx-next: watch diagnostic: %s\n", d)
+	// A degraded watch set is announced once: registration-time degradation (an
+	// absent required ref directory, a namespace directory that could not be
+	// added) is otherwise indistinguishable from a healthy idle log. stderr
+	// only — the stdout contract stays pure (T-04-04), and a diagnostic is not
+	// an error, so the stream still opens.
+	//
+	// WHERE it lands is mode-dependent. A JSON consumer does not share a screen
+	// between stderr and stdout, so it is written before the stream opens; the
+	// TTY path instead writes it from the emit wrapper above, once the opening
+	// repaint has cleared and redrawn the screen (WR-03).
+	diagnostics = f.Diagnostics()
+	if asJSON {
+		reportDiagnostics()
 	}
 
 	if err := f.Run(ctx); err != nil {
+		// A failure before the first frame still owes the diagnostics.
+		reportDiagnostics()
 		if asJSON {
 			// D-12: the stream closes with a final machine-readable error
 			// object, so a consumer can never mistake a dead follower for a
