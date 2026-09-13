@@ -1,0 +1,274 @@
+package test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// The renderer's alt-screen transition is the observable proof that the TUI
+// took the terminal over and, on the way out, gave it back: both tests here key
+// on the pair.
+const (
+	altScreenEnter = "\x1b[?1049h"
+	altScreenLeave = "\x1b[?1049l"
+)
+
+// scriptPath is the only PTY this harness uses. BSD script gives the child a
+// real tty and propagates its exit status, which is exactly the contract under
+// test, and it is already on every host the binary targets — a third-party pty
+// module would put a dependency in go.mod the plan forbids.
+const scriptPath = "/usr/bin/script"
+
+// TestTUINonTTYRefusal pins CLI-01's guard order: with stdout redirected the
+// interactive view is refused before any git fork, so the refusal names the
+// terminal rather than the repository even when the working directory is not a
+// repository at all.
+func TestTUINonTTYRefusal(t *testing.T) {
+	const want = "the interactive view needs a terminal"
+
+	t.Run("inside a repository", func(t *testing.T) {
+		stdout, stderr, code := runEf(t, newTempRepo(t))
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1", code)
+		}
+		if len(stdout) != 0 {
+			t.Fatalf("a refused run wrote %d bytes to stdout: %q", len(stdout), stdout)
+		}
+		if !strings.Contains(string(stderr), want) {
+			t.Fatalf("stderr does not carry the terminal refusal: %s", stderr)
+		}
+	})
+
+	t.Run("guard precedes discovery", func(t *testing.T) {
+		stdout, stderr, code := runEf(t, t.TempDir())
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1", code)
+		}
+		if len(stdout) != 0 {
+			t.Fatalf("a refused run wrote %d bytes to stdout: %q", len(stdout), stdout)
+		}
+		if !strings.Contains(string(stderr), want) {
+			t.Fatalf("the terminal guard did not fire first: %s", stderr)
+		}
+		if strings.Contains(string(stderr), "not a git repository") {
+			t.Fatalf("discovery ran before the terminal guard: %s", stderr)
+		}
+	})
+}
+
+// TestTerminalRestore is T-02-02's observable half: after a normal quit and
+// after a real SIGINT the alt screen is left again, so the terminal is handed
+// back in both cases. Both subtests run the binary under a genuine PTY.
+func TestTerminalRestore(t *testing.T) {
+	// assertTranscript holds the shared contract: both transitions present in
+	// the session's own typescript.
+	assertTranscript := func(t *testing.T, s *ptySession) {
+		t.Helper()
+		ts := s.transcript(t)
+		if !strings.Contains(ts, altScreenEnter) {
+			t.Fatalf("the session never entered the alt screen:\n%q", ts)
+		}
+		if !strings.Contains(ts, altScreenLeave) {
+			t.Fatalf("the session never left the alt screen:\n%q", ts)
+		}
+	}
+
+	t.Run("q restores the terminal", func(t *testing.T) {
+		s := startPTY(t, newTempRepo(t))
+		s.waitForOutput(t, altScreenEnter, 10*time.Second)
+		s.waitForOutput(t, "help", 10*time.Second)
+		if _, err := io.WriteString(s.stdin, "q"); err != nil {
+			t.Fatalf("write q: %v", err)
+		}
+		if code := s.waitExit(t, 10*time.Second); code != 0 {
+			t.Fatalf("exit = %d, want 0", code)
+		}
+		assertTranscript(t, s)
+	})
+
+	t.Run("SIGINT restores the terminal", func(t *testing.T) {
+		s := startPTY(t, newTempRepo(t))
+		s.waitForOutput(t, altScreenEnter, 10*time.Second)
+		s.signal(t, syscall.SIGINT)
+		if code := s.waitExit(t, 10*time.Second); code != 0 {
+			t.Fatalf("exit = %d, want 0", code)
+		}
+		assertTranscript(t, s)
+	})
+}
+
+// ptySession is one `script`-wrapped run of the built binary. Its stdout is
+// drained on a goroutine into a buffer so a test can wait for a byte pattern
+// before writing input, and the child's pid is read from the pidfile the shell
+// payload wrote before exec'ing it.
+type ptySession struct {
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	typescript string
+	pidfile    string
+
+	mu  sync.Mutex
+	out bytes.Buffer
+	err error
+
+	done chan struct{}
+}
+
+// startPTY runs the binary under a real tty in dir. The payload sets a 24x80
+// window before exec'ing the binary, without which the PTY would report 0x0
+// and the renderer would clip every frame.
+func startPTY(t *testing.T, dir string) *ptySession {
+	t.Helper()
+	if _, err := os.Stat(scriptPath); err != nil {
+		t.Skipf("no %s on this host, so the PTY contract cannot be exercised", scriptPath)
+	}
+
+	tmp := t.TempDir()
+	s := &ptySession{
+		typescript: filepath.Join(tmp, "session.ts"),
+		pidfile:    filepath.Join(tmp, "child.pid"),
+		done:       make(chan struct{}),
+	}
+
+	// $$ is the shell's own pid and exec keeps it, so the pidfile names the
+	// binary's process and a signal reaches it without racing a process lookup.
+	// t.TempDir() paths carry no shell metacharacters.
+	payload := fmt.Sprintf("echo $$ > %s; stty rows 24 cols 80 2>/dev/null; exec %s", s.pidfile, efxBinary)
+	cmd := exec.Command(scriptPath, "-q", s.typescript, "/bin/sh", "-c", payload)
+	cmd.Dir = dir
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("stdin pipe: %v", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
+	cmd.Stderr = &lockedBuffer{}
+	s.cmd, s.stdin = cmd, stdin
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start %s: %v", scriptPath, err)
+	}
+
+	go func() {
+		defer close(s.done)
+		buf := make([]byte, 4096)
+		for {
+			n, err := stdout.Read(buf)
+			if n > 0 {
+				s.mu.Lock()
+				s.out.Write(buf[:n])
+				s.mu.Unlock()
+			}
+			if err != nil {
+				break
+			}
+		}
+		waitErr := cmd.Wait()
+		s.mu.Lock()
+		s.err = waitErr
+		s.mu.Unlock()
+	}()
+
+	t.Cleanup(func() {
+		select {
+		case <-s.done:
+		default:
+			_ = cmd.Process.Kill()
+			<-s.done
+		}
+	})
+	return s
+}
+
+// snapshot is the session output so far, safe to read at any time.
+func (s *ptySession) snapshot() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.out.String()
+}
+
+// waitForOutput blocks until the session's stdout carries want. Watching the
+// byte stream rather than sleeping is what makes the input write race-free:
+// the pattern can only appear after the program's startup is complete.
+func (s *ptySession) waitForOutput(t *testing.T, want string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if strings.Contains(s.snapshot(), want) {
+			return
+		}
+		select {
+		case <-s.done:
+			t.Fatalf("the session ended before %q appeared:\n%q", want, s.snapshot())
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %q in the session output within %v:\n%q", want, timeout, s.snapshot())
+		}
+	}
+}
+
+// signal sends sig to the binary itself, read from the pidfile the payload
+// wrote before exec'ing it.
+func (s *ptySession) signal(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	raw, err := os.ReadFile(s.pidfile)
+	if err != nil {
+		t.Fatalf("read pidfile: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("parse pid %q: %v", raw, err)
+	}
+	if err := syscall.Kill(pid, sig); err != nil {
+		t.Fatalf("kill %d: %v", pid, err)
+	}
+}
+
+// waitExit waits for the session to end and returns the child's exit code as
+// script propagated it.
+func (s *ptySession) waitExit(t *testing.T, timeout time.Duration) int {
+	t.Helper()
+	select {
+	case <-s.done:
+	case <-time.After(timeout):
+		_ = s.cmd.Process.Kill()
+		t.Fatalf("the PTY session was still running after %v:\n%q", timeout, s.snapshot())
+	}
+	s.mu.Lock()
+	err := s.err
+	s.mu.Unlock()
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("script did not exit cleanly: %v", err)
+	}
+	return exitErr.ExitCode()
+}
+
+// transcript returns the typescript script wrote: the session as the terminal
+// actually saw it, escape sequences included.
+func (s *ptySession) transcript(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(s.typescript)
+	if err != nil {
+		t.Fatalf("read typescript: %v", err)
+	}
+	return string(raw)
+}

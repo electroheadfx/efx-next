@@ -218,6 +218,234 @@ func TestWindowMsgReceipt(t *testing.T) {
 	})
 }
 
+// pressKey drives one key through Update and returns the command it produced.
+func pressKey(m *model, msg tea.KeyPressMsg) tea.Cmd {
+	_, cmd := m.Update(msg)
+	return cmd
+}
+
+// runCmd evaluates a tea.Cmd the way the event loop would.
+func runCmd(cmd tea.Cmd) tea.Msg { return cmd() }
+
+// TestHelpMode pins the help overlay's mode ladder: `?` opens it, `?`, `Esc`
+// and `q` close it, and the overlay takes the body region over while the log
+// rows stay out of the frame.
+func TestHelpMode(t *testing.T) {
+	open := func(t *testing.T) *model {
+		t.Helper()
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(goldenWindow())
+		pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+		return m
+	}
+
+	t.Run("? opens", func(t *testing.T) {
+		m := open(t)
+		if m.mode != modeHelp {
+			t.Fatalf("mode = %d, want modeHelp", m.mode)
+		}
+		frame := m.render()
+		if !strings.Contains(frame, helpGrammarLine) {
+			t.Fatalf("the overlay lacks the grammar line:\n%s", frame)
+		}
+		if strings.Contains(frame, "aaa1111") {
+			t.Fatalf("the overlay must take the body region over:\n%s", frame)
+		}
+	})
+
+	t.Run("? closes", func(t *testing.T) {
+		m := open(t)
+		pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+		if m.mode != modeLog {
+			t.Fatal("? did not close the overlay")
+		}
+		if !strings.Contains(m.render(), "aaa1111") {
+			t.Fatal("the log did not return")
+		}
+	})
+
+	t.Run("esc closes", func(t *testing.T) {
+		m := open(t)
+		pressKey(m, tea.KeyPressMsg{Code: tea.KeyEsc})
+		if m.mode != modeLog {
+			t.Fatal("esc did not close the overlay")
+		}
+	})
+
+	t.Run("q closes without quitting", func(t *testing.T) {
+		m := open(t)
+		if cmd := pressKey(m, tea.KeyPressMsg{Code: 'q', Text: "q"}); cmd != nil {
+			t.Fatalf("q in help mode returned a command: %v", runCmd(cmd))
+		}
+		if m.mode != modeLog {
+			t.Fatal("q did not close the overlay")
+		}
+	})
+
+	t.Run("overlay at the 24x4 floor", func(t *testing.T) {
+		m := open(t)
+		m.width, m.height = 24, 4
+		frame := m.render()
+		rows := strings.Split(frame, "\n")
+		if last := rows[len(rows)-1]; !strings.Contains(last, "? help") {
+			t.Fatalf("the footer vanished in help mode: %q", last)
+		}
+		// The grammar line is wider than the pane and must render as-is: the
+		// overlay never reflows the frame (UI-SPEC E4 long-text).
+		if !strings.Contains(frame, helpGrammarLine) {
+			t.Fatalf("the grammar line was reflowed:\n%s", frame)
+		}
+	})
+}
+
+// TestHelpOverlayColumns pins the UI-SPEC's overlay layout rule: two columns at
+// W >= 60, one below.
+func TestHelpOverlayColumns(t *testing.T) {
+	cases := []struct {
+		name    string
+		width   int
+		twoCols bool
+	}{
+		{"two columns at 60", 60, true},
+		{"one column at 59", 59, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestModel(render.Profile{})
+			m.width, m.height = tc.width, 24
+			m.setWindow(goldenWindow())
+			pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+
+			body := m.helpBody()
+			sameLine := false
+			for _, line := range strings.Split(body, "\n") {
+				if strings.Contains(line, "move up") && strings.Contains(line, "pan left") {
+					sameLine = true
+				}
+			}
+			if sameLine != tc.twoCols {
+				t.Fatalf("two columns = %v, want %v:\n%s", sameLine, tc.twoCols, body)
+			}
+			if !strings.Contains(body, helpGrammarLine) {
+				t.Fatalf("the overlay lacks the grammar line:\n%s", body)
+			}
+		})
+	}
+}
+
+// TestQuit pins the quit contract: `q` quits from log mode and `ctrl+c` quits
+// from every mode, both by returning the QuitMsg command.
+func TestQuit(t *testing.T) {
+	quitCmd := func(t *testing.T, m *model, msg tea.KeyPressMsg) {
+		t.Helper()
+		cmd := pressKey(m, msg)
+		if cmd == nil {
+			t.Fatal("no command returned")
+		}
+		if _, ok := runCmd(cmd).(tea.QuitMsg); !ok {
+			t.Fatalf("the command did not produce QuitMsg: %v", runCmd(cmd))
+		}
+	}
+
+	t.Run("q quits from log mode", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		quitCmd(t, m, tea.KeyPressMsg{Code: 'q', Text: "q"})
+	})
+
+	t.Run("ctrl+c quits from log mode", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		quitCmd(t, m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	})
+
+	t.Run("ctrl+c quits from help mode", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+		quitCmd(t, m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	})
+}
+
+// TestMode pins the precedence ladder's observable part in this plan: movement
+// and pan keys are inert in help mode (Pitfall 8's one-owner rule) and in log
+// mode nothing but the declared bindings acts.
+func TestMode(t *testing.T) {
+	inert := []tea.KeyPressMsg{
+		{Code: 'j', Text: "j"},
+		{Code: 'k', Text: "k"},
+		{Code: 'g', Text: "g"},
+		{Code: 'G', Text: "G"},
+		{Code: 'h', Text: "h"},
+		{Code: 'l', Text: "l"},
+		{Code: '0', Text: "0"},
+	}
+	t.Run("movement is inert in help mode", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(goldenWindow())
+		pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+		for _, msg := range inert {
+			if cmd := pressKey(m, msg); cmd != nil {
+				t.Fatalf("%q produced a command in help mode", msg.String())
+			}
+			if m.mode != modeHelp {
+				t.Fatalf("%q left help mode", msg.String())
+			}
+		}
+	})
+
+	t.Run("movement is inert in log mode", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(goldenWindow())
+		for _, msg := range inert {
+			if cmd := pressKey(m, msg); cmd != nil {
+				t.Fatalf("%q produced a command in log mode", msg.String())
+			}
+		}
+	})
+
+	t.Run("esc is inert in log mode", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		if cmd := pressKey(m, tea.KeyPressMsg{Code: tea.KeyEsc}); cmd != nil {
+			t.Fatal("esc produced a command in log mode")
+		}
+	})
+}
+
+// TestRefresh pins D-13's `r`: a fire-and-forget command whose work runs off
+// the update goroutine, with the cursor anchor preserved across it.
+func TestRefresh(t *testing.T) {
+	t.Run("r returns a command", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(goldenWindow())
+		m.anchor = "bbb2222"
+		cmd := pressKey(m, tea.KeyPressMsg{Code: 'r', Text: "r"})
+		if cmd == nil {
+			t.Fatal("r returned no command, so the re-extract would run inline in Update")
+		}
+		if msg := runCmd(cmd); msg != nil {
+			t.Fatalf("the refresh command must be fire-and-forget, got %v", msg)
+		}
+		if m.anchor != "bbb2222" {
+			t.Fatalf("the refresh changed the anchor to %q", m.anchor)
+		}
+	})
+
+	t.Run("r is inert in help mode", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+		if cmd := pressKey(m, tea.KeyPressMsg{Code: 'r', Text: "r"}); cmd != nil {
+			t.Fatal("r produced a command in help mode")
+		}
+	})
+}
+
 // TestBannerWidths pins the D-12 degraded state: a fixed literal, two
 // width-keyed forms, and never the error's own text in the frame (T-02-04).
 func TestBannerWidths(t *testing.T) {
