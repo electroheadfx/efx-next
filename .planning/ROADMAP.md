@@ -92,13 +92,13 @@ Plans:
   4. Commits arriving while the user reads older history never move the view — an "N new commits" counter appears and one action jumps to it; relative timestamps stay fresh without any git event.
   5. The user can search or filter the log by message, author, or path with results spanning all history, and can copy the selected commit hash without a mouse (OSC 52) with visible confirmation; quitting or crashing (Ctrl-C, SIGINT, panic) always restores the terminal.
 
-**Plans**: 1/6 plans executed
+**Plans**: 2/6 plans executed
 Plans:
 
 **Wave 1**
 
 - [x] 02-01-PLAN.md — TUI skeleton end to end: offline Charm v2 dependency set (lipgloss pinned v2.0.5), AltScreen Log view from the bounded first window, two-valued exit contract with terminal restore, `?` help and manual refresh, golden-frame harness and the below-floor guard (tracer)
-- [ ] 02-02-PLAN.md — Search seam and graph-alphabet repair: argv-only `git.SearchSpec` with `--fixed-strings`, the follower's additive query/limit/force-refresh surface, and the widened pure-drawing graph alphabet
+- [x] 02-02-PLAN.md — Search seam and graph-alphabet repair: argv-only `git.SearchSpec` with `--fixed-strings`, the follower's additive query/limit/force-refresh surface, and the widened pure-drawing graph alphabet
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -175,7 +175,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
-| 2. Live Log View | 1/6 | In Progress|  |
+| 2. Live Log View | 2/6 | In Progress|  |
 | 3. GSD Parser (Headless) | 0/TBD | Not started | - |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |

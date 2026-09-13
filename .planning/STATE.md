@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 02
 current_phase_name: Live Log View
 status: executing
-stopped_at: Completed 02-01-PLAN.md
-last_updated: "2026-09-13T17:21:39.968Z"
+stopped_at: Completed 02-02-PLAN.md
+last_updated: "2026-09-13T17:33:07.180Z"
 last_activity: 2026-09-13
 last_activity_desc: Phase 02 execution started
-state_head: 1f8e0ae345cce52e64774a2db4b2d3b236505727
+state_head: d2c452508baa33a8b2ba71babe49c035bbae276c
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 11
-  completed_plans: 6
+  completed_plans: 7
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-13)
 ## Current Position
 
 Phase: 02 (Live Log View) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Ready to execute
 Last activity: 2026-09-13 — Phase 02 execution started
 
@@ -64,6 +64,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 01 P04 | 9min | 3 tasks | 7 files |
 | Phase 01 P05 | 22min | 2 tasks | 9 files |
 | Phase 02 P01 | 19 | 3 tasks | 14 files |
+| Phase 02 P02 | 9 | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -98,6 +99,9 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 02]: The help overlay's two macro-columns are the frame's decision (mid = len(groups)/2, navigation left, actions right): the bubbles component lays the groups it is handed side by side and never stacks them
 - [Phase 02]: PTY tests use /usr/bin/script only, with the child PID written to a pidfile before exec so the SIGINT case is race-free; no creack/pty dependency enters go.mod
 - [Phase 02]: Colour and terminal-ness stay independent: --color=never on a TTY still repaints, --color=always into a pipe still refuses
+- [Phase 02]: SearchArgs delegates the budget to LogArgs so the unfiltered traversal stays byte-identical to Phase 1's (the --follow regression net)
+- [Phase 02]: ForceRefresh is a TryLock no-op while a debounced refresh is in flight; SetLimit clamps n<1 to 1
+- [Phase 02]: Options.Query is *git.SearchSpec with nil = unfiltered; the graph alphabet was widened to git's own drawing set, never a general text filter
 
 ### Pending Todos
 
@@ -120,6 +124,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-13T17:21:39.950Z
-Stopped at: Completed 02-01-PLAN.md
+Last session: 2026-09-13T17:33:07.162Z
+Stopped at: Completed 02-02-PLAN.md
 Resume file: None
