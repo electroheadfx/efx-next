@@ -40,15 +40,78 @@ key-decisions:
   - "Read-only is proven on state, not intent: no *.lock anywhere under .git, unchanged .git/index mtime / status / HEAD after each one-shot run, and the recursive .planning/ digest reproduced after all three paths"
 requirements-completed: [CLI-02, CLI-03, ROBUST-03, ROBUST-04]
 coverage:
-  - deliverable: "Hostile commit subject and branch names stay inert in json, --color=never and --color=always"
+  - id: D1
+    description: "Hostile commit subject and branch names stay inert in json, --color=never and --color=always"
+    requirement: "ROBUST-03"
+    verification:
+      - kind: e2e
+        ref: "test/hostile_test.go#TestHostileRepositoryContentStaysInert/json"
+        status: pass
+      - kind: e2e
+        ref: "test/hostile_test.go#TestHostileRepositoryContentStaysInert/text color=never"
+        status: pass
+      - kind: e2e
+        ref: "test/hostile_test.go#TestHostileRepositoryContentStaysInert/text color=always"
+        status: pass
+      - kind: unit
+        ref: "internal/log/sanitize_test.go#TestSanitize"
+        status: pass
+      - kind: unit
+        ref: "internal/log/sanitize_test.go#TestSanitizeInvalidUTF8"
+        status: pass
     human_judgment: false
-  - deliverable: "CLI edge cases and exit codes frozen as executable assertions (outside repo, unborn HEAD, rejected window flags, non-TTY follow)"
+  - id: D2
+    description: "CLI edge cases and exit codes frozen as executable assertions (outside repo, unborn HEAD, rejected window flags, non-TTY follow)"
+    requirement: "CLI-02"
+    verification:
+      - kind: e2e
+        ref: "test/cli_contract_test.go#TestCLIContract/outside a repository"
+        status: pass
+      - kind: e2e
+        ref: "test/cli_contract_test.go#TestCLIContract/empty repository"
+        status: pass
+      - kind: e2e
+        ref: "test/cli_contract_test.go#TestCLIContract/rejected window flags spawn no git process"
+        status: pass
+      - kind: e2e
+        ref: "test/cli_contract_test.go#TestCLIContract/text follow without a terminal names --json"
+        status: pass
+      - kind: e2e
+        ref: "test/follow_integration_test.go#TestFollowTextStreamsOnlyToATerminal"
+        status: pass
     human_judgment: false
-  - deliverable: "--color=never and SGR-stripped --color=always are byte-identical, including under NO_COLOR"
+  - id: D3
+    description: "--color=never and SGR-stripped --color=always are byte-identical, including under NO_COLOR"
+    requirement: "CLI-02"
+    verification:
+      - kind: e2e
+        ref: "test/cli_contract_test.go#TestCLIContract/colour modes carry identical logical content"
+        status: pass
     human_judgment: false
-  - deliverable: "No run (one-shot text, one-shot JSON, follow session) leaves a lock file, writes .planning/, or moves the index"
+  - id: D4
+    description: "No run (one-shot text, one-shot JSON, follow session) leaves a lock file, writes .planning/, or moves the index"
+    requirement: "ROBUST-04"
+    verification:
+      - kind: e2e
+        ref: "test/readonly_test.go#TestReadOnly/one-shot text"
+        status: pass
+      - kind: e2e
+        ref: "test/readonly_test.go#TestReadOnly/one-shot json"
+        status: pass
+      - kind: e2e
+        ref: "test/readonly_test.go#TestReadOnly/follow session"
+        status: pass
+      - kind: unit
+        ref: "internal/git/env_test.go#TestGitEnvAppendsReadOnlySuppressions"
+        status: pass
     human_judgment: false
-  - deliverable: "CGO_ENABLED=0 build runs with an empty environment and only the system git on PATH"
+  - id: D5
+    description: "CGO_ENABLED=0 build runs with an empty environment and only the system git on PATH"
+    requirement: "CLI-03"
+    verification:
+      - kind: other
+        ref: "CGO_ENABLED=0 go build -trimpath -o /tmp/efx-static ./cmd/efx-next && env -i PATH=/usr/bin:/bin HOME=/tmp /tmp/efx-static log --json -> schemaVersion 1, count == len(commits)"
+        status: pass
     human_judgment: false
 actuals:
   tokens: 13592

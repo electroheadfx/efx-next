@@ -48,14 +48,65 @@ patterns-established:
   - "Quiet-period assertions measure absence over 1500 ms against a 3 s refresh budget, so a false negative can never pass"
 requirements-completed: [LOG-02, ROBUST-04]
 coverage:
-  - deliverable: "Bounded directory-only watch set (.git, refs, refs/heads required; refs/tags, refs/remotes, logs optional)"
+  - id: D1
+    description: "Bounded directory-only watch set (.git, refs, refs/heads required; refs/tags, refs/remotes, logs optional)"
+    requirement: "LOG-02"
+    verification:
+      - kind: unit
+        ref: "internal/watch/watch_test.go#TestBuildFreshRepository"
+        status: pass
+      - kind: unit
+        ref: "internal/watch/watch_test.go#TestRegisterSkipsAbsentOptionalPaths"
+        status: pass
+      - kind: unit
+        ref: "internal/watch/watch_test.go#TestWatchListContainsOnlyDirectories"
+        status: pass
+      - kind: integration
+        ref: "test/follow_integration_test.go#TestFollowDegradedWatchSetIsVisible"
+        status: pass
     human_judgment: false
-  - deliverable: "Debounce plus gc-invariant fingerprint gate: exactly one refresh per observable change"
+  - id: D2
+    description: "Debounce plus gc-invariant fingerprint gate: exactly one refresh per observable change"
+    requirement: "LOG-02"
+    verification:
+      - kind: unit
+        ref: "internal/follow/follow_test.go#TestDebounceCoalescesABurstIntoExactlyOneFire"
+        status: pass
+      - kind: unit
+        ref: "internal/follow/follow_test.go#TestGateEmitsOnceOnFingerprintChange"
+        status: pass
+      - kind: unit
+        ref: "internal/follow/follow_test.go#TestNoEmitWhenUnchanged"
+        status: pass
+      - kind: unit
+        ref: "internal/follow/follow_test.go#TestFingerprintGCIsInvariant"
+        status: pass
+      - kind: integration
+        ref: "test/follow_integration_test.go#TestFollowEmitsExactlyOneLinePerCommit"
+        status: pass
+      - kind: integration
+        ref: "test/follow_integration_test.go#TestFollowWorkingTreeSaveEmitsNothing"
+        status: pass
     human_judgment: false
-  - deliverable: "Watcher-death contract: a dead follower is loud (stderr, non-zero exit, final NDJSON error object)"
+  - id: D3
+    description: "Watcher-death contract: a dead follower is loud (stderr, non-zero exit, final NDJSON error object)"
+    requirement: "LOG-02"
+    verification:
+      - kind: unit
+        ref: "internal/follow/follow_test.go#TestHealthOnRemoveUnrestorableDirectoryIsWatcherDeath"
+        status: pass
+      - kind: unit
+        ref: "internal/follow/follow_test.go#TestGateFingerprintErrorTerminatesTheFollower"
+        status: pass
+      - kind: integration
+        ref: "test/follow_integration_test.go#TestFollowWatcherDeathIsLoud"
+        status: pass
     human_judgment: false
-  - deliverable: "GitHub-style live pane look and feel of the TTY repaint"
+  - id: D4
+    description: "GitHub-style live pane look and feel of the TTY repaint"
+    verification: []
     human_judgment: true
+    rationale: "Flicker, cursor placement and visual stability cannot be observed through the NDJSON stream — the pty probe confirms ordering and repaint count only (clear-screen at byte 0, diagnostic at byte 123, exactly one repaint in 2.5 s idle). Whether the live repaint reads as a smooth GitHub-style pane in a real herdr pane is an aesthetic judgment."
 actuals:
   tokens: 19781
   tasks: 3
