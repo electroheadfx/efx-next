@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -41,10 +42,18 @@ const extractAttempts = 4
 // Options are the window options one refresh extracts with: the same values
 // cmd/efx-next resolves from --limit/--skip for the one-shot path, so a
 // refresh is always the bounded window the CLI would have printed.
+//
+// Query is the optional search filter. It is a pointer so that nil means
+// "unfiltered": a zero-valued struct cannot express that without a second
+// boolean, and the unfiltered path must stay byte-identical to Phase 1's
+// bounded extraction for the --follow regression net.
+//
+// A filter is a live lens (D-06), not a snapshot. The spec lives here and every
+// refresh re-runs the traversal because extractWindow reads it — never because
+// a caller filters a window it already holds.
 type Options struct {
 	Limit int
 	Skip  int
-	// Query is the optional search filter. RED-phase compile shim.
 	Query *git.SearchSpec
 }
 
@@ -79,8 +88,23 @@ func (e *Error) Unwrap() error { return e.Err }
 // Follower owns the one debounce timer, the refresh gate and the watch tier.
 type Follower struct {
 	gitDir string
-	opts   Options
-	emit   EmitFunc
+	// mu guards opts. SetLimit and SetQuery are called from the Bubble Tea
+	// update loop while Run extracts on its own goroutine, so every read of the
+	// mutable options takes this mutex: extractWindow snapshots them once at the
+	// top and never touches f.opts again.
+	mu   sync.Mutex
+	opts Options
+	emit EmitFunc
+	// emitMu serializes every emission. The follower's goroutine and the update
+	// loop's forced-refresh path can both trigger one, so the serialization
+	// lives here rather than being assumed by the caller: two concurrent
+	// refreshes must never interleave their frames.
+	emitMu sync.Mutex
+	// refreshMu makes a refresh atomic with respect to another refresh. A
+	// forced refresh takes it with TryLock and gives up when a debounced one is
+	// already in flight, so a keypress during a refresh is a no-op rather than
+	// a queue that blocks the update loop.
+	refreshMu sync.Mutex
 	// watcher is the only fsnotify watcher in this package: registration goes
 	// through internal/watch, so no path outside the bounded set can ever be
 	// added and the health invariant always covers everything registered.
@@ -141,13 +165,13 @@ func New(roots watch.Roots, opts Options, emit EmitFunc) (*Follower, error) {
 // opening snapshot line. Because it reuses the state New() already recorded,
 // the first tick after an idle period cannot produce a duplicate render.
 func (f *Follower) Run(ctx context.Context) error {
-	win, settled, err := f.extractWindow(ctx)
+	// The opening emission is a refresh like any other, so it takes refreshMu:
+	// a forced refresh issued from the update loop must not interleave with it.
+	f.refreshMu.Lock()
+	err := f.refresh(ctx)
+	f.refreshMu.Unlock()
 	if err != nil {
 		return err
-	}
-	f.lastFP = settled
-	if err := f.emit(win); err != nil {
-		return &Error{Op: "emit", Err: err}
 	}
 
 	events := f.watcher.Events()
@@ -211,6 +235,82 @@ func (f *Follower) Close() error {
 	return f.watcher.Close()
 }
 
+// SetLimit updates the extraction budget the next refresh uses. The Bubble Tea
+// update loop calls it on resize and on auto-load (D-08), so it takes the
+// options mutex and returns immediately: no git fork happens here, and no
+// caller ever builds argv.
+//
+// n is clamped to at least 1, because a non-positive budget would become
+// --max-count=0 and silently empty the log. Nothing here arms a timer, starts
+// a goroutine or touches the debounce window.
+func (f *Follower) SetLimit(n int) {
+	if n < 1 {
+		n = 1
+	}
+	f.mu.Lock()
+	f.opts.Limit = n
+	f.mu.Unlock()
+}
+
+// SetQuery applies — or, with nil, clears — the live-lens filter (D-06). The
+// spec pointer is stored, never copied into a snapshot: every later refresh
+// re-runs the traversal, which is what makes a filter live rather than a
+// one-time view of a window. The caller triggers the refresh itself
+// (ForceRefresh), because the follower has no argument-less "something
+// changed" signal to hang it on.
+//
+// Same discipline as SetLimit: mutex-guarded, no I/O, nothing scheduled.
+func (f *Follower) SetQuery(q *git.SearchSpec) {
+	f.mu.Lock()
+	f.opts.Query = q
+	f.mu.Unlock()
+}
+
+// ForceRefresh bypasses the fingerprint gate and emits a window even when the
+// repository has not changed: this is D-13's escape hatch, the `r` key's action
+// and the trigger a filter application uses.
+//
+// A refresh already in flight wins: TryLock returns immediately and this call
+// reports success without emitting, so a keypress during a refresh is a no-op
+// rather than a queue that would block the update loop on a git fork. Nothing
+// here arms a timer — a forced refresh is a user keypress, not a schedule, so
+// the package's zero-polling invariant is unchanged.
+func (f *Follower) ForceRefresh(ctx context.Context) error {
+	if !f.refreshMu.TryLock() {
+		return nil
+	}
+	defer f.refreshMu.Unlock()
+	return f.refresh(ctx)
+}
+
+// refresh extracts and emits unconditionally, storing the fingerprint the
+// window reflects as the new gate value. It is the shared body of Run's opening
+// emission (which must populate a pane at startup rather than leave it blank
+// until the next commit) and of every forced refresh.
+//
+// The caller holds refreshMu.
+func (f *Follower) refresh(ctx context.Context) error {
+	win, settled, err := f.extractWindow(ctx)
+	if err != nil {
+		return err
+	}
+	if err := f.emitWindow(win); err != nil {
+		return &Error{Op: "emit", Err: err}
+	}
+	f.lastFP = settled
+	return nil
+}
+
+// emitWindow is the only path to the emit callback, so two concurrent refreshes
+// cannot interleave their frames. The callback may block — a TUI's
+// Program.Send is unbuffered — which is exactly why a second forced refresh
+// gives up instead of queueing behind one.
+func (f *Follower) emitWindow(win log.Window) error {
+	f.emitMu.Lock()
+	defer f.emitMu.Unlock()
+	return f.emit(win)
+}
+
 // onEvent decides what one filesystem event means, and is the only place
 // events are interpreted.
 func (f *Follower) onEvent(ev fsnotify.Event) error {
@@ -266,6 +366,12 @@ func (f *Follower) onEvent(ev fsnotify.Event) error {
 // step that turns "exactly one refresh per change" into an achieved number
 // rather than an aspiration.
 func (f *Follower) onTick(ctx context.Context) error {
+	// The whole tick is one refresh: holding refreshMu is what makes a forced
+	// refresh from the update loop a no-op instead of an interleaved second
+	// extraction.
+	f.refreshMu.Lock()
+	defer f.refreshMu.Unlock()
+
 	fp, err := f.fingerprint(ctx)
 	if err != nil {
 		return err
@@ -277,7 +383,7 @@ func (f *Follower) onTick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := f.emit(win); err != nil {
+	if err := f.emitWindow(win); err != nil {
 		return &Error{Op: "emit", Err: err}
 	}
 	f.lastFP = settled
@@ -288,6 +394,14 @@ func (f *Follower) onTick(ctx context.Context) error {
 // returns the decoded window together with the fingerprint the guard settled
 // on, so the gate stores the state the emitted window actually reflects.
 func (f *Follower) extractWindow(ctx context.Context) (log.Window, string, error) {
+	// One snapshot, taken once under the options mutex: SetLimit and SetQuery
+	// may run on the update loop's goroutine at any moment, and a torn read
+	// across the mutex is exactly the bug the snapshot prevents. Nothing below
+	// touches f.opts again.
+	f.mu.Lock()
+	skip, limit, query := f.opts.Skip, f.opts.Limit, f.opts.Query
+	f.mu.Unlock()
+
 	win := log.Window{Commits: []log.Commit{}}
 
 	head, headOK, err := git.HeadSHAIn(ctx, f.gitDir)
@@ -313,7 +427,12 @@ func (f *Follower) extractWindow(ctx context.Context) (log.Window, string, error
 	settled := ""
 	lines, err := log.GuardedExtract(extractAttempts,
 		func() ([]string, error) {
-			return git.Extract(ctx, f.gitDir, f.opts.Skip+f.opts.Limit, token)
+			// The filter is a live lens (D-06): the query is re-run on every
+			// refresh, not applied to a window the caller already holds.
+			if query == nil {
+				return git.Extract(ctx, f.gitDir, skip+limit, token)
+			}
+			return git.Search(ctx, f.gitDir, skip+limit, token, *query)
 		},
 		func() (string, error) {
 			fp, err := f.fingerprint(ctx)
@@ -325,7 +444,7 @@ func (f *Follower) extractWindow(ctx context.Context) (log.Window, string, error
 	if err != nil {
 		return log.Window{}, "", &Error{Op: "extract", Path: f.gitDir, Err: err}
 	}
-	win.Commits = log.Slice(log.ParseWindow(lines, token).Commits, f.opts.Skip, f.opts.Limit)
+	win.Commits = log.Slice(log.ParseWindow(lines, token).Commits, skip, limit)
 	return win, settled, nil
 }
 
@@ -399,15 +518,4 @@ func newStoppedTimer() *time.Timer {
 	t := time.NewTimer(0)
 	<-t.C
 	return t
-}
-
-// SetLimit is a RED-phase compile shim.
-func (f *Follower) SetLimit(n int) {}
-
-// SetQuery is a RED-phase compile shim.
-func (f *Follower) SetQuery(q *git.SearchSpec) {}
-
-// ForceRefresh is a RED-phase compile shim.
-func (f *Follower) ForceRefresh(ctx context.Context) error {
-	return errors.New("follow: ForceRefresh not implemented")
 }
