@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
 	tea "charm.land/bubbletea/v2"
@@ -30,6 +31,14 @@ const (
 	bannerLong      = "! live updates stopped - r to retry"
 	bannerShort     = "! stopped - r to retry"
 	helpGrammarLine = "search  /   text = subject | author:<text> | path:<text> | Enter runs, Esc clears"
+)
+
+// The UI-SPEC's overlay layout rule: two columns at W >= 60, one below. The
+// gap is plain spaces — the overlay paints no background and styles nothing of
+// its own.
+const (
+	helpTwoColumnWidth = 60
+	helpColumnGap      = "  "
 )
 
 // View returns the frame. AltScreen is a View field in bubbletea v2, not a
@@ -192,17 +201,36 @@ func raccordRow(r string, p render.Profile) string {
 
 // helpBody is the `?` overlay's content: the binding groups plus the search
 // grammar line, in the body region (no floating box — a box would need a
-// painted background). It renders as a single column for now; the UI-SPEC's
-// 2-column split at W >= 60 is added with its tests.
+// painted background). The 2-column/1-column split is decided here, on the
+// frame's width, because the component's own FullHelpView places the groups it
+// is handed side by side and would never stack them: the split is the frame's
+// decision, not the component's (UI-SPEC Help mode).
 func (m *model) helpBody() string {
 	groups := m.keys.FullHelp()
 	h := m.help
 	h.SetWidth(1 << 20) // the frame, not the component, owns the column split
 
-	parts := make([]string, 0, len(groups)+1)
+	if m.width < helpTwoColumnWidth {
+		return strings.Join(helpColumn(groups, h), "\n") + "\n" + helpGrammarLine
+	}
+	// The halves keep the declared order: Move, Page and Pan are the
+	// viewport's keys and stay in the left column, Search, View, Copy and
+	// Quit are actions and take the right one. At seven groups that is 9
+	// lines against 9, so the two columns read as a block.
+	mid := len(groups) / 2
+	left := strings.Join(helpColumn(groups[:mid], h), "\n")
+	right := strings.Join(helpColumn(groups[mid:], h), "\n")
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, helpColumnGap, right) +
+		"\n" + helpGrammarLine
+}
+
+// helpColumn stacks one set of binding groups vertically: each group is
+// rendered on its own — one binding per line, the component's per-group
+// layout — and the blocks follow in declaration order.
+func helpColumn(groups [][]key.Binding, h help.Model) []string {
+	parts := make([]string, 0, len(groups))
 	for _, g := range groups {
 		parts = append(parts, h.FullHelpView([][]key.Binding{g}))
 	}
-	parts = append(parts, helpGrammarLine)
-	return strings.Join(parts, "\n")
+	return parts
 }
