@@ -84,6 +84,38 @@ func goldenWindow() log.Window {
 // decision — and the pane-width cut is the viewport's, at the pane edge.
 const longSubject = "refactor: fold the relative-date ladder into the render seam so the TUI and the text mirror cannot drift"
 
+// tierWindow is the tier fixtures' window: two short commits whose *full* rows
+// fit inside a 45-cell pane whole, label and author included. goldenWindow
+// cannot carry the tier fixtures: at 45 cells its body is 40 cells and its
+// subjects are longer than that, so its author would be cut away exactly where
+// the boundary fixture must show it. Here the width, not the content, is what
+// decides the tier — the full form would still fit at 44 cells, and the compact
+// form renders anyway (LOG-07).
+func tierWindow() log.Window {
+	head := "aaa111122223333444455556666777788889999a"
+	return log.Window{
+		Head: &head,
+		Commits: []log.Commit{
+			{
+				Hash:        "aaa111122223333444455556666777788889999a",
+				ShortHash:   "aaa1111",
+				Subject:     "wire tui",
+				AuthorName:  "Ada",
+				AuthorDate:  at(-2 * time.Hour),
+				GraphPrefix: "* ",
+			},
+			{
+				Hash:        "bbb222233334444555566667777888899990000b",
+				ShortHash:   "bbb2222",
+				Subject:     "fix parser",
+				AuthorName:  "Bo",
+				AuthorDate:  at(-26 * time.Hour),
+				GraphPrefix: "* ",
+			},
+		},
+	}
+}
+
 // renderFrame builds one synthetic model from a window and a size and returns
 // its frame with a single trailing newline normalized away.
 func renderFrame(win log.Window, width, height int, profile render.Profile) string {
@@ -228,6 +260,112 @@ func TestGoldenFrames(t *testing.T) {
 			t.Fatalf("the compact tier rendered a full-tier field:\n%s", got)
 		}
 	})
+}
+
+// TestGoldenTierFrames freezes the LOG-07 ladder at its three declared sizes.
+// These are the `🧪 backstop` row's evidence: the tiers are asserted by
+// construction on the model *and* by bytes on the frame, so a regeneration that
+// silently swapped a field set for a truncation fails rather than passes.
+func TestGoldenTierFrames(t *testing.T) {
+	t.Run("45x24 is the full tier's lowest width", func(t *testing.T) {
+		got := goldenFrame(t, "full-45x24", tierWindow(), 45, 24, render.Profile{})
+
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 45, 24
+		m.setWindow(tierWindow())
+		if m.rowsTier != tierFull {
+			t.Fatalf("a 45-cell pane built the %v tier, want the full one", m.rowsTier)
+		}
+		// The boundary is visible: the frame carries a whole full row, label
+		// and author included, and no row was cut for it.
+		if !strings.Contains(got, "(2 hours ago)") {
+			t.Fatalf("the full fixture lost the age label:\n%s", got)
+		}
+		if !strings.Contains(got, "- Ada") {
+			t.Fatalf("the full fixture lost the author:\n%s", got)
+		}
+		for _, row := range m.rows.rows {
+			if w, body := ansi.StringWidth(row.text), m.vp.Width()-gutterWidth(m.vp.Width(), graphTextWidth(m.rows.rows)); w > body {
+				t.Fatalf("a full row is %d cells wide against a %d-cell body: %q", w, body, row.text)
+			}
+		}
+	})
+
+	t.Run("44x20 and 30x10 are the compact tier", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			w, h int
+		}{
+			{"compact-44x20", 44, 20},
+			{"compact-30x10", 30, 10},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got := goldenFrame(t, tc.name, tierWindow(), tc.w, tc.h, render.Profile{})
+
+				m := newTestModel(render.Profile{})
+				m.width, m.height = tc.w, tc.h
+				m.setWindow(tierWindow())
+				if m.rowsTier != tierCompact {
+					t.Fatalf("a %d-cell pane built the %v tier, want the compact one", tc.w, m.rowsTier)
+				}
+				// Compact means hash and subject only — by construction, not by
+				// a cut of the full row.
+				for i, row := range m.rows.rows {
+					if strings.Contains(row.text, "ago)") || strings.Contains(row.text, "- Ada") || strings.Contains(row.text, "- Bo") {
+						t.Fatalf("compact row %d carries a full-tier field: %q", i, row.text)
+					}
+					c := tierWindow().Commits[i]
+					if !strings.Contains(row.text, c.ShortHash) || !strings.Contains(row.text, c.Subject) {
+						t.Fatalf("compact row %d lost its hash or subject: %q", i, row.text)
+					}
+				}
+				if strings.Contains(got, "ago)") || strings.Contains(got, "- Ada") || strings.Contains(got, "- Bo") {
+					t.Fatalf("the fixture renders a full-tier field:\n%s", got)
+				}
+				if !strings.Contains(got, "aaa1111") || !strings.Contains(got, "bbb2222") {
+					t.Fatalf("the fixture lost its commit text:\n%s", got)
+				}
+			})
+		}
+	})
+}
+
+// TestFooterFits is the frame-level totality assertion across the frozen log
+// fixtures: every frame is exactly its pane's height, every row measures at most
+// its pane's width, and the last row is the footer. Below-floor guard frames are
+// excluded — they are 02-03's diagnostic, not the log's grid.
+func TestFooterFits(t *testing.T) {
+	for _, fx := range []struct {
+		name string
+		win  log.Window
+		w, h int
+	}{
+		{"live-log-80x24", goldenWindow(), 80, 24},
+		{"live-log-24x4", goldenWindow(), 24, 4},
+		{"full-45x24", tierWindow(), 45, 24},
+		{"compact-44x20", tierWindow(), 44, 20},
+		{"compact-30x10", tierWindow(), 30, 10},
+	} {
+		t.Run(fx.name, func(t *testing.T) {
+			got := renderFrame(fx.win, fx.w, fx.h, render.Profile{})
+			rows := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+			if len(rows) != fx.h {
+				t.Fatalf("the frame is %d rows, want the pane's %d:\n%s", len(rows), fx.h, got)
+			}
+			for i, row := range rows {
+				if w := ansi.StringWidth(row); w > fx.w {
+					t.Fatalf("row %d measures %d cells against a %d-cell pane, so it wraps: %q", i, w, fx.w, row)
+				}
+			}
+			footer := rows[len(rows)-1]
+			if !strings.Contains(footer, "? help") {
+				t.Fatalf("the last row is not the footer: %q", footer)
+			}
+			if !strings.Contains(footer, "/") {
+				t.Fatalf("the footer lost its counter zone: %q", footer)
+			}
+		})
+	}
 }
 
 // TestGoldenColourOverlay asserts the design's colour contract in memory: with

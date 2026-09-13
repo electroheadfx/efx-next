@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -68,18 +69,6 @@ func TestFooterZones(t *testing.T) {
 		}
 	})
 
-	t.Run("one unwrapped row at every supported width", func(t *testing.T) {
-		for _, w := range []int{24, 30, 44, 80} {
-			got := footerZones(w, "[ ]0/93[>]", headNotLoaded, ladder, h)
-			if strings.ContainsRune(got, '\n') {
-				t.Fatalf("the %d-cell footer is more than one row: %q", w, got)
-			}
-			if gotW := lipgloss.Width(got); gotW > w {
-				t.Fatalf("the %d-cell footer measured %d cells: %q", w, gotW, got)
-			}
-		}
-	})
-
 	t.Run("an empty zone leaves no orphan gap", func(t *testing.T) {
 		withState := footerZones(80, "[ ]0/52[>]", headNotLoaded, ladder, h)
 		without := footerZones(80, "[ ]0/52[>]", "", ladder, h)
@@ -94,6 +83,51 @@ func TestFooterZones(t *testing.T) {
 				lipgloss.Width(without), lipgloss.Width(withState))
 		}
 	})
+}
+
+// TestHintLadder sweeps the four declared widths and pins the UI-SPEC's drop
+// order at each of them: the footer is exactly one unwrapped row everywhere,
+// `j/k move` is the first group to go, `y copy` next and `/ search` after it,
+// while `? help` and the counter survive at the 24-cell floor (LOG-07,
+// Copywriting Contract's Footer hints row, T-02-19).
+func TestHintLadder(t *testing.T) {
+	h := newTestModel(render.Profile{}).help
+	ladder := defaultKeyMap().hintLadder()
+	// A counter from a real frame at 80 cells: eleven cells wide, so the sweep
+	// exercises the ladder and not the counter's own width.
+	const counter = "[ ] 0/69[>]"
+
+	cases := []struct {
+		width  int
+		want   []string
+		absent []string
+	}{
+		{80, []string{"j/k move", "/ search", "y copy", "? help"}, nil},
+		{44, []string{"/ search", "y copy", "? help"}, []string{"j/k move"}},
+		{30, []string{"/ search", "? help"}, []string{"j/k move", "y copy"}},
+		{24, []string{"? help"}, []string{"j/k move", "y copy", "/ search"}},
+	}
+	for _, tc := range cases {
+		t.Run(strconv.Itoa(tc.width), func(t *testing.T) {
+			got := footerZones(tc.width, counter, "", ladder, h)
+			for _, want := range append([]string{counter}, tc.want...) {
+				if !strings.Contains(got, want) {
+					t.Fatalf("the %d-cell footer lost %q: %q", tc.width, want, got)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(got, absent) {
+					t.Fatalf("the %d-cell footer kept %q: %q", tc.width, absent, got)
+				}
+			}
+			if strings.ContainsRune(got, '\n') {
+				t.Fatalf("the %d-cell footer is more than one row: %q", tc.width, got)
+			}
+			if w := lipgloss.Width(got); w > tc.width {
+				t.Fatalf("the %d-cell footer measured %d cells: %q", tc.width, w, got)
+			}
+		})
+	}
 }
 
 // TestTruncateCells pins the state zone's cut: the head survives, an ASCII

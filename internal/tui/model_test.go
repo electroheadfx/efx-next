@@ -1240,18 +1240,83 @@ func TestPanCounter(t *testing.T) {
 	})
 }
 
-// counterAt is the expected counter zone for (N, M), spelled out independently
-// of counterZone so a drift between the two is a failure rather than a
-// tautology.
-func counterAt(n, max int) string {
-	less, more := " ", " "
-	if n > 0 {
-		less = "<"
+// TestTierBoundary pins LOG-07's 45-cell boundary with one window at two widths:
+// the same rows render the full form at 45 and the compact form at 44, the
+// gutter's width is identical for the same graph content, and a tier change
+// re-clamps the pan against the content it produced.
+func TestTierBoundary(t *testing.T) {
+	at := func(width, height int) *model {
+		t.Helper()
+		m := newTestModel(render.Profile{})
+		m.width, m.height = width, height
+		m.setWindow(tierWindow())
+		return m
 	}
-	if n < max {
-		more = ">"
-	}
-	return "[" + less + "]" + strconv.Itoa(n) + "/" + strconv.Itoa(max) + "[" + more + "]"
+
+	t.Run("the width decides the tier, not the content's fit", func(t *testing.T) {
+		full, compact := at(tierFullWidth, 24), at(tierFullWidth-1, 24)
+		if full.rowsTier != tierFull {
+			t.Fatalf("a %d-cell pane built the %v tier", tierFullWidth, full.rowsTier)
+		}
+		if compact.rowsTier != tierCompact {
+			t.Fatalf("a %d-cell pane built the %v tier", tierFullWidth-1, compact.rowsTier)
+		}
+		// The full row carries the label and the author...
+		fullRow := full.rows.rows[0].text
+		if !strings.Contains(fullRow, "(2 hours ago)") || !strings.Contains(fullRow, "- Ada") {
+			t.Fatalf("the full tier lost the label or the author: %q", fullRow)
+		}
+		// ...and it still would at 44 cells: the compact form at 44 is chosen
+		// by the width, not forced by an overflow. That is what makes the
+		// boundary a design decision rather than a truncation.
+		body44 := (tierFullWidth - 1) - gutterWidth(tierFullWidth-1, graphTextWidth(full.rows.rows))
+		if w := ansi.StringWidth(fullRow); w > body44 {
+			t.Fatalf("the fixture's full row (%d cells) would not fit a %d-cell body", w, body44)
+		}
+		compactRow := compact.rows.rows[0].text
+		if !strings.Contains(compactRow, "aaa1111") || !strings.Contains(compactRow, "wire tui") {
+			t.Fatalf("the compact tier lost the hash or the subject: %q", compactRow)
+		}
+		if strings.Contains(compactRow, "ago)") || strings.Contains(compactRow, "- Ada") {
+			t.Fatalf("the compact tier kept a full-tier field: %q", compactRow)
+		}
+	})
+
+	t.Run("the gutter is the same width for the same graph", func(t *testing.T) {
+		full, compact := at(tierFullWidth, 24), at(tierFullWidth-1, 24)
+		gwFull := gutterWidth(full.vp.Width(), graphTextWidth(full.rows.rows))
+		gwCompact := gutterWidth(compact.vp.Width(), graphTextWidth(compact.rows.rows))
+		if gwFull != gwCompact {
+			t.Fatalf("the gutter measured %d cells at %d and %d at %d",
+				gwFull, tierFullWidth, gwCompact, tierFullWidth-1)
+		}
+	})
+
+	t.Run("a resize re-clamps the pan against the new ceiling", func(t *testing.T) {
+		// A 45-cell pane holding a long window: pan to the end, then widen the
+		// pane. The row text is unchanged (full tier at both widths), so the
+		// ceiling drops by exactly the cells the pane gained and the offset must
+		// come back with it — a body panned past the end of its own content
+		// would report a lie in the counter.
+		m := newTestModel(render.Profile{})
+		m.width, m.height = tierFullWidth, 24
+		m.setWindow(goldenWindow())
+		for i := 0; i < 200; i++ {
+			m.Update(keyMsg('l'))
+		}
+		atEnd := m.vp.XOffset()
+		if atEnd == 0 {
+			t.Fatal("the fixture never panned at 45 cells")
+		}
+		const grown = 80 - tierFullWidth
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		if want := atEnd - grown; m.maxXOffset != want {
+			t.Fatalf("the ceiling after the resize = %d, want %d", m.maxXOffset, want)
+		}
+		if got := m.vp.XOffset(); got != m.maxXOffset {
+			t.Fatalf("the offset after the resize = %d, want the clamped ceiling %d", got, m.maxXOffset)
+		}
+	})
 }
 
 // TestGutterPinned is LOG-05's pan proof at the frame level: the gutter columns
