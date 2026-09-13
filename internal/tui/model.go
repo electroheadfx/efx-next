@@ -125,6 +125,11 @@ type model struct {
 	// state is the footer's state zone: a UI-SPEC copy literal, or empty for
 	// D-14's quiet default. The next successful movement or arrival clears it.
 	state string
+	// newCount is LOG-08's `+N new` counter: the commits the region has gained
+	// since the user last sat at the top (D-03). It is written only by
+	// observeArrival and cleared whenever the offset reaches 0 — the freeze
+	// state is the offset itself, so nothing can desync the two (D-02).
+	newCount int
 	// spin is the trailing status row's ASCII spinner. Its tick chain is armed
 	// when a load begins and is never re-armed once nothing is in flight, so an
 	// idle view produces no wake-up at all (the UI-SPEC's permitted wake-ups).
@@ -324,6 +329,10 @@ func (m *model) setWindow(win log.Window) tea.Cmd {
 	m.rootReached = n < m.budget
 	arrived := prepended(prev, win.Commits)
 	m.budget = grownForPrepends(m.budget, arrived)
+	// The freeze decision is taken against the offset the user is looking at
+	// *before* the window is adopted, so a prepend at the top rides the view
+	// and a prepend at a frozen offset is announced once (D-02, D-03).
+	m.observeArrival(win)
 
 	m.win = win
 	if n != len(prev) {
@@ -557,21 +566,25 @@ func (m *model) paneBodyRows() int { return paneRows(m.height, m.followErr != ni
 // The offset is computed here, from the cursor; the viewport is never asked to
 // move itself (Pitfall 8), and SetYOffset clamps to the content's own maximum
 // — which includes the trailing status row.
+//
+// It is also the one place LOG-08's invariant is enforced: a view whose offset
+// has reached 0 is at the top, so it must not carry a stale `+N new` count.
+// Clearing here rather than only in the `g` branch makes the invariant hold
+// for every route back to the top (D-02).
 func (m *model) followCursor() {
 	row := m.rows.rowForCommit(m.cursor)
-	if row < 0 {
-		return
-	}
 	h := m.vp.Height()
-	if h < 1 {
-		return
+	if row >= 0 && h > 0 {
+		top := m.vp.YOffset()
+		switch {
+		case row < top:
+			m.vp.SetYOffset(row)
+		case row >= top+h:
+			m.vp.SetYOffset(row - h + 1)
+		}
 	}
-	top := m.vp.YOffset()
-	switch {
-	case row < top:
-		m.vp.SetYOffset(row)
-	case row >= top+h:
-		m.vp.SetYOffset(row - h + 1)
+	if atTop(m.vp.YOffset()) {
+		m.clearNew()
 	}
 }
 
@@ -613,7 +626,7 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keyMatches(msg, m.keys.HalfUp):
 		return m, m.moveBy(-m.pageDelta(true))
 	case keyMatches(msg, m.keys.Top):
-		return m, m.moveTo(0)
+		return m, m.jumpToTop()
 	case keyMatches(msg, m.keys.Bottom):
 		return m, m.moveTo(m.rows.commits() - 1)
 	case keyMatches(msg, m.keys.Head):
@@ -646,6 +659,15 @@ func (m *model) moveBy(delta int) tea.Cmd {
 
 // moveTo lands the cursor on one commit index.
 func (m *model) moveTo(i int) tea.Cmd { return m.land(i) }
+
+// jumpToTop is `g`: the single action that returns to the newest commits
+// (LOG-08). It lands through the same clamp as every movement and clears the
+// counter explicitly — the landing path's followCursor would also clear it,
+// but the jump's contract must not depend on where the cursor happened to be.
+func (m *model) jumpToTop() tea.Cmd {
+	m.clearNew()
+	return m.land(0)
+}
 
 // land is the single landing path: it folds the target into the region, keeps
 // the identity anchor in step, brings the row into view and re-evaluates the

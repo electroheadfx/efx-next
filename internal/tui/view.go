@@ -164,12 +164,11 @@ func (m *model) counterZone() string {
 }
 
 // stateZone is the footer's middle zone: the UI-SPEC's copy literals only, and
-// empty for D-14's quiet default. The `+N new` counter (LOG-08), the `filter:`
-// marker (LOG-10) and the copy confirmation (LOG-11) are each added by their
-// plan; `HEAD not loaded - r refreshes` is the one this plan contributes, and
-// it is cleared by the next successful movement or arrival.
+// empty for D-14's quiet default. Which literal wins is live.go's single
+// precedence list (footerState); this function is only the frame's way of
+// reading it, so the ordering cannot be re-derived here.
 func (m *model) stateZone() string {
-	return m.state
+	return m.footerState()
 }
 
 // footerZones assembles the footer's three zones into exactly one unwrapped
