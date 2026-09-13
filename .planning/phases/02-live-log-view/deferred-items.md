@@ -35,6 +35,16 @@ here; each is recorded for the plan that owns it.
   (cutting the size row) nor the spec change belongs to 02-04. No log-level frame
   is affected: `TestFooterFits` asserts every log fixture's row count and width.
 
+## From the wave 5 post-merge gate (orchestrator)
+
+- `internal/watch/watch_test.go` — `TestWatchDirExtendsCoverage` flaked once under
+  the full `go test ./...` of the wave 5 gate: `no event within 1s for a ref
+  written inside a namespace covered by WatchDir`. It passed 5/5 in isolation
+  (0.03–0.05 s each), passed with `./internal/watch/ -count=2` alone, and the
+  full suite re-ran green (exit 0). Another load-sensitive Phase-1 fsnotify
+  deadline (1 s), not a regression: no Phase 2 plan touches `internal/watch`. Same
+  family as the `TestFollowWatcherDeathIsLoud` flake recorded above.
+
 ## From plan 02-06
 
 - `internal/tui/live.go` — the `+N new` counter is not wrapped in the UI-SPEC's
