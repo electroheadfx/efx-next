@@ -37,11 +37,16 @@ type KeyMap struct {
 	Zero     key.Binding
 	Search   key.Binding
 	Enter    key.Binding
-	Copy     key.Binding
-	Refresh  key.Binding
-	Help     key.Binding
-	Esc      key.Binding
-	Quit     key.Binding
+	// Copy is LOG-11's `y`: it emits the selected commit's full 40-character
+	// hash through OSC 52 and confirms with the short form. The confirmation
+	// asserts "the sequence was emitted", never "the clipboard now holds it" —
+	// delivery is environment-dependent (tmux passthrough, terminal support) and
+	// the real-pane paste is the manual UAT item in 02-VALIDATION.md (Pitfall 3).
+	Copy    key.Binding
+	Refresh key.Binding
+	Help    key.Binding
+	Esc     key.Binding
+	Quit    key.Binding
 	// Interrupt is split out of Quit so `ctrl+c` can quit from every mode
 	// while `q` stays mode-scoped (`q` closes the help overlay).
 	Interrupt key.Binding

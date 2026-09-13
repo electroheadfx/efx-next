@@ -1591,6 +1591,17 @@ func TestFilterMarker(t *testing.T) {
 		}
 	})
 
+	t.Run("the marker renders in the accent", func(t *testing.T) {
+		m, live := withFollower(t)
+		m.profile = render.Profile{Enabled: true}
+		applyFilter(t, m, live, "fix")
+
+		want := render.SGRBoldYellow + filterPrefix + "fix" + render.SGRReset
+		if frame := m.render(); !strings.Contains(frame, want) {
+			t.Fatalf("the marker is not in the accent %q:\n%q", want, frame)
+		}
+	})
+
 	t.Run("a long marker truncates before the counter or ? help", func(t *testing.T) {
 		m, live := withFollower(t)
 		applyFilter(t, m, live, long)
@@ -1803,6 +1814,17 @@ func lastRow(frame string) string {
 	return rows[len(rows)-1]
 }
 
+// copyModel is the copy fixtures' model: the golden window's merge commit
+// carries a real 40-character object name and its 7-character short form, so
+// the test can tell the two apart; seqWindow's synthetic `h0000` hashes cannot.
+func copyModel(t *testing.T) *model {
+	t.Helper()
+	m := newTestModel(render.Profile{})
+	m.width, m.height = 80, 24
+	m.setWindow(goldenWindow())
+	return m
+}
+
 // TestCopyHash pins LOG-11's command: `y` emits the selected commit's full
 // 40-character hash through tea.SetClipboard and shows the 7-character short
 // form in the footer; with no selected commit the key is inert.
@@ -1813,8 +1835,11 @@ func lastRow(frame string) string {
 // UAT item in 02-VALIDATION.md (Pitfall 3).
 func TestCopyHash(t *testing.T) {
 	t.Run("y emits the full hash and confirms with the short one", func(t *testing.T) {
-		m, _ := withFollower(t)
+		m := copyModel(t)
 		c := m.win.Commits[0]
+		if len(c.Hash) != 40 || len(c.ShortHash) != 7 {
+			t.Fatalf("the fixture is not the real hash pair: %q / %q", c.Hash, c.ShortHash)
+		}
 
 		cmd := pressKey(m, keyMsg('y'))
 		if cmd == nil {
@@ -1838,6 +1863,19 @@ func TestCopyHash(t *testing.T) {
 		}
 	})
 
+	t.Run("the confirmation renders in the accent", func(t *testing.T) {
+		m := newTestModel(render.Profile{Enabled: true})
+		m.width, m.height = 80, 24
+		m.setWindow(goldenWindow())
+		c := m.win.Commits[0]
+		pressKey(m, keyMsg('y'))
+
+		want := render.SGRBoldYellow + copiedPrefix + c.ShortHash + render.SGRReset
+		if frame := m.render(); !strings.Contains(frame, want) {
+			t.Fatalf("the frame lacks the accent confirmation %q:\n%q", want, frame)
+		}
+	})
+
 	t.Run("y is inert without a selected commit", func(t *testing.T) {
 		m := newTestModel(render.Profile{})
 		m.width, m.height = 80, 24
@@ -1858,7 +1896,7 @@ func TestCopyHash(t *testing.T) {
 func TestCopyCleared(t *testing.T) {
 	copied := func(t *testing.T) *model {
 		t.Helper()
-		m, _ := withFollower(t)
+		m := copyModel(t)
 		if cmd := pressKey(m, keyMsg('y')); cmd == nil {
 			t.Fatal("the fixture's y produced no command")
 		}

@@ -202,9 +202,13 @@ type model struct {
 	// state zone says `searching...` and a second Enter is a no-op. It is
 	// cleared by the window the traversal lands, never by a timer.
 	searching bool
-	// copyConfirm is LOG-11's in-frame confirmation: the selected commit's short
-	// hash, set by `y` and cleared by the next keypress or state change (never a
-	// timer).
+	// copyConfirm is LOG-11's in-frame confirmation: the selected commit's
+	// 7-character short hash, set by `y` and cleared by the next keypress or
+	// state change — never by a timer. It asserts "the OSC 52 sequence was
+	// emitted", not "the clipboard now holds the hash": delivery is
+	// environment-dependent (tmux passthrough, terminal support) and
+	// unverifiable from inside the process, so the real-pane paste is the
+	// manual UAT item in 02-VALIDATION.md (Pitfall 3).
 	copyConfirm string
 
 	// anchor is the identity of the commit the cursor sits on (D-10). A window
@@ -388,6 +392,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// first arrival after a rebuild, and never on the retry itself
 		// (decision lock: no generation counter).
 		m.degraded = false
+		m.clearCopy()
 		return m, m.setWindow(msg.win)
 
 	case followErrMsg:
@@ -396,6 +401,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.followErr = msg.err
 		m.degraded = true
+		m.clearCopy()
 		m.loading = false
 		// A failed traversal ends the search state too: the banner announces
 		// the failure, and a footer still saying `searching...` would claim a
@@ -411,6 +417,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A re-captured list is the only thing that clears the flag, so a
 		// narrowed watch set stays visible until the rebuild proves otherwise.
 		m.reducedCoverage = len(msg.diags) > 0
+		m.clearCopy()
 		m.syncBody()
 		return m, nil
 
@@ -594,6 +601,7 @@ func (m *model) requestLoad(budget int) tea.Cmd {
 		return nil
 	}
 	m.loading = true
+	m.clearCopy() // a load start is a state change: the confirmation does not survive it
 	m.fillAttempts++
 	m.budget = budget
 	m.mu.Lock()
@@ -757,6 +765,10 @@ func (m *model) followCursor() {
 // stays mode-scoped. Every movement key the cursor owns returns here; none of
 // them reaches viewport.Update (Pitfall 8).
 func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// LOG-11's confirmation dies on the next keypress of any kind, before that
+	// keypress is handled: the `y` that sets it is handled after this line, so
+	// the confirmation survives its own key rather than its own key clearing it.
+	m.clearCopy()
 	if keyMatches(msg, m.keys.Interrupt) {
 		return m, tea.Quit
 	}
@@ -790,6 +802,8 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.clearQuery()
 	case keyMatches(msg, m.keys.Refresh):
 		return m, m.refreshCmd()
+	case keyMatches(msg, m.keys.Copy):
+		return m, m.copyHash()
 
 	// Movement: one commit per step, never one row.
 	case keyMatches(msg, m.keys.Down):
@@ -924,6 +938,7 @@ func (m *model) applyQuery(spec *git.SearchSpec) {
 		m.filterMarker = spec.String()
 	}
 	m.state = ""
+	m.clearCopy()
 	m.mu.Lock()
 	m.opts.Query = spec
 	f := m.follower
@@ -968,6 +983,41 @@ func (m *model) startSearch() tea.Cmd {
 	}
 	return m.spin.Tick
 }
+
+// selectedCommit is the cursor's commit. The cursor is a commit index, so this
+// is one bounds check against the window — never a row scan and never a row
+// index (D-01).
+func (m *model) selectedCommit() (log.Commit, bool) {
+	if m.cursor < 0 || m.cursor >= len(m.win.Commits) {
+		return log.Commit{}, false
+	}
+	return m.win.Commits[m.cursor], true
+}
+
+// copyHash is `y`: the one action in the view that leaves the process. It emits
+// the selected commit's full 40-character object name through OSC 52
+// (tea.SetClipboard) and sets the footer's confirmation to the short form the
+// user can see in the row. With no selected commit it is inert — there is
+// nothing to copy and nothing to confirm (UI-SPEC selection rule).
+//
+// The command's contract is the emitted sequence, not delivery (see the
+// copyConfirm field's comment).
+func (m *model) copyHash() tea.Cmd {
+	c, ok := m.selectedCommit()
+	if !ok {
+		return nil
+	}
+	m.copyConfirm = c.ShortHash
+	return tea.SetClipboard(c.Hash)
+}
+
+// clearCopy drops the confirmation. It is called from exactly two kinds of
+// place: the top of the key-press branch, so any keypress clears it (the
+// keypress that set it is handled after that line, so the confirmation survives
+// its own key and dies on the following one), and every state-changing branch —
+// an arrival, a filter change, a banner change, a load start. No timer clears
+// it and no tick owns it.
+func (m *model) clearCopy() { m.copyConfirm = "" }
 
 // moveBy is one cursor motion of delta commits, then the viewport follows and
 // the load decision runs.

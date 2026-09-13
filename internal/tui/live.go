@@ -106,25 +106,39 @@ func newCountLabel(n int) string {
 //  1. the copy confirmation — LOG-11, plan 02-06;
 //  2. the in-flight `searching...` literal — LOG-10, plan 02-06;
 //  3. the `filter:` marker — LOG-10, plan 02-06;
-//  4. the `HEAD not loaded - r refreshes` notice — this plan, held in m.state;
-//  5. the `+N new` counter — LOG-08, this plan.
+//  4. the `HEAD not loaded - r refreshes` notice — plan 02-05, held in m.state;
+//  5. the `+N new` counter — LOG-08, plan 02-05.
 //
 // Degradation is not in this list: watcher death and reduced coverage own the
 // banner row above the body, never the footer (D-12).
 //
 // The marker is the list's only growable string, so it alone is fitted — by
 // filter.go's marker rule, to the room the zone has after the counter and
-// `? help` — and the frozen literals above it are rendered whole.
+// `? help` — and the frozen literals above it are rendered whole. The three
+// loud literals are wrapped in the UI-SPEC's accent after fitting, so no cut
+// ever lands inside an escape sequence.
 func (m *model) footerState() string {
 	switch {
+	case m.copyConfirm != "":
+		return m.stateStyle(copiedPrefix + m.copyConfirm)
 	case m.searching:
-		return searchingLabel + " " + m.spin.View()
+		return m.stateStyle(searchingLabel) + " " + m.spin.View()
 	case m.filterMarker != "":
-		return fitMarker(filterPrefix+m.filterMarker, m.stateBudget())
+		return m.stateStyle(fitMarker(filterPrefix+m.filterMarker, m.stateBudget()))
 	case m.state != "":
 		return m.state
 	}
 	return newCountLabel(m.newCount)
+}
+
+// stateStyle wraps a state-zone literal in the accent the UI-SPEC reserves for
+// the loud states, emitting nothing for an empty string: an empty state zone is
+// D-14's quiet default, not a styled blank.
+func (m *model) stateStyle(s string) string {
+	if s == "" {
+		return ""
+	}
+	return render.Style(s, render.SGRBoldYellow, m.profile.Enabled)
 }
 
 // banner is the D-12 degradation state's single precedence list: death
