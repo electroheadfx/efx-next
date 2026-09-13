@@ -22,8 +22,8 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 - [x] **LOG-05**: User can scroll horizontally to read long commit lines; the commit graph and selection indicator stay pinned while only the line body pans
 - [x] **LOG-06**: Truncation is explicit: edge markers show hidden content left/right and a position counter shows the horizontal offset
 - [x] **LOG-07**: Layout stays usable in narrow panes (tiers: 45–80 default herdr, compact <45) with a hard floor of 24×4 and a guard message below it
-- [ ] **LOG-08**: When commits arrive while the user is reading older history, the view does not jump; an "N new commits" counter appears and jumping to them is a single action
-- [ ] **LOG-09**: Relative timestamps stay fresh without git events (label-only ticker with change comparison; absolute dates beyond a threshold)
+- [x] **LOG-08**: When commits arrive while the user is reading older history, the view does not jump; an "N new commits" counter appears and jumping to them is a single action
+- [x] **LOG-09**: Relative timestamps stay fresh without git events (label-only ticker with change comparison; absolute dates beyond a threshold)
 - [x] **LOG-10**: User can search/filter the log (message, author, path) with results spanning all history — routed server-side to git, never an in-memory filter of the loaded window
 - [ ] **LOG-11**: User can copy the selected commit hash without a mouse (OSC 52) with visible confirmation
 
@@ -106,8 +106,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LOG-05 | Phase 2 | Complete |
 | LOG-06 | Phase 2 | Complete |
 | LOG-07 | Phase 2 | Complete |
-| LOG-08 | Phase 2 | Pending |
-| LOG-09 | Phase 2 | Pending |
+| LOG-08 | Phase 2 | Complete |
+| LOG-09 | Phase 2 | Complete |
 | LOG-10 | Phase 2 | Complete |
 | LOG-11 | Phase 2 | Pending |
 | RECAP-01 | Phase 3 | Pending |

@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 02
 current_phase_name: Live Log View
 status: executing
-stopped_at: Completed 02-04-PLAN.md
-last_updated: "2026-09-13T18:14:01.901Z"
+stopped_at: Completed 02-05-PLAN.md
+last_updated: "2026-09-13T18:34:21.409Z"
 last_activity: 2026-09-13
 last_activity_desc: Phase 02 execution started
-state_head: 92969168e287fab2315d935c80f869bdf4992c1e
+state_head: 326e3712777c5486e67a0ab096749f2205521c30
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 11
-  completed_plans: 9
+  completed_plans: 10
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-13)
 ## Current Position
 
 Phase: 02 (Live Log View) — EXECUTING
-Plan: 5 of 6
+Plan: 6 of 6
 Status: Ready to execute
 Last activity: 2026-09-13 — Phase 02 execution started
 
@@ -67,6 +67,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 02 P02 | 9 | 3 tasks | 6 files |
 | Phase 02 P03 | 12min | 3 tasks | 10 files |
 | Phase 02 P04 | 19 | 3 tasks | 15 files |
+| Phase 02 P05 | 18min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -113,6 +114,10 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 02]: 02-04: fix B implemented as pad-to-pin — every content line padded by exactly the gutter width, making maxXOffset = (L+g) - W = L - bodyWidth the true body overflow
 - [Phase 02]: 02-04: footer zones drop hint groups as binding sets before ShortHelpView renders them, because a post-hoc cut can sever an escape sequence at exactly the width the ladder exists for
 - [Phase 02]: 02-04: tier fixtures use a short-field window (tierWindow) because goldenWindow's ~113-cell rows cannot show a label or author inside a 45-cell pane, making the boundary a width decision
+- [Phase 02]: LOG-08's counter invariant is enforced in followCursor, not only in the g branch: any route back to offset 0 clears +N new, so the invariant holds for every key sequence
+- [Phase 02]: AgeLabel lives in internal/render beside RelativeLabel so the ticker, the row builder and the headless text mirror render one rule; RelativeLabel and the one-shot output are untouched
+- [Phase 02]: refreshCmd takes the healthy/degraded branch on the update goroutine and spawns the work as a command, so the refresh never races the arms that write m.degraded (T-02-26)
+- [Phase 02]: Neither banner carries a generation counter: degraded clears only on a window arriving from a live follower, reducedCoverage only on an empty Diagnostics() re-capture, so r can never make the banner blink out while the watcher is still dead
 
 ### Pending Todos
 
@@ -135,6 +140,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-13T18:14:01.882Z
-Stopped at: Completed 02-04-PLAN.md
+Last session: 2026-09-13T18:34:21.389Z
+Stopped at: Completed 02-05-PLAN.md
 Resume file: None

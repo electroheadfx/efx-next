@@ -92,7 +92,7 @@ Plans:
   4. Commits arriving while the user reads older history never move the view — an "N new commits" counter appears and one action jumps to it; relative timestamps stay fresh without any git event.
   5. The user can search or filter the log by message, author, or path with results spanning all history, and can copy the selected commit hash without a mouse (OSC 52) with visible confirmation; quitting or crashing (Ctrl-C, SIGINT, panic) always restores the terminal.
 
-**Plans**: 4/6 plans executed
+**Plans**: 5/6 plans executed
 Plans:
 
 **Wave 1**
@@ -110,7 +110,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 02-05-PLAN.md — Freeze, arrival counter and fresh labels: offset-derived freeze while reading old history, `+N new` counter with `g` to jump, 60 s label-only ticker, and the degraded / reduced-coverage banners with `r` as the rebuild path
+- [x] 02-05-PLAN.md — Freeze, arrival counter and fresh labels: offset-derived freeze while reading old history, `+N new` counter with `g` to jump, 60 s label-only ticker, and the degraded / reduced-coverage banners with `r` as the rebuild path
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
@@ -175,7 +175,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
-| 2. Live Log View | 4/6 | In Progress|  |
+| 2. Live Log View | 5/6 | In Progress|  |
 | 3. GSD Parser (Headless) | 0/TBD | Not started | - |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |
