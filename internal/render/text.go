@@ -10,17 +10,26 @@ import (
 )
 
 // SGR sequences reproducing the lg1 look. These constants are the only escape
-// bytes this binary writes to stdout, and they only ever wrap the sanitized
-// model fields — the presenter is the single write path and it reconstructs
-// the styling in Go instead of forwarding git-produced coloured output
-// (T-01-01, Anti-Pattern 6).
+// bytes this binary writes to a terminal, and they only ever wrap the
+// sanitized model fields — the presenter is the single write path and it
+// reconstructs the styling in Go instead of forwarding git-produced coloured
+// output (T-01-01, Anti-Pattern 6).
+//
+// They are exported because the phase-2 TUI renders the same fields from the
+// same sanitized model and re-implementing the palette would fork the single
+// source of truth (UI-SPEC "Palette origin").
 const (
-	sgrReset      = "\x1b[0m"
-	sgrBoldBlue   = "\x1b[1;34m" // %h in lg1
-	sgrBoldGreen  = "\x1b[1;32m" // (%ar)
-	sgrWhite      = "\x1b[37m"   // %s
-	sgrDimWhite   = "\x1b[2;37m" // - %an
-	sgrBoldYellow = "\x1b[1;33m" // %d
+	SGRReset      = "\x1b[0m"
+	SGRBoldBlue   = "\x1b[1;34m" // %h in lg1
+	SGRBoldGreen  = "\x1b[1;32m" // (%ar)
+	SGRWhite      = "\x1b[37m"   // %s
+	SGRDimWhite   = "\x1b[2;37m" // - %an, and the TUI's dim chrome
+	SGRBoldYellow = "\x1b[1;33m" // %d, and the TUI's accent
+	// SGRBoldRed is the UI-SPEC's error state: the watcher-death banner row.
+	SGRBoldRed = "\x1b[1;31m"
+	// SGRDim is the UI-SPEC's plain dim chrome: the footer, the trailing
+	// status row and the raccord rows (SGR 2, no colour).
+	SGRDim = "\x1b[2m"
 )
 
 // WriteText writes the lg1-shaped text mirror (D-04): one line per commit —
@@ -52,26 +61,34 @@ func WriteText(w io.Writer, win log.Window, p Profile) error {
 func textRow(c log.Commit, p Profile, now time.Time) string {
 	var b strings.Builder
 	b.WriteString(c.GraphPrefix)
-	b.WriteString(style(c.ShortHash, sgrBoldBlue, p.Enabled))
+	b.WriteString(Style(c.ShortHash, SGRBoldBlue, p.Enabled))
 	b.WriteString(" - ")
-	b.WriteString(style("("+relativeAuthorDate(c.AuthorDate, now)+")", sgrBoldGreen, p.Enabled))
+	b.WriteString(Style("("+RelativeLabel(c.AuthorDate, now)+")", SGRBoldGreen, p.Enabled))
 	b.WriteString(" ")
-	b.WriteString(style(c.Subject, sgrWhite, p.Enabled))
+	b.WriteString(Style(c.Subject, SGRWhite, p.Enabled))
 	b.WriteString(" ")
-	b.WriteString(style("- "+c.AuthorName, sgrDimWhite, p.Enabled))
+	b.WriteString(Style("- "+c.AuthorName, SGRDimWhite, p.Enabled))
 	if len(c.Refs) > 0 {
-		b.WriteString(style(" ("+strings.Join(c.Refs, ", ")+")", sgrBoldYellow, p.Enabled))
+		b.WriteString(Style(" ("+strings.Join(c.Refs, ", ")+")", SGRBoldYellow, p.Enabled))
 	}
 	return b.String()
 }
 
-// style wraps s in the SGR sequence when colour is enabled and returns it
+// Style wraps s in the SGR sequence when colour is enabled and returns it
 // untouched otherwise, so toggling colour never changes the logical content.
-func style(s, sgr string, enabled bool) string {
+// Exported so the TUI applies the exact same gate with the same palette.
+func Style(s, sgr string, enabled bool) string {
 	if !enabled {
 		return s
 	}
-	return sgr + s + sgrReset
+	return sgr + s + SGRReset
+}
+
+// RelativeLabel is the exported entry point to the single relative-date
+// implementation: the LOG-09 ticker, the TUI row builder and the text mirror
+// must all render one ladder, never a second formatter.
+func RelativeLabel(iso string, now time.Time) string {
+	return relativeAuthorDate(iso, now)
 }
 
 // relativeAuthorDate computes the "N units ago" label in Go from the ISO

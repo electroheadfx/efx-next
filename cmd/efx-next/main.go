@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
+	"github.com/lmarques/efx-next/internal/tui"
 	"github.com/lmarques/efx-next/internal/watch"
 )
 
@@ -36,9 +38,11 @@ func main() {
 }
 
 func run(args []string) int {
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: efx-next log [--json] [--limit N] [--skip M]")
-		return exitFailure
+	// No subcommand is the interactive view; a leading dash is its one flag
+	// (`--color`), so it dispatches here rather than to the unknown-command
+	// branch below.
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return runTUI(args)
 	}
 	switch args[0] {
 	case "log":
@@ -47,6 +51,61 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "efx-next: unknown command %q\n", args[0])
 		return exitFailure
 	}
+}
+
+// runTUI is the interactive entry point (CLI-01). Its guard order is the
+// contract: the terminal probe first, so a redirected run is refused before
+// any git fork and cannot leave partial alt-screen state; then discovery, so
+// the Phase-1 copy is reused verbatim outside a repository.
+func runTUI(args []string) int {
+	fs := flag.NewFlagSet("efx-next", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	colorMode := fs.String("color", "auto", "colour output: auto, always or never")
+	if err := fs.Parse(args); err != nil {
+		// --help lands here too: the usage line is already on stderr and the
+		// two-valued contract has no room for a third code.
+		return exitFailure
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "efx-next: unknown command %q\n", fs.Arg(0))
+		return exitFailure
+	}
+
+	// One probe per invocation, the same single call site runLog uses, so the
+	// TUI never inspects the stream itself.
+	profile := render.ProfileFrom(*colorMode, os.Stdout)
+	if !profile.Terminal {
+		fmt.Fprintln(os.Stderr, "efx-next: the interactive view needs a terminal; use efx-next log or efx-next log --json")
+		return exitFailure
+	}
+
+	ctx := context.Background()
+
+	gitDir, err := git.Discover(ctx)
+	if err != nil {
+		if errors.Is(err, git.ErrNotARepo) {
+			fmt.Fprintln(os.Stderr, "efx-next: not a git repository")
+			return exitFailure
+		}
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+
+	// The common dir is required for the same reason --follow requires it: an
+	// unresolvable root is a loud failure, never a silently narrower watch set
+	// (D-12/T-05-03).
+	commonDir, err := git.CommonDir(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+
+	err = tui.Run(ctx, gitDir, commonDir, follow.Options{Limit: defaultLimit}, profile)
+	code := tui.ExitCode(err)
+	if code != exitOK {
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+	}
+	return code
 }
 
 func runLog(args []string) int {
