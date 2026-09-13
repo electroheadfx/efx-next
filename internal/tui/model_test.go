@@ -121,6 +121,15 @@ func TestTUIGuardAtZeroSize(t *testing.T) {
 // on an unmodified model return identical bytes, so the renderer's
 // viewEquals early-return can hold and an idle program writes nothing.
 func TestTUIByteStableRender(t *testing.T) {
+	t.Run("guard frames", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 20, 3
+		m.setWindow(goldenWindow())
+		if a, b := m.render(), m.render(); a != b {
+			t.Fatalf("guard render() is not byte-stable:\n%q\n%q", a, b)
+		}
+	})
+
 	t.Run("empty window", func(t *testing.T) {
 		m := newTestModel(render.Profile{})
 		m.width, m.height = 80, 24
@@ -159,4 +168,84 @@ func TestTUIByteStableRender(t *testing.T) {
 			t.Fatalf("two models built from the same window differ:\n%s\n---\n%s", a, b)
 		}
 	})
+}
+
+// TestWindowMsgReceipt drives the window-receipt path through Update, the way
+// the follower does: a zero-commit window is the empty state, a populated one
+// clears the loading row, and a superseded epoch is dropped.
+func TestWindowMsgReceipt(t *testing.T) {
+	t.Run("zero commits is a state, not an error", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.Update(windowMsg{gen: 0, win: log.Window{Commits: []log.Commit{}}})
+		frame := m.render()
+		if m.loading {
+			t.Fatal("a received window must clear loading")
+		}
+		if !strings.Contains(frame, emptyHeading) || !strings.Contains(frame, emptyBody) {
+			t.Fatalf("empty window frame lacks the empty state:\n%s", frame)
+		}
+		rows := strings.Split(frame, "\n")
+		if last := rows[len(rows)-1]; !strings.Contains(last, "? help") {
+			t.Fatalf("the footer hints vanished in the empty state: %q", last)
+		}
+	})
+
+	t.Run("commits clear the loading row", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		if !m.loading {
+			t.Fatal("the model must start loading")
+		}
+		m.Update(windowMsg{gen: 0, win: goldenWindow()})
+		frame := m.render()
+		if strings.Contains(frame, loadingLabel) {
+			t.Fatalf("the loading row survived a window:\n%s", frame)
+		}
+		if !strings.Contains(frame, "aaa1111") {
+			t.Fatalf("the window rows are missing:\n%s", frame)
+		}
+	})
+
+	t.Run("superseded epoch is dropped", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.followGen = 7 // as if a refresh had retired the old follower
+		m.Update(windowMsg{gen: 6, win: goldenWindow()})
+		if strings.Contains(m.render(), "aaa1111") {
+			t.Fatal("a superseded follower's window was applied")
+		}
+	})
+}
+
+// TestBannerWidths pins the D-12 degraded state: a fixed literal, two
+// width-keyed forms, and never the error's own text in the frame (T-02-04).
+func TestBannerWidths(t *testing.T) {
+	cases := []struct {
+		name string
+		w    int
+		want string
+	}{
+		{"short at 30", 30, bannerShort},
+		{"long at 35", 35, bannerLong},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestModel(render.Profile{})
+			m.width, m.height = tc.w, 24
+			m.setWindow(goldenWindow())
+			m.Update(followErrMsg{gen: 0, err: errors.New("boom: /tmp/secret/path")})
+			frame := m.render()
+			rows := strings.Split(frame, "\n")
+			if rows[0] != tc.want {
+				t.Fatalf("banner row = %q, want %q", rows[0], tc.want)
+			}
+			if strings.Contains(frame, "secret") || strings.Contains(frame, "boom") {
+				t.Fatalf("the underlying error reached the frame:\n%s", frame)
+			}
+			if !strings.Contains(frame, "aaa1111") {
+				t.Fatalf("the loaded history must stay readable under the banner:\n%s", frame)
+			}
+		})
+	}
 }

@@ -1,0 +1,4 @@
+*   aaa1111 - (2 hours ago) merge: wire the follower into the event loop - Laurent Marques (HEAD -> main, origin/main)
+|\
+* bbb2222 - (1 day ago) refactor: fold the relative-date ladder into the render seam so the TUI and the text mirror cannot drift - Laurent Marques
+/ search  y copy  ? help
