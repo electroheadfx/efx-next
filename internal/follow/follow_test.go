@@ -14,6 +14,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/watch"
 )
@@ -665,4 +666,178 @@ func windowCarriesRef(win log.Window, ref string) bool {
 		}
 	}
 	return false
+}
+
+// appendCommits adds one real commit per subject, so a budget or query
+// assertion has known history to be falsifiable against.
+func appendCommits(t *testing.T, gitDir string, subjects ...string) {
+	t.Helper()
+	dir := filepath.Dir(gitDir)
+	for i, subject := range subjects {
+		name := fmt.Sprintf("filler-%d-%02d.txt", time.Now().UnixNano(), i)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(subject+"\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		gitAt(t, dir, "add", name)
+		gitAt(t, dir, "commit", "-q", "-m", subject)
+	}
+}
+
+// TestSetLimitChangesBudget pins the resizable extraction budget: SetLimit is
+// what the TUI calls on resize and on auto-load (D-08), and a non-positive
+// budget would become --max-count=0 and silently empty the log.
+func TestSetLimitChangesBudget(t *testing.T) {
+	gitDir := initRepo(t)
+	appendCommits(t, gitDir, "c1", "c2", "c3", "c4")
+	f, rec := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	cases := []struct {
+		name  string
+		limit int
+		want  int
+	}{
+		{"a smaller budget", 2, 2},
+		{"a zero budget clamps to 1", 0, 1},
+		{"a negative budget clamps to 1", -1, 1},
+		{"a larger budget", 5, 5},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f.SetLimit(tc.limit)
+			if err := f.ForceRefresh(ctx); err != nil {
+				t.Fatalf("ForceRefresh after SetLimit(%d): %v", tc.limit, err)
+			}
+			win := rec.window(i)
+			if got := len(win.Commits); got != tc.want {
+				t.Fatalf("SetLimit(%d) emitted %d commits, want %d (--max-count must never reach 0)", tc.limit, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestForceRefreshBypassesGate pins D-13's escape hatch: a forced refresh emits
+// even when the repository is unchanged, while the debounced path stays silent.
+func TestForceRefreshBypassesGate(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	for i := 1; i <= 2; i++ {
+		if err := f.ForceRefresh(ctx); err != nil {
+			t.Fatalf("ForceRefresh #%d: %v", i, err)
+		}
+		if got := rec.count(); got != i {
+			t.Fatalf("ForceRefresh #%d emitted %d windows in total, want %d: the gate must be bypassed", i, got, i)
+		}
+	}
+
+	// The same unchanged repository through the debounced path emits nothing.
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick with an unchanged fingerprint: %v", err)
+	}
+	if got := rec.count(); got != 2 {
+		t.Errorf("the debounced path emitted %d windows in total, want 2: its fingerprint gate is unchanged", got)
+	}
+}
+
+// TestQuerySelectsTraversal pins D-06's live lens at the extraction layer: a
+// non-nil query routes to git.Search (a strict subset), a nil query routes to
+// git.Extract (the whole bounded window), and clearing restores the union.
+func TestQuerySelectsTraversal(t *testing.T) {
+	gitDir := initRepo(t) // subject "initial"
+	appendCommits(t, gitDir, "alpha one", "alpha two", "beta one")
+	f, rec := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	cases := []struct {
+		name  string
+		query *git.SearchSpec
+		want  int
+	}{
+		{"a nil query is the unfiltered traversal", nil, 4},
+		{"a grep query selects a strict subset", &git.SearchSpec{Grep: "alpha"}, 2},
+		{"clearing the query restores the union", nil, 4},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f.SetQuery(tc.query)
+			if err := f.ForceRefresh(ctx); err != nil {
+				t.Fatalf("ForceRefresh with query %+v: %v", tc.query, err)
+			}
+			win := rec.window(i)
+			if len(win.Commits) != tc.want {
+				t.Fatalf("query %+v emitted %d commits, want %d", tc.query, len(win.Commits), tc.want)
+			}
+			if tc.query != nil {
+				for _, c := range win.Commits {
+					if !strings.Contains(c.Subject, "alpha") {
+						t.Errorf("the filtered window carries %q, which does not match the query", c.Subject)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestEmptyFilterResultIsNotAnError pins the probed zero-match contract: git
+// exits 0 with empty output, so the follower emits a zero-commit window rather
+// than an error, and the gate state still advances.
+func TestEmptyFilterResultIsNotAnError(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+	f.SetQuery(&git.SearchSpec{Grep: "zz-no-such-subject-zz"})
+
+	if err := f.ForceRefresh(context.Background()); err != nil {
+		t.Fatalf("a zero-match filter returned %v, want nil", err)
+	}
+	win := rec.window(0)
+	if win.Commits == nil {
+		t.Error("Commits is nil; a zero-match window is an empty non-nil slice (D-09)")
+	}
+	if len(win.Commits) != 0 {
+		t.Fatalf("a zero-match filter emitted %d commits, want 0", len(win.Commits))
+	}
+	if f.lastFP == "" {
+		t.Error("the gate state did not advance after a zero-match refresh")
+	}
+}
+
+// TestForceRefreshConcurrentWithRun drives SetLimit/SetQuery/ForceRefresh from
+// a second goroutine while Run owns its loop. It is a race-detector test: its
+// value is the -race run reporting nothing.
+func TestForceRefreshConcurrentWithRun(t *testing.T) {
+	gitDir := initRepo(t)
+	f, rec := newFollower(t, gitDir)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- f.Run(ctx) }()
+	rec.waitCount(t, 1, 5*time.Second)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			f.SetLimit(i + 1)
+			f.SetQuery(&git.SearchSpec{Grep: "initial"})
+			if err := f.ForceRefresh(context.Background()); err != nil {
+				t.Errorf("ForceRefresh from the update loop: %v", err)
+				return
+			}
+			f.SetQuery(nil)
+		}
+	}()
+	wg.Wait()
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after its context was cancelled")
+	}
 }

@@ -44,6 +44,8 @@ const extractAttempts = 4
 type Options struct {
 	Limit int
 	Skip  int
+	// Query is the optional search filter. RED-phase compile shim.
+	Query *git.SearchSpec
 }
 
 // EmitFunc receives one decoded window per refresh. The follower hands over
@@ -397,4 +399,15 @@ func newStoppedTimer() *time.Timer {
 	t := time.NewTimer(0)
 	<-t.C
 	return t
+}
+
+// SetLimit is a RED-phase compile shim.
+func (f *Follower) SetLimit(n int) {}
+
+// SetQuery is a RED-phase compile shim.
+func (f *Follower) SetQuery(q *git.SearchSpec) {}
+
+// ForceRefresh is a RED-phase compile shim.
+func (f *Follower) ForceRefresh(ctx context.Context) error {
+	return errors.New("follow: ForceRefresh not implemented")
 }
