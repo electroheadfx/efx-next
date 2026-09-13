@@ -313,7 +313,7 @@ func (m *model) setWindow(win log.Window) tea.Cmd {
 		for i, c := range win.Commits {
 			labels[i] = render.RelativeLabel(c.AuthorDate, now)
 		}
-		m.rows = buildRows(win, m.profile, labels)
+		m.rows = buildRows(win, m.profile, labels, tierFull)
 	}
 
 	// The cursor is anchored by commit identity (D-10): it stays on the same
@@ -445,7 +445,7 @@ func (m *model) syncBody() {
 	default:
 		lines = make([]string, 0, len(m.rows.rows)+1)
 		for _, r := range m.rows.rows {
-			lines = append(lines, r.text)
+			lines = append(lines, r.line())
 		}
 		if row := m.statusRow(); row != "" {
 			lines = append(lines, row)

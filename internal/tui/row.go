@@ -31,12 +31,43 @@ const (
 	rowRaccord
 )
 
-// row is one line of the loaded region's body.
+// tier is the narrow-pane content ladder (LOG-07). The full row renders at
+// W >= 45; below that the compact row renders the graph gutter, the short hash
+// and the subject only.
+//
+// It is deliberately a build-time parameter and not a post-hoc cut: the age
+// label sits between the hash and the subject in the reading order, so cutting a
+// rendered full row could never produce the compact form.
+type tier uint8
+
+const (
+	// tierFull is the default tier: graph, short hash, age label, subject,
+	// author and refs.
+	tierFull tier = iota
+	// tierCompact is the 24–44 cell tier: graph, short hash and subject.
+	tierCompact
+)
+
+// row is one line of the loaded region's body, split into its pinned and its
+// pannable half.
 type row struct {
 	kind      rowKind // commit or raccord, decided when the window arrives
 	commitIdx int     // index into log.Window.Commits; -1 for a raccord row
-	text      string  // the assembled line, built once per arrival
+	// graph is the pinned left-gutter text: a commit's GraphPrefix verbatim
+	// (git's own lane drawing, never styled) or the whole dim continuation line
+	// for a raccord row. It is the same 2D drawing as the body and must not pan,
+	// or lane continuity would break vertically.
+	graph string
+	// text is the pannable remainder of the row — everything after the graph. A
+	// raccord row's is empty, because its drawing is entirely in the gutter.
+	text string
 }
+
+// line is the row's whole drawn line: the pinned graph then the pannable text.
+// The frame never renders it as one string — the two halves take different paths
+// (the gutter and the horizontal cut) — but callers that need the row's logical
+// content as a whole use this.
+func (r row) line() string { return r.graph + r.text }
 
 // rowSet is the loaded region's rows plus the O(1) maps between the two index
 // spaces (Pattern 2, D-01): the cursor indexes commits, the viewport indexes
@@ -47,7 +78,7 @@ type rowSet struct {
 	commitOfRow []int // len == len(rows); -1 for a raccord row
 }
 
-// buildRows is the single row builder: it turns one window into the body lines
+// buildRows is the single row builder: it turns one window into the body rows
 // and the two index maps, in one pass, in commit order.
 //
 // labels[i] is the caller-supplied age label for commit i (the model computes
@@ -55,7 +86,11 @@ type rowSet struct {
 // reads a clock and the row strings are frozen at arrival time. The two index
 // slices are always non-nil, so an empty window yields empty slices rather than
 // nil ones (Slice's defensive house style).
-func buildRows(win log.Window, profile render.Profile, labels []string) rowSet {
+//
+// t selects the content tier at build time. It is a parameter rather than a
+// caller-side post-process because the compact form is a different field set,
+// not a shorter rendering of the same one (LOG-07).
+func buildRows(win log.Window, profile render.Profile, labels []string, t tier) rowSet {
 	commits := len(win.Commits)
 	rs := rowSet{
 		rows:        make([]row, 0, commits),
@@ -67,14 +102,15 @@ func buildRows(win log.Window, profile render.Profile, labels []string) rowSet {
 		rs.rows = append(rs.rows, row{
 			kind:      rowCommit,
 			commitIdx: i,
-			text:      commitText(c, labelAt(labels, i), profile),
+			graph:     c.GraphPrefix,
+			text:      commitText(c, labelAt(labels, i), profile, t),
 		})
 		rs.commitOfRow = append(rs.commitOfRow, i)
 		for _, raccord := range c.Raccord {
 			rs.rows = append(rs.rows, row{
 				kind:      rowRaccord,
 				commitIdx: -1,
-				text:      render.Style(raccord, render.SGRDim, profile.Enabled),
+				graph:     render.Style(raccord, render.SGRDim, profile.Enabled),
 			})
 			rs.commitOfRow = append(rs.commitOfRow, -1)
 		}
@@ -92,23 +128,30 @@ func labelAt(labels []string, i int) string {
 	return labels[i]
 }
 
-// commitText assembles one commit row from the sanitized model: the graph
-// prefix verbatim (git's own lane drawing, admitted by the parse boundary's
-// alphabet assertion), then the short hash, the age label, the subject in the
-// terminal's default foreground, the author and the decorations. Styling is
-// reconstructed through render.Style, never forwarded (T-02-15).
-func commitText(c log.Commit, label string, profile render.Profile) string {
+// commitText assembles the pannable half of one commit row from the sanitized
+// model: the short hash, then — in the full tier only — the age label, the
+// subject in the terminal's default foreground, the author and the decorations.
+// The graph prefix is not part of it; it is the row's pinned `graph` field and
+// is never styled. Styling is reconstructed through render.Style, never
+// forwarded (T-02-15).
+//
+// The compact tier emits exactly the short hash and the subject, so its field
+// set never depends on how narrow the body is (LOG-07).
+func commitText(c log.Commit, label string, profile render.Profile, t tier) string {
 	var b strings.Builder
-	b.WriteString(c.GraphPrefix)
 	b.WriteString(render.Style(c.ShortHash, render.SGRBoldBlue, profile.Enabled))
-	b.WriteString(" - ")
-	b.WriteString(render.Style("("+label+")", render.SGRBoldGreen, profile.Enabled))
+	if t == tierFull {
+		b.WriteString(" - ")
+		b.WriteString(render.Style("("+label+")", render.SGRBoldGreen, profile.Enabled))
+	}
 	b.WriteString(" ")
 	b.WriteString(c.Subject) // terminal default foreground: the dominant tier
-	b.WriteString(" ")
-	b.WriteString(render.Style("- "+c.AuthorName, render.SGRDimWhite, profile.Enabled))
-	if len(c.Refs) > 0 {
-		b.WriteString(render.Style(" ("+strings.Join(c.Refs, ", ")+")", render.SGRBoldYellow, profile.Enabled))
+	if t == tierFull {
+		b.WriteString(" ")
+		b.WriteString(render.Style("- "+c.AuthorName, render.SGRDimWhite, profile.Enabled))
+		if len(c.Refs) > 0 {
+			b.WriteString(render.Style(" ("+strings.Join(c.Refs, ", ")+")", render.SGRBoldYellow, profile.Enabled))
+		}
 	}
 	return b.String()
 }

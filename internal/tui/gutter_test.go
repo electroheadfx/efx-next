@@ -30,7 +30,7 @@ func TestGutterWidth(t *testing.T) {
 
 	t.Run("the formula and its cap", func(t *testing.T) {
 		cases := []struct {
-			name             string
+			name              string
 			w, maxGraph, want int
 		}{
 			{"a two-cell graph at the 24-cell floor", 24, 2, 3},
@@ -263,12 +263,21 @@ func TestPanReachability(t *testing.T) {
 		if want := 40 - paneW; max != want {
 			t.Fatalf("unpadded maximum XOffset = %d, want %d (the defect's signature)", max, want)
 		}
+		// The reachable cut stops at source cell 40-gutter, so the line's last
+		// gutterWidth cells are outside every window the pan can produce.
 		shown := ansi.Cut(longest, vp.XOffset(), vp.XOffset()+bodyW)
-		if shown == longest[40-bodyW:] {
-			t.Fatal("the unpadded line reached its tail; the defect this fix repairs is gone")
+		if want := longest[40-paneW : 40-gutter]; shown != want {
+			t.Fatalf("unpadded pan shows %q, want %q (ending %d cells short of the line)",
+				shown, want, gutter)
 		}
-		if want := longest[gutter:]; shown != want {
-			t.Fatalf("unpadded pan shows %q, want %q — the last %d cells are unreachable", shown, want, gutter)
+		// The padded run proves the repair moves that end: it pans strictly
+		// further and its cut is the line's true tail.
+		paddedVP, paddedMax := reached(padContent([]string{longest}, gutter))
+		if paddedMax <= max {
+			t.Fatalf("padding did not extend the reachable offset: %d vs %d", paddedMax, max)
+		}
+		if got := ansi.Cut(longest, paddedVP.XOffset(), paddedVP.XOffset()+bodyW); got != longest[40-bodyW:] {
+			t.Fatalf("the padded run did not expose the line's tail: %q", got)
 		}
 	})
 
@@ -280,8 +289,12 @@ func TestPanReachability(t *testing.T) {
 		if want := 23 - bodyW; max != want {
 			t.Fatalf("maximum XOffset = %d, want %d", max, want)
 		}
-		if shown := ansi.Cut(narrow, vp.XOffset(), vp.XOffset()+bodyW); shown != narrow[bodyW:] {
+		if shown := ansi.Cut(narrow, vp.XOffset(), vp.XOffset()+bodyW); shown != narrow[23-bodyW:] {
 			t.Fatalf("the pan cannot reach the line's tail: %q", shown)
+		}
+		// The unpadded form cannot pan at all: maxXOffset stays 0.
+		if _, unpadded := reached([]string{narrow}); unpadded != 0 {
+			t.Fatalf("the unpadded narrow line panned to %d; the defect's zero-overflow signature is gone", unpadded)
 		}
 	})
 }
