@@ -323,12 +323,13 @@ func TestHelpMode(t *testing.T) {
 			t.Fatalf("mode = %d, want modeHelp", m.mode)
 		}
 		frame := m.render()
-		if !strings.Contains(frame, helpGrammarLine) {
-			t.Fatalf("the overlay lacks the grammar line:\n%s", frame)
+		if !strings.Contains(frame, "/ search") {
+			t.Fatalf("the overlay lacks its binding groups:\n%s", frame)
 		}
 		if strings.Contains(frame, "aaa1111") {
 			t.Fatalf("the overlay must take the body region over:\n%s", frame)
 		}
+		assertFrameFits(t, frame, 80, 24)
 	})
 
 	t.Run("? closes", func(t *testing.T) {
@@ -361,17 +362,38 @@ func TestHelpMode(t *testing.T) {
 	})
 
 	t.Run("overlay at the 24x4 floor", func(t *testing.T) {
-		m := open(t)
+		// The model is built at the floor rather than resized into it: the
+		// overlay's window is sized from the model's dimensions, and a test that
+		// assigned them without a resize message would render the frame the
+		// previous size had produced.
+		m := newTestModel(render.Profile{})
 		m.width, m.height = 24, 4
+		m.setWindow(goldenWindow())
+		pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+
 		frame := m.render()
 		rows := strings.Split(frame, "\n")
 		if last := rows[len(rows)-1]; !strings.Contains(last, "? help") {
 			t.Fatalf("the footer vanished in help mode: %q", last)
 		}
-		// The grammar line is wider than the pane and must render as-is: the
-		// overlay never reflows the frame (UI-SPEC E4 long-text).
-		if !strings.Contains(frame, helpGrammarLine) {
-			t.Fatalf("the grammar line was reflowed:\n%s", frame)
+		// The whole frame fits: the single-column overlay is nineteen lines tall
+		// and the band is three, so the overlay must scroll rather than push the
+		// frame past the pane — a frame taller than the screen has its top rows
+		// dropped by the renderer (CR-02).
+		assertFrameFits(t, frame, 24, 4)
+		if !strings.Contains(rows[0], "move up") {
+			t.Fatalf("the overlay's first row is %q, want its first group: the top of the overlay must be the top of the band", rows[0])
+		}
+
+		// The rest of the overlay is reachable: the UI-SPEC's page key scrolls
+		// the window down to the grammar line, which is past the band at 24x4.
+		for i := 0; i < 7; i++ {
+			pressKey(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+		}
+		scrolled := m.render()
+		assertFrameFits(t, scrolled, 24, 4)
+		if !strings.Contains(scrolled, "search  /") {
+			t.Fatalf("a page down did not reach the grammar line:\n%s", scrolled)
 		}
 	})
 }
@@ -449,16 +471,17 @@ func TestQuit(t *testing.T) {
 	})
 }
 
-// TestMode pins the precedence ladder's observable part: movement keys are
-// inert in help mode (Pitfall 8's one-owner rule), the pan keys stay inert in
-// log mode until 02-04 wires them, and the keys the cursor owns act on the
-// cursor alone.
+// TestMode pins the precedence ladder's observable part: the UI-SPEC's help
+// scroll keys move the overlay and leave the log's cursor alone, the keys the
+// help table does not name stay inert there, the pan keys stay inert in log
+// mode, and the keys the cursor owns act on the cursor alone.
 func TestMode(t *testing.T) {
+	// The keys the help table does not reserve for the overlay: they reach no
+	// action, and none of them may leave help mode or move the log's cursor.
 	inert := []tea.KeyPressMsg{
-		keyMsg('j'), keyMsg('k'), keyMsg('g'), keyMsg('G'),
-		keyMsg('h'), keyMsg('l'), keyMsg('0'),
+		keyMsg('g'), keyMsg('G'), keyMsg('0'), keyMsg('y'), keyMsg('r'),
 	}
-	t.Run("movement is inert in help mode", func(t *testing.T) {
+	t.Run("unlisted movement is inert in help mode", func(t *testing.T) {
 		m := newTestModel(render.Profile{})
 		m.width, m.height = 80, 24
 		m.setWindow(goldenWindow())
@@ -470,6 +493,31 @@ func TestMode(t *testing.T) {
 			if m.mode != modeHelp {
 				t.Fatalf("%q left help mode", msg.String())
 			}
+		}
+		if m.cursor != 0 {
+			t.Fatalf("a help-mode key moved the log's cursor to %d", m.cursor)
+		}
+	})
+
+	t.Run("the help scroll keys move the overlay, not the cursor", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 24, 6
+		m.setWindow(goldenWindow())
+		pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+		y, x := m.helpVp.YOffset(), m.helpVp.XOffset()
+		pressKey(m, keyMsg('j'))
+		if m.helpVp.YOffset() <= y {
+			t.Fatal("j did not scroll the help overlay")
+		}
+		pressKey(m, keyMsg('l'))
+		if m.helpVp.XOffset() <= x {
+			t.Fatal("l did not pan the help overlay")
+		}
+		if m.cursor != 0 || m.vp.YOffset() != 0 {
+			t.Fatalf("a help-mode key moved the log: cursor %d, offset %d", m.cursor, m.vp.YOffset())
+		}
+		if m.mode != modeHelp {
+			t.Fatal("a help scroll key left help mode")
 		}
 	})
 

@@ -378,6 +378,23 @@ func TestGoldenTierFrames(t *testing.T) {
 	})
 }
 
+// assertFrameFits is the frame's grid contract, shared by the log fixtures and
+// the help overlay's: the frame is exactly its pane's height and no row measures
+// more than its pane's width — the two ways a frame can overflow the screen the
+// renderer draws it into.
+func assertFrameFits(t *testing.T, frame string, width, height int) {
+	t.Helper()
+	rows := strings.Split(strings.TrimSuffix(frame, "\n"), "\n")
+	if len(rows) != height {
+		t.Fatalf("the frame is %d rows, want the pane's %d:\n%s", len(rows), height, frame)
+	}
+	for i, row := range rows {
+		if w := ansi.StringWidth(row); w > width {
+			t.Fatalf("row %d measures %d cells against a %d-cell pane, so it wraps: %q", i, w, width, row)
+		}
+	}
+}
+
 // TestFooterFits is the frame-level totality assertion across the frozen log
 // fixtures: every frame is exactly its pane's height, every row measures at most
 // its pane's width, and the last row is the footer. Below-floor guard frames are

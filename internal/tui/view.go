@@ -140,11 +140,15 @@ func (m *model) bannerRow() string {
 // body is the body band: the loaded region's rows plus the trailing status
 // row, cut and padded to the pane by the viewport. The status row is not a
 // reserved band — it is one more content line, so when it appears it shifts
-// the last commit row up by one. In help mode the overlay takes the region
-// over instead.
+// the last commit row up by one.
+//
+// In help mode the overlay takes the band over instead, through a viewport of
+// its own: the same cut and pad, so a line wider than the pane is cut rather
+// than wrapped, and the overlay's 19 single-column lines scroll instead of
+// overflowing a frame the renderer would then trim from the top (CR-02).
 func (m *model) body() []string {
 	if m.mode == modeHelp {
-		return strings.Split(m.helpBody(), "\n")
+		return strings.Split(m.helpVp.View(), "\n")
 	}
 	return strings.Split(m.vp.View(), "\n")
 }

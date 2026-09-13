@@ -141,6 +141,13 @@ type model struct {
 	// horizontal cut. It never owns the motion (Pitfall 8) and it is sized
 	// from the pane on every content change.
 	vp viewport.Model
+	// helpVp is the help overlay's own window, sized to the same body band and
+	// scrolled by the UI-SPEC's Help-mode keys. The overlay needs one: at the
+	// 24x4 floor the single-column overlay is taller than its band, and a frame
+	// taller than the pane has its top lines dropped by the renderer — the
+	// groups a reader opens `?` for (CR-02). It carries no gutter and no
+	// selection: it is a read-only reader with a scroll position of its own.
+	helpVp viewport.Model
 	// maxXOffset is the largest body offset the loaded region can pan to:
 	// longest padded line width minus the pane width (LOG-06's `M`). It is
 	// recomputed by syncBody from the same padded content the viewport is
@@ -317,6 +324,11 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, profi
 	m.vp = viewport.New()
 	m.vp.SoftWrap = false
 	m.vp.SetHorizontalStep(panStep)
+	// The overlay's viewport follows the same rules: one row per binding line,
+	// the horizontal cut rather than a wrap, and the model's own pan step.
+	m.helpVp = viewport.New()
+	m.helpVp.SoftWrap = false
+	m.helpVp.SetHorizontalStep(panStep)
 	m.launchLoad = m.launchFollowLoad
 	m.newFollower = defaultNewFollower
 	return m
@@ -712,6 +724,36 @@ func (m *model) syncBody() {
 	if m.vp.XOffset() > m.maxXOffset {
 		m.vp.SetXOffset(m.maxXOffset)
 	}
+
+	m.syncHelp()
+}
+
+// syncHelp keeps the help overlay's window in step with the frame: the same
+// body band as the log's, and — while the overlay is open — its content
+// re-rendered, because the UI-SPEC's two-column split is a function of the
+// pane's width. It runs from syncBody, so every path that can move the band (a
+// resize, a resize that crosses the 60-cell split, a banner appearing or
+// clearing, a window arriving) keeps the overlay's frame exact.
+//
+// The content is deliberately not re-rendered while the log is on screen: in
+// log mode the viewport's geometry is all that must stay current, and building
+// the overlay's twenty lines on every spinner tick would be pure waste.
+func (m *model) syncHelp() {
+	m.helpVp.SetWidth(max(1, m.width))
+	m.helpVp.SetHeight(m.paneBodyRows())
+	if m.mode == modeHelp {
+		m.helpVp.SetContent(m.helpBody())
+	}
+}
+
+// openHelp is `?`: the overlay takes the body region over through its own
+// viewport, sized to the band and holding the overlay's rendered content. The
+// scroll position starts at the top for each opening — the overlay is a reader
+// the user opens, not a document they left behind.
+func (m *model) openHelp() {
+	m.mode = modeHelp
+	m.helpVp.SetYOffset(0)
+	m.syncHelp()
 }
 
 // cursorRow is the gutter's cursor-row accessor: the row the selection marker
@@ -795,15 +837,28 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.mode == modeHelp {
 		// In help mode `?`, `esc` and `q` all close the overlay (UI-SPEC Help
-		// mode table); nothing here forwards a movement key anywhere.
+		// mode table). The movement keys the same table reserves scroll and pan
+		// the overlay's own viewport, and they are the one place this package
+		// forwards a movement key to a viewport: the log's one-owner rule
+		// (Pitfall 8) is about the log's cursor and its raccord rows, and the
+		// overlay has neither. The list is the UI-SPEC's, not the component's
+		// own keymap, so a key the table does not name (g, G, 0, y, r) stays
+		// inert here.
 		if keyMatches(msg, m.keys.Help, m.keys.Esc, m.keys.Quit) {
 			m.mode = modeLog
+			return m, nil
+		}
+		if keyMatches(msg, m.keys.Up, m.keys.Down, m.keys.PageDown, m.keys.PageUp,
+			m.keys.HalfDown, m.keys.HalfUp, m.keys.Left, m.keys.Right) {
+			var cmd tea.Cmd
+			m.helpVp, cmd = m.helpVp.Update(msg)
+			return m, cmd
 		}
 		return m, nil
 	}
 	switch {
 	case keyMatches(msg, m.keys.Help):
-		m.mode = modeHelp
+		m.openHelp()
 	case keyMatches(msg, m.keys.Search):
 		return m, m.openPrompt()
 	case keyMatches(msg, m.keys.Quit):
