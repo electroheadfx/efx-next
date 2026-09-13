@@ -13,9 +13,54 @@ package tui
 
 import (
 	"fmt"
+	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/lmarques/efx-next/internal/log"
+	"github.com/lmarques/efx-next/internal/render"
 )
+
+// labelTickInterval is LOG-09's tick period. It is a named constant so the
+// interval and the 30-day threshold stay trivially tunable (Claude's
+// Discretion) and so the one unconditional wake-up in the program has a single
+// place to be reasoned about: 60 s, and it writes no frame unless a visible
+// label actually changed.
+const labelTickInterval = 60 * time.Second
+
+// labelTickMsg is the label-only ticker's message: the time it was taken, so a
+// test can drive the tick with a fixed clock and never wait.
+type labelTickMsg time.Time
+
+// labelTick arms exactly one tick. One message per call is bubbletea's Tick
+// contract, so the chain is re-armed by the receiver — no timer is created in
+// this file and the model's only unconditional wake-up is this one.
+func labelTick() tea.Cmd {
+	return tea.Tick(labelTickInterval, func(t time.Time) tea.Msg { return labelTickMsg(t) })
+}
+
+// refreshLabels recomputes every loaded row's age label from the *already
+// loaded* data and reports whether anything a reader can see changed. It forks
+// no git, requests no extraction and never gates a refresh: the tick's only job
+// is to keep `2 minutes ago` from becoming a lie while the user reads it
+// (LOG-09). The model is mutated only on a real change, so an unchanged tick
+// leaves render() byte-identical and the renderer writes nothing (Pitfall 4,
+// T-02-22).
+func (m *model) refreshLabels(now time.Time) bool {
+	next := make([]string, len(m.win.Commits))
+	changed := len(m.labels) != len(next)
+	for i, c := range m.win.Commits {
+		next[i] = render.AgeLabel(c.AuthorDate, now)
+		if !changed && next[i] != m.labels[i] {
+			changed = true
+		}
+	}
+	if !changed {
+		return false
+	}
+	m.labels = next
+	m.rebuildRows()
+	return true
+}
 
 // atTop reports whether the body is looking at the top of the loaded region.
 // The freeze state is not a separate flag: it *is* the offset (decision lock,

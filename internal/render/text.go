@@ -91,6 +91,36 @@ func RelativeLabel(iso string, now time.Time) string {
 	return relativeAuthorDate(iso, now)
 }
 
+// absAgeThreshold is LOG-09's fixed boundary: at and beyond 30 days the age is
+// rendered as an absolute date instead of the ladder's relative form. It is 30
+// days — the ladder's own month unit — and deliberately not a tunable.
+const absAgeThreshold = 30 * 24 * time.Hour
+
+// dateLayout is the absolute form's shape: the plain ISO date portion, so a
+// commit older than a month answers "when" exactly instead of approximately.
+// It fits the UI-SPEC Typography table's 16-cell date budget.
+const dateLayout = "2006-01-02"
+
+// AgeLabel is the TUI's LOG-09 presentation rule layered on the exported
+// ladder: an unreadable or empty date returns "?" so a row can never show an
+// empty pair of parentheses, a date at or beyond absAgeThreshold returns the
+// absolute YYYY-MM-DD form, and everything else returns the ladder's own
+// output — never a second formatter.
+//
+// The 30-day rule is the TUI's alone: the one-shot presenter keeps
+// RelativeLabel, so `efx-next log`'s published text stays byte-identical to
+// Phase 1's (decision lock).
+func AgeLabel(iso string, now time.Time) string {
+	t, err := time.Parse(time.RFC3339, iso)
+	if err != nil {
+		return "?"
+	}
+	if now.Sub(t) >= absAgeThreshold {
+		return t.Format(dateLayout)
+	}
+	return RelativeLabel(iso, now)
+}
+
 // relativeAuthorDate computes the "N units ago" label in Go from the ISO
 // authorDate, rather than freezing a git-rendered %ar into the machine
 // contract (D-07, decision lock). The ladder is years (365 days), months

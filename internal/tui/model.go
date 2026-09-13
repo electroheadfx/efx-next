@@ -18,6 +18,14 @@
 // constructed follow.Options, exactly like runFollow. Styling is reconstructed
 // from the sanitized model through internal/render's palette; no git-produced
 // byte is ever forwarded (T-01-01, T-02-01).
+//
+// Exactly three wake-ups are permitted, and the rule that separates them is
+// whether they have a transient state to end: the spinner's tick chain and the
+// prompt cursor's blink chain are armed only while their state is live and are
+// never re-armed once it ends, so an idle view writes nothing; the label-only
+// ticker (live.go) always re-arms, because its whole purpose is to notice time
+// passing with no filesystem event — it costs nothing because a tick with no
+// changed label mutates no row and leaves the frame byte-identical.
 package tui
 
 import (
@@ -84,10 +92,10 @@ type model struct {
 	// field set at build time (row.go), so a width change that crosses the
 	// 45-cell boundary must rebuild the rows (LOG-07).
 	rowsTier tier
-	// labels holds the age label per commit, stamped when the window arrived.
-	// A tier rebuild reuses them, so the same window always rebuilds to the same
-	// bytes whatever the wall clock says (Pitfall 4; relabelling belongs to
-	// LOG-09's ticker, not here).
+	// labels holds the age label per commit, stamped when the window arrived
+	// and refreshed only by LOG-09's ticker when a visible label actually
+	// changed. A tier rebuild reuses them, so the same window always rebuilds
+	// to the same bytes whatever the wall clock says (Pitfall 4).
 	labels []string
 	// vp is the body's window: the vertical scroll position and the
 	// horizontal cut. It never owns the motion (Pitfall 8) and it is sized
@@ -234,11 +242,12 @@ func Run(ctx context.Context, gitDir, commonDir string, opts follow.Options, pro
 	return err
 }
 
-// Init starts the one goroutine this package owns, and the spinner's tick
-// chain for the opening extraction. It runs inside the event loop's startup,
-// so the event loop is already live when the follower's first emit calls send
-// (Pitfall 2). No initial window is seeded here: Run emits exactly once before
-// its loop, and a second seed would duplicate the opening frame.
+// Init starts the one goroutine this package owns, the spinner's tick chain for
+// the opening extraction, and the label-only ticker. It runs inside the event
+// loop's startup, so the event loop is already live when the follower's first
+// emit calls send (Pitfall 2). No initial window is seeded here: Run emits
+// exactly once before its loop, and a second seed would duplicate the opening
+// frame.
 func (m *model) Init() tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
@@ -246,6 +255,7 @@ func (m *model) Init() tea.Cmd {
 			return nil
 		},
 		m.spin.Tick,
+		labelTick(),
 	)
 }
 
@@ -297,6 +307,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.followCursor()
 		return m, m.maybeLoad()
 
+	case labelTickMsg:
+		// The label-only tick: recompute ages from the loaded window, touch the
+		// frame only on a real change, and always re-arm. This is the phase's
+		// one unconditional wake-up — its whole purpose is to notice time
+		// passing when no filesystem event will.
+		if m.refreshLabels(time.Time(msg)) {
+			// The body is re-synced so the pan ceiling (the counter's M) is
+			// re-derived from the new row widths; render() itself stays a pure
+			// function of the model (Pitfall 4).
+			m.syncBody()
+		}
+		return m, labelTick()
+
 	case spinner.TickMsg:
 		if !m.loading {
 			// The chain ends here: nothing is in flight, so the tick is not
@@ -344,10 +367,12 @@ func (m *model) setWindow(win log.Window) tea.Cmd {
 	// and an unchanged tier rebuilds nothing, so the frame stays byte-identical
 	// (Pitfall 4).
 	if changed := !sameWindowData(prev, win.Commits); changed {
+		// Labels are stamped here, once, with the TUI's own LOG-09 rule: the
+		// ticker refreshes them later from this window and never re-extracts.
 		m.labels = make([]string, n)
 		now := m.now()
 		for i, c := range win.Commits {
-			m.labels[i] = render.RelativeLabel(c.AuthorDate, now)
+			m.labels[i] = render.AgeLabel(c.AuthorDate, now)
 		}
 		m.rebuildRows()
 	} else if m.rowsTier != m.contentTier() {
