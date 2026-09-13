@@ -8,6 +8,12 @@
 // Program.Send writes to an unbuffered channel and a send issued before the
 // event loop runs would block (or leak) rather than deliver (Pitfall 2).
 //
+// The cursor is the model's and the motion is the model's. The body's
+// viewport owns the scroll position and the horizontal cut, but every vertical
+// move is derived from the cursor and applied with SetYOffset: no movement key
+// is ever forwarded to the viewport, which is what keeps the selection marker
+// and the scroll position from desyncing (Pitfall 8, D-11).
+//
 // Nothing here forks git: the model is handed a git directory and a
 // constructed follow.Options, exactly like runFollow. Styling is reconstructed
 // from the sanitized model through internal/render's palette; no git-produced
@@ -17,10 +23,13 @@ package tui
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/log"
@@ -65,16 +74,51 @@ type model struct {
 	opts      follow.Options
 	profile   render.Profile
 
-	win         log.Window
-	rows        []string
-	width       int
-	height      int
-	mode        mode
-	loading     bool
+	win log.Window
+	// rows is the loaded region's body: one row per commit plus one per
+	// raccord line, with the row↔commit maps the cursor moves through (D-01).
+	// It is rebuilt only when the window's data differs, so an arrival that
+	// carries nothing new leaves the frame byte-identical (Pitfall 4).
+	rows rowSet
+	// vp is the body's window: the vertical scroll position and the
+	// horizontal cut. It never owns the motion (Pitfall 8) and it is sized
+	// from the pane on every content change.
+	vp viewport.Model
+	// cursor is the selected *commit* index into win.Commits — never a row
+	// index, and never a raccord row (D-01).
+	cursor int
+	width  int
+	height int
+	mode   mode
+	// loading is true while one extraction is in flight (D-07: at most one).
+	// It is what the trailing status row reports and what makes a second
+	// request a no-op.
+	loading bool
+	// rootReached is D-07's end-of-history latch, derived as
+	// len(win.Commits) < budget: with skip == 0 the traversal returns exactly
+	// min(available, budget) commits, so a short window is the root — and an
+	// unborn repository is short.
 	rootReached bool
-	// anchor is the identity of the commit the cursor sits on (D-10): a
-	// refresh re-extracts and must keep the user where they were. Empty
-	// before the cursor model lands in plan 02-03.
+	// budget is the extraction size the region was requested at. It is
+	// monotonically non-decreasing: no refresh may discard a commit the user
+	// could already see (D-09), so a request may only ever raise it.
+	budget int
+	// fillAttempts counts consecutive load requests that produced no progress.
+	// The cap lives in maxFillAttempts; it resets when an arrival changes the
+	// loaded commit count and on an explicit user action (T-02-12).
+	fillAttempts int
+	// state is the footer's state zone: a UI-SPEC copy literal, or empty for
+	// D-14's quiet default. The next successful movement or arrival clears it.
+	state string
+	// spin is the trailing status row's ASCII spinner. Its tick chain is armed
+	// when a load begins and is never re-armed once nothing is in flight, so an
+	// idle view produces no wake-up at all (the UI-SPEC's permitted wake-ups).
+	spin spinner.Model
+
+	// anchor is the identity of the commit the cursor sits on (D-10). A window
+	// replacement re-resolves it against the new commit list, so the marker
+	// stays on the same commit while commits arrive and only falls back to a
+	// clamped index when that commit has genuinely left the region.
 	anchor string
 	// followErr is the last non-nil Follower.Run return. The banner renders a
 	// fixed literal for it; the error value itself never enters the frame
@@ -89,11 +133,21 @@ type model struct {
 	keys KeyMap
 	help help.Model
 
-	// mu guards the follower handle, its epoch and Close(). The emit closure
-	// and the follower goroutine run off the event loop and touch both.
+	// launchLoad performs one load request: the follower's limit moves to the
+	// new budget and one forced refresh re-extracts. It is a field so a test
+	// can count requests without forking git; the production value is
+	// launchFollowLoad.
+	launchLoad func(budget int)
+
+	// mu guards the follower handle, its epoch, Close(), and limit — the
+	// extraction size a follower started later must extract at. The emit
+	// closure and the follower goroutine run off the event loop and touch the
+	// first two; limit is written by the update goroutine and read when a
+	// follower (re)starts.
 	mu        sync.Mutex
 	follower  *follow.Follower
 	followGen int
+	limit     int
 
 	// send posts a message into the program. runTUI assigns it Program.Send
 	// before Run; tests assign a collector.
@@ -113,7 +167,7 @@ func newModel(ctx context.Context, gitDir, commonDir string, opts follow.Options
 	h.FullSeparator = "    "
 	h.Ellipsis = ""
 
-	return &model{
+	m := &model{
 		ctx:       ctx,
 		gitDir:    gitDir,
 		commonDir: commonDir,
@@ -121,12 +175,22 @@ func newModel(ctx context.Context, gitDir, commonDir string, opts follow.Options
 		profile:   profile,
 		win:       log.Window{Commits: []log.Commit{}},
 		// The pane is never blank at launch: the first frame carries the
-		// loading row until the follower's initial emission lands.
+		// loading row until the follower's initial emission lands, and Init
+		// arms the tick chain that animates it.
 		loading: true,
+		spin:    spinner.New(spinner.WithSpinner(spinner.Line)),
 		now:     time.Now,
 		keys:    defaultKeyMap(),
 		help:    h,
 	}
+	// SoftWrap is off — one row per commit, never wrapped (the locked product
+	// decision); the viewport's horizontal cut is the narrow pane's answer.
+	// The step is set here so the pan keys 02-04 wires inherit it.
+	m.vp = viewport.New()
+	m.vp.SoftWrap = false
+	m.vp.SetHorizontalStep(4)
+	m.launchLoad = m.launchFollowLoad
+	return m
 }
 
 // Run builds the program for one repository, hands the model the Program.Send
@@ -148,16 +212,19 @@ func Run(ctx context.Context, gitDir, commonDir string, opts follow.Options, pro
 	return err
 }
 
-// Init starts the one goroutine this package owns. It runs inside the event
-// loop's startup, so the event loop is already live when the follower's first
-// emit calls send (Pitfall 2). No initial window is seeded here: Run emits
-// exactly once before its loop, and a second seed would duplicate the opening
-// frame.
+// Init starts the one goroutine this package owns, and the spinner's tick
+// chain for the opening extraction. It runs inside the event loop's startup,
+// so the event loop is already live when the follower's first emit calls send
+// (Pitfall 2). No initial window is seeded here: Run emits exactly once before
+// its loop, and a second seed would duplicate the opening frame.
 func (m *model) Init() tea.Cmd {
-	return func() tea.Msg {
-		go m.startFollower()
-		return nil
-	}
+	return tea.Batch(
+		func() tea.Msg {
+			go m.startFollower()
+			return nil
+		},
+		m.spin.Tick,
+	)
 }
 
 // Close releases the follower on every exit path, including a recovered panic
@@ -174,18 +241,16 @@ func (m *model) Close() {
 }
 
 // Update is a pure function of messages. It handles, in order: a follower
-// window, a follower failure, a resize, and key presses. Movement keys are
-// deliberately unhandled in this plan and are never forwarded anywhere else,
-// which establishes Pitfall 8's one-owner-per-key rule before the viewport
-// arrives in plan 02-04.
+// window, a follower failure, a resize, the spinner's tick and key presses.
+// Every key the model acts on returns early, so no movement key can ever be
+// forwarded to the viewport (Pitfall 8's one-owner-per-key rule).
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case windowMsg:
 		if !m.current(msg.gen) {
 			return m, nil
 		}
-		m.setWindow(msg.win)
-		return m, nil
+		return m, m.setWindow(msg.win)
 
 	case followErrMsg:
 		if !m.current(msg.gen) {
@@ -193,11 +258,29 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.followErr = msg.err
 		m.loading = false
+		m.syncBody()
 		return m, nil
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		return m, nil
+		// A resize is an explicit user action: it clears the fill cap, so a
+		// taller pane refills even after an exhausted fill burst (T-02-12).
+		m.fillAttempts = 0
+		m.syncBody()
+		m.followCursor()
+		return m, m.maybeLoad()
+
+	case spinner.TickMsg:
+		if !m.loading {
+			// The chain ends here: nothing is in flight, so the tick is not
+			// re-armed and an idle view wakes nobody. The status row is either
+			// absent or the static end-of-history literal by now.
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		m.syncBody()
+		return m, cmd
 
 	case tea.KeyPressMsg:
 		return m.updateKey(msg)
@@ -205,39 +288,221 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// setWindow stores one window and rebuilds its row strings. The rebuild is
-// where relative labels are computed: doing it here rather than in render()
-// is what makes View() byte-stable between events.
-func (m *model) setWindow(win log.Window) {
+// setWindow stores one window and reconciles the region with it: the
+// end-of-history latch, the prepend growth, the identity-anchored cursor, the
+// row rebuild, the viewport content, and at most one follow-up extraction.
+func (m *model) setWindow(win log.Window) tea.Cmd {
+	m.ensureBudget()
+	prev := m.win.Commits
+	n := len(win.Commits)
+
+	// The root is a short traversal, measured against the budget the
+	// extraction actually used — before the prepend growth below, which would
+	// otherwise make a full window look short.
+	m.rootReached = n < m.budget
+	arrived := prepended(prev, win.Commits)
+	m.budget = grownForPrepends(m.budget, arrived)
+
 	m.win = win
-	now := m.now()
-	rows := make([]string, 0, len(win.Commits))
-	for _, c := range win.Commits {
-		rows = append(rows, commitRow(c, m.profile, now))
-		for _, r := range c.Raccord {
-			rows = append(rows, raccordRow(r, m.profile))
-		}
+	if n != len(prev) {
+		m.fillAttempts = 0 // progress: the loaded commit count changed
 	}
-	m.rows = rows
+	if !sameWindowData(prev, win.Commits) {
+		labels := make([]string, n)
+		now := m.now()
+		for i, c := range win.Commits {
+			labels[i] = render.RelativeLabel(c.AuthorDate, now)
+		}
+		m.rows = buildRows(win, m.profile, labels)
+	}
+
+	// The cursor is anchored by commit identity (D-10): it stays on the same
+	// hash across a window replacement — re-resolved against the new list —
+	// and only falls back to the clamped previous index when that commit has
+	// genuinely left the region.
+	if idx, ok := reanchor(m.anchor, win.Commits); ok {
+		m.cursor = idx
+	} else {
+		m.cursor = m.rows.clampCommit(m.cursor, n)
+	}
+	m.anchor = m.hashAt(m.cursor)
+
 	m.loading = false
-	m.rootReached = rootLoaded(win)
+	m.state = ""
+	m.syncBody()
+	m.followCursor()
+
+	// A prepend pushed the previously-loaded bottom commit out of the window.
+	// The region grew by `arrived` commits, so the extraction is re-run at the
+	// newly grown budget to bring it back (D-09/D-10). Everything else is the
+	// ordinary fill decision.
+	if arrived > 0 && !m.rootReached {
+		return m.requestLoad(m.budget)
+	}
+	return m.maybeLoad()
 }
 
-// rootLoaded reports whether the bounded window already contains the graph's
-// root commit, which is what turns the trailing row into "end of history".
-// Paging beyond one window is plan 02-03's; this is the honest signal
-// available from a single window.
-func rootLoaded(win log.Window) bool {
-	if len(win.Commits) == 0 {
-		return false
+// ensureBudget floors the budget at the limit the opening extraction actually
+// used. The pane-derived estimate is deliberately not applied here: the TUI
+// may only ever raise the limit (D-09) and the opening window is already
+// extracted, so a smaller estimate would either understate the loaded region
+// or force the limit down. Growth is a request, never an assignment.
+func (m *model) ensureBudget() {
+	if m.opts.Limit > m.budget {
+		m.budget = m.opts.Limit
 	}
-	last := win.Commits[len(win.Commits)-1]
-	return len(last.Parents) == 0
+}
+
+// fillBudget is the next extraction size: one growth step, floored at the
+// current pane's estimate so a resize alone can fill a taller pane. It is
+// always strictly greater than the current budget, so a request can never
+// shrink the region.
+func (m *model) fillBudget() int {
+	next := grownBudget(m.budget)
+	if want := initialBudget(m.paneBodyRows()); want > next {
+		next = want
+	}
+	return next
+}
+
+// maybeLoad is the one load decision, shared by the arrival, the resize and
+// every movement. It requests an extraction when either the pane underfills
+// (D-08's resize/arrival refill) or the cursor has reached the last loaded
+// commit and history continues (D-07's auto-load) — and only while nothing is
+// in flight and the attempt cap has room (T-02-12).
+func (m *model) maybeLoad() tea.Cmd {
+	loaded, pane := len(m.rows.rows), m.paneBodyRows()
+	switch {
+	case needsFilling(loaded, pane, m.rootReached, m.loading, m.fillAttempts):
+	case m.cursorAtLast() && needsFillRequest(m.rootReached, m.loading, m.fillAttempts):
+	default:
+		return nil
+	}
+	return m.requestLoad(m.fillBudget())
+}
+
+// requestLoad puts one extraction in flight: the follower's limit moves to
+// budget (never down) and one forced refresh re-extracts. At most one load is
+// in flight (D-07), so a request while loading is a no-op.
+//
+// The refresh is launched on its own goroutine, and that is mandatory rather
+// than tidy: the follower's emit closure calls Program.Send on an unbuffered
+// channel, so a refresh run synchronously from Update would block the update
+// goroutine against the very event loop it is part of (T-02-13).
+//
+// The returned command starts the spinner's tick chain. It is nil when the
+// request did not start a load, so the chain is never armed twice.
+func (m *model) requestLoad(budget int) tea.Cmd {
+	if m.loading {
+		return nil
+	}
+	m.loading = true
+	m.fillAttempts++
+	m.budget = budget
+	m.mu.Lock()
+	m.limit = budget
+	m.mu.Unlock()
+	m.syncBody()
+	m.launchLoad(budget)
+	return m.spin.Tick
+}
+
+// launchFollowLoad is the production launchLoad: it moves the follower's limit
+// and forces one refresh, off the update goroutine. SetLimit is the follower's
+// mutex-guarded setter and performs no I/O; the refresh is the goroutine.
+func (m *model) launchFollowLoad(budget int) {
+	m.mu.Lock()
+	f := m.follower
+	gen := m.followGen
+	m.mu.Unlock()
+	if f == nil {
+		return
+	}
+	f.SetLimit(budget)
+	go func() {
+		if err := f.ForceRefresh(m.ctx); err != nil {
+			m.fail(gen, err)
+		}
+	}()
+}
+
+// syncBody rebuilds the viewport's content lines and re-applies its size. The
+// trailing status row is an extra content line, not a reserved band: it
+// scrolls with the content and shifts the last commit row up by one when it
+// appears (UI-SPEC Layout grid).
+func (m *model) syncBody() {
+	m.vp.SetWidth(max(1, m.width))
+	m.vp.SetHeight(m.paneBodyRows())
+
+	var lines []string
+	switch {
+	case len(m.rows.rows) == 0 && m.loading:
+		lines = []string{m.statusRow()}
+	case len(m.rows.rows) == 0:
+		// An empty window is a state, not an error: an unborn HEAD lands here
+		// and the dim body line says what to do about it.
+		lines = []string{emptyHeading, render.Style(emptyBody, render.SGRDim, m.profile.Enabled)}
+	default:
+		lines = make([]string, 0, len(m.rows.rows)+1)
+		for _, r := range m.rows.rows {
+			lines = append(lines, r.text)
+		}
+		if row := m.statusRow(); row != "" {
+			lines = append(lines, row)
+		}
+	}
+	m.vp.SetContentLines(lines)
+}
+
+// statusRow is the trailing status row's copy: the accent label plus the
+// spinner frame while a load is in flight, the dim end-of-history literal once
+// the root is loaded, and nothing at all otherwise. The spinner frame is baked
+// in here, so frame assembly stays a pure function of the model and the row
+// never varies while nothing is in flight.
+func (m *model) statusRow() string {
+	switch {
+	case m.loading:
+		return render.Style(loadingLabel, render.SGRBoldYellow, m.profile.Enabled) + " " + m.spin.View()
+	case m.rootReached && len(m.rows.rows) > 0:
+		return render.Style(endOfHistory, render.SGRDim, m.profile.Enabled)
+	}
+	return ""
+}
+
+// bodyRows is the loaded region's drawn row count: the cursor's band, without
+// the trailing status row (which is content, not a band).
+func (m *model) bodyRows() int { return len(m.rows.rows) }
+
+// paneBodyRows is the body band's row count for the current frame: the
+// UI-SPEC's grid band, one row shorter while the banner is up.
+func (m *model) paneBodyRows() int { return paneRows(m.height, m.followErr != nil) }
+
+// followCursor scrolls the viewport so the cursor's row is inside its band.
+// The offset is computed here, from the cursor; the viewport is never asked to
+// move itself (Pitfall 8), and SetYOffset clamps to the content's own maximum
+// — which includes the trailing status row.
+func (m *model) followCursor() {
+	row := m.rows.rowForCommit(m.cursor)
+	if row < 0 {
+		return
+	}
+	h := m.vp.Height()
+	if h < 1 {
+		return
+	}
+	top := m.vp.YOffset()
+	switch {
+	case row < top:
+		m.vp.SetYOffset(row)
+	case row >= top+h:
+		m.vp.SetYOffset(row - h + 1)
+	}
 }
 
 // updateKey implements the UI-SPEC's interaction tables for this plan's key
 // set. `ctrl+c` is split out of `q` so it quits from every mode while `q`
-// stays mode-scoped.
+// stays mode-scoped. Every movement key the cursor owns returns here; none of
+// them reaches viewport.Update (Pitfall 8).
 func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if keyMatches(msg, m.keys.Interrupt) {
 		return m, tea.Quit
@@ -257,8 +522,125 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case keyMatches(msg, m.keys.Refresh):
 		return m, m.refreshCmd()
+
+	// Movement: one commit per step, never one row.
+	case keyMatches(msg, m.keys.Down):
+		return m, m.moveBy(1)
+	case keyMatches(msg, m.keys.Up):
+		return m, m.moveBy(-1)
+	case keyMatches(msg, m.keys.PageDown):
+		return m, m.moveBy(m.pageDelta(false))
+	case keyMatches(msg, m.keys.PageUp):
+		return m, m.moveBy(-m.pageDelta(false))
+	case keyMatches(msg, m.keys.HalfDown):
+		return m, m.moveBy(m.pageDelta(true))
+	case keyMatches(msg, m.keys.HalfUp):
+		return m, m.moveBy(-m.pageDelta(true))
+	case keyMatches(msg, m.keys.Top):
+		return m, m.moveTo(0)
+	case keyMatches(msg, m.keys.Bottom):
+		return m, m.moveTo(m.rows.commits() - 1)
+	case keyMatches(msg, m.keys.Head):
+		return m, m.jumpToHead()
 	}
 	return m, nil
+}
+
+// moveBy is one cursor motion of delta commits, then the viewport follows and
+// the load decision runs.
+func (m *model) moveBy(delta int) tea.Cmd {
+	return m.land(m.cursor + delta)
+}
+
+// moveTo lands the cursor on one commit index.
+func (m *model) moveTo(i int) tea.Cmd { return m.land(i) }
+
+// land is the single landing path: it folds the target into the region, keeps
+// the identity anchor in step, brings the row into view and re-evaluates the
+// load decision. A movement is an explicit user action, so it clears both the
+// fill cap and the footer's state literal (D-14).
+func (m *model) land(i int) tea.Cmd {
+	m.fillAttempts = 0
+	m.state = ""
+	m.cursor = m.rows.clampCommit(i, m.rows.commits())
+	m.anchor = m.hashAt(m.cursor)
+	m.followCursor()
+	return m.maybeLoad()
+}
+
+// jumpToHead is `H`: the extraction already resolved HEAD (win.Head), so this
+// never forks git. When HEAD is not in the loaded region the cursor goes to
+// the top and the footer says how to bring it back.
+func (m *model) jumpToHead() tea.Cmd {
+	if m.win.Head == nil {
+		return nil // unborn HEAD: there is nothing to jump to
+	}
+	if idx, ok := reanchor(*m.win.Head, m.win.Commits); ok {
+		return m.land(idx)
+	}
+	m.fillAttempts = 0
+	m.state = headNotLoaded
+	m.cursor = 0
+	m.anchor = m.hashAt(0)
+	m.followCursor()
+	return m.maybeLoad()
+}
+
+// pageDelta is the page or half-page step in *commits*: the commit rows the
+// pane actually shows, so a screen carrying raccord rows still advances a full
+// page of commits (LOG-04). The floor of one commit is the caller's, and it is
+// applied here because only this function knows the band is empty.
+func (m *model) pageDelta(half bool) int {
+	top, h := m.vp.YOffset(), m.vp.Height()
+	if h < 1 {
+		h = 1
+	}
+	n := m.rows.pageSize(m.cursor, top, top+h)
+	if half {
+		n /= 2
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// cursorAtLast reports whether the cursor sits on the last loaded (oldest)
+// commit: D-07's auto-load trigger.
+func (m *model) cursorAtLast() bool {
+	n := m.rows.commits()
+	return n > 0 && m.cursor == n-1
+}
+
+// hashAt is the identity of commit i, or empty for an index outside the
+// window.
+func (m *model) hashAt(i int) string {
+	if i < 0 || i >= len(m.win.Commits) {
+		return ""
+	}
+	return m.win.Commits[i].Hash
+}
+
+// sameWindowData reports whether two arrivals would render the same rows. It
+// is the rebuild gate: an arrival that carries no new data must not relabel or
+// reallocate, so the frame stays byte-identical and the renderer's frame-skip
+// holds (Pitfall 4).
+func sameWindowData(a, b []log.Commit) bool {
+	return slices.EqualFunc(a, b, sameCommitData)
+}
+
+// sameCommitData compares the fields a row is assembled from — everything the
+// row builder reads, so a ref that lands on an already-loaded commit still
+// counts as a change.
+func sameCommitData(a, b log.Commit) bool {
+	return a.Hash == b.Hash &&
+		a.ShortHash == b.ShortHash &&
+		a.Subject == b.Subject &&
+		a.AuthorName == b.AuthorName &&
+		a.AuthorDate == b.AuthorDate &&
+		a.GraphPrefix == b.GraphPrefix &&
+		slices.Equal(a.Refs, b.Refs) &&
+		slices.Equal(a.Raccord, b.Raccord)
 }
 
 // refreshCmd is the D-13 escape hatch: a full re-extract now, bypassing the
@@ -292,17 +674,25 @@ func (m *model) refresh() {
 // startFollower launches one follower under a fresh epoch. The emit closure is
 // the only path by which git data reaches the model, and it carries the epoch
 // so a superseded follower's last window is dropped rather than applied.
+//
+// The options carry the region's current budget: a follower restarted by `r`
+// must extract the same region the user is already reading, never a smaller
+// one (D-09).
 func (m *model) startFollower() {
 	m.mu.Lock()
 	m.followGen++
 	gen := m.followGen
+	opts := m.opts
+	if m.limit > opts.Limit {
+		opts.Limit = m.limit
+	}
 	m.mu.Unlock()
 
 	emit := func(win log.Window) error {
 		m.send(windowMsg{gen: gen, win: win})
 		return nil
 	}
-	f, err := follow.New(watch.Roots{GitDir: m.gitDir, CommonDir: m.commonDir}, m.opts, emit)
+	f, err := follow.New(watch.Roots{GitDir: m.gitDir, CommonDir: m.commonDir}, opts, emit)
 	if err != nil {
 		m.fail(gen, err)
 		return

@@ -70,7 +70,8 @@ func goldenWindow() log.Window {
 
 // longSubject is the long-line case: with the graph prefix, the hash, the
 // relative date and the author around it, the rendered row exceeds 80 cells.
-// commitRow must emit it whole — wrapping is never this layer's decision.
+// The row builder must emit it whole — wrapping is never this layer's
+// decision — and the pane-width cut is the viewport's, at the pane edge.
 const longSubject = "refactor: fold the relative-date ladder into the render seam so the TUI and the text mirror cannot drift"
 
 // renderFrame builds one synthetic model from a window and a size and returns
@@ -119,11 +120,32 @@ func goldenFrame(t *testing.T, name string, win log.Window, width, height int, p
 func TestGoldenFrames(t *testing.T) {
 	t.Run("80x24", func(t *testing.T) {
 		got := goldenFrame(t, "live-log-80x24", goldenWindow(), 80, 24, render.Profile{})
-		if !strings.Contains(got, longSubject) {
-			t.Fatalf("the long subject was not rendered whole:\n%s", got)
+
+		// The row string is assembled whole; the frame shows the pane-width
+		// window, so the viewport cuts the long row at the pane edge.
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(goldenWindow())
+		if !strings.Contains(m.rows.rows[2].text, longSubject) {
+			t.Fatalf("the long subject was not assembled whole: %q", m.rows.rows[2].text)
+		}
+		if strings.Contains(got, longSubject) {
+			t.Fatalf("the viewport did not cut the long row to the pane width:\n%s", got)
 		}
 		if !strings.Contains(got, "|\\") {
 			t.Fatalf("the raccord row is missing:\n%s", got)
+		}
+		// The 02-01 commit text survives the viewport: the short hashes are
+		// early in their rows and land inside the pane. The author label is
+		// assembled whole but sits at the row's tail, so the pane cuts it —
+		// assert it on the row, not on the frame.
+		for _, want := range []string{"aaa1111", "bbb2222"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("the regenerated fixture lost %q:\n%s", want, got)
+			}
+		}
+		if !strings.Contains(m.rows.rows[0].text, "Laurent Marques") {
+			t.Fatalf("the author label was not assembled whole: %q", m.rows.rows[0].text)
 		}
 	})
 
@@ -142,6 +164,9 @@ func TestGoldenFrames(t *testing.T) {
 		}
 		if !strings.Contains(footer, "? help") {
 			t.Fatalf("the last row is not the footer: %q", footer)
+		}
+		if !strings.Contains(got, "aaa1111") || !strings.Contains(got, "bbb2222") {
+			t.Fatalf("the regenerated fixture lost its 02-01 commit text:\n%s", got)
 		}
 	})
 }

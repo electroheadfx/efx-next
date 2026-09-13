@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/log"
@@ -33,13 +34,13 @@ func sampleWindow() log.Window {
 		Head: &head,
 		Commits: []log.Commit{
 			{
-				Hash:       "aaa111122223333444455556666777788889999a",
-				ShortHash:  "aaa1111",
-				Parents:    []string{"bbb2222", "ccc3333"},
-				Refs:       []string{"HEAD -> main", "origin/main"},
-				Subject:    "merge: wire the follower into the event loop",
-				AuthorName: "Laurent Marques",
-				AuthorDate: at(-2 * time.Hour),
+				Hash:        "aaa111122223333444455556666777788889999a",
+				ShortHash:   "aaa1111",
+				Parents:     []string{"bbb2222", "ccc3333"},
+				Refs:        []string{"HEAD -> main", "origin/main"},
+				Subject:     "merge: wire the follower into the event loop",
+				AuthorName:  "Laurent Marques",
+				AuthorDate:  at(-2 * time.Hour),
 				GraphPrefix: "*   ",
 				Raccord:     []string{"|\\"},
 			},
@@ -68,10 +69,81 @@ func sampleWindow() log.Window {
 // no follower is created, the clock is fixed, and the send seam is a collector
 // that is never triggered unless a test calls it.
 func newTestModel(profile render.Profile) *model {
-	m := newModel(context.Background(), "/nonexistent/git", "/nonexistent/common", follow.Options{Limit: 100}, profile)
+	m, _ := newTestModelLimit(profile, 100)
+	return m
+}
+
+// loadSpy is the launchLoad seam: it records every requested budget, so a test
+// can assert how many extractions were asked for and at what size. It stands
+// in for the follower — no git process is ever forked — and requestLoad calls
+// it on the update goroutine, so it needs no lock.
+type loadSpy struct{ budgets []int }
+
+func (s *loadSpy) launch(budget int) { s.budgets = append(s.budgets, budget) }
+func (s *loadSpy) count() int        { return len(s.budgets) }
+
+// newTestModelLimit is newTestModel with a caller-chosen follower budget, for
+// the load-lifecycle tests whose assertions are about the budget boundary.
+func newTestModelLimit(profile render.Profile, limit int) (*model, *loadSpy) {
+	spy := &loadSpy{}
+	m := newModel(context.Background(), "/nonexistent/git", "/nonexistent/common", follow.Options{Limit: limit}, profile)
 	m.now = func() time.Time { return fixedNow }
 	m.send = func(tea.Msg) {}
-	return m
+	m.launchLoad = spy.launch
+	return m, spy
+}
+
+// keyMsg builds the message a terminal sends for one rune key.
+func keyMsg(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Text: string(r)} }
+
+// seqWindow is the paging/load fixture: n commits whose hashes count up from
+// h0000 (the newest) and whose identities are unmistakable in an assertion.
+// Each commit carries `raccords` graph-continuation lines.
+func seqWindow(n, raccords int) log.Window {
+	commits := make([]log.Commit, n)
+	for i := range commits {
+		c := log.Commit{
+			Hash:        fmt.Sprintf("h%04d", i),
+			ShortHash:   fmt.Sprintf("h%04d", i),
+			Subject:     fmt.Sprintf("commit %d", i),
+			AuthorName:  "Laurent Marques",
+			AuthorDate:  at(-time.Duration(i+1) * time.Hour),
+			GraphPrefix: "* ",
+		}
+		for r := 0; r < raccords; r++ {
+			c.Raccord = append(c.Raccord, "|")
+		}
+		commits[i] = c
+	}
+	head := commits[0].Hash
+	return log.Window{Head: &head, Commits: commits}
+}
+
+// prependWindow returns win with n newer commits in front of the same commits,
+// the way a live repository's window arrives with fresh commits at its head.
+func prependWindow(win log.Window, n int) log.Window {
+	commits := make([]log.Commit, 0, n+len(win.Commits))
+	for i := 0; i < n; i++ {
+		commits = append(commits, log.Commit{
+			Hash:        fmt.Sprintf("new%d", i),
+			ShortHash:   fmt.Sprintf("new%d", i),
+			Subject:     "a new commit",
+			AuthorName:  "Laurent Marques",
+			AuthorDate:  at(-time.Duration(n-i) * time.Minute),
+			GraphPrefix: "* ",
+		})
+	}
+	commits = append(commits, win.Commits...)
+	head := commits[0].Hash
+	return log.Window{Head: &head, Commits: commits}
+}
+
+// headWindow truncates a window to its first n commits, the way a bounded
+// extraction returns only the newest n.
+func headWindow(win log.Window, n int) log.Window {
+	commits := win.Commits[:n]
+	head := commits[0].Hash
+	return log.Window{Head: &head, Commits: commits}
 }
 
 // TestTUIExitMapping pins the two-valued exit contract: 0 for a clean quit and
@@ -372,18 +444,14 @@ func TestQuit(t *testing.T) {
 	})
 }
 
-// TestMode pins the precedence ladder's observable part in this plan: movement
-// and pan keys are inert in help mode (Pitfall 8's one-owner rule) and in log
-// mode nothing but the declared bindings acts.
+// TestMode pins the precedence ladder's observable part: movement keys are
+// inert in help mode (Pitfall 8's one-owner rule), the pan keys stay inert in
+// log mode until 02-04 wires them, and the keys the cursor owns act on the
+// cursor alone.
 func TestMode(t *testing.T) {
 	inert := []tea.KeyPressMsg{
-		{Code: 'j', Text: "j"},
-		{Code: 'k', Text: "k"},
-		{Code: 'g', Text: "g"},
-		{Code: 'G', Text: "G"},
-		{Code: 'h', Text: "h"},
-		{Code: 'l', Text: "l"},
-		{Code: '0', Text: "0"},
+		keyMsg('j'), keyMsg('k'), keyMsg('g'), keyMsg('G'),
+		keyMsg('h'), keyMsg('l'), keyMsg('0'),
 	}
 	t.Run("movement is inert in help mode", func(t *testing.T) {
 		m := newTestModel(render.Profile{})
@@ -400,14 +468,24 @@ func TestMode(t *testing.T) {
 		}
 	})
 
-	t.Run("movement is inert in log mode", func(t *testing.T) {
+	t.Run("pan is inert in log mode", func(t *testing.T) {
 		m := newTestModel(render.Profile{})
 		m.width, m.height = 80, 24
 		m.setWindow(goldenWindow())
-		for _, msg := range inert {
+		for _, msg := range []tea.KeyPressMsg{keyMsg('h'), keyMsg('l'), keyMsg('0')} {
 			if cmd := pressKey(m, msg); cmd != nil {
 				t.Fatalf("%q produced a command in log mode", msg.String())
 			}
+		}
+	})
+
+	t.Run("movement moves the cursor in log mode", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(goldenWindow())
+		pressKey(m, keyMsg('j'))
+		if got, want := m.cursor, 1; got != want {
+			t.Fatalf("cursor after j = %d, want %d", got, want)
 		}
 	})
 
@@ -479,5 +557,515 @@ func TestBannerWidths(t *testing.T) {
 				t.Fatalf("the loaded history must stay readable under the banner:\n%s", frame)
 			}
 		})
+	}
+}
+
+// TestCursorSteps pins D-01: one `j` crosses any number of raccord rows to
+// land on the next commit, and the cursor never lands on a raccord row.
+func TestCursorSteps(t *testing.T) {
+	build := func(t *testing.T) *model {
+		t.Helper()
+		m, _ := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(raccordWindow()) // rows: [commit0, commit1, raccord, raccord, commit2]
+		return m
+	}
+
+	t.Run("j lands on the next commit, not the next row", func(t *testing.T) {
+		m := build(t)
+		pressKey(m, keyMsg('j'))
+		if got, want := m.cursor, 1; got != want {
+			t.Fatalf("cursor after j = %d, want %d", got, want)
+		}
+		pressKey(m, keyMsg('j'))
+		// Commit 2 sits on row 4: both raccord rows are crossed in one press.
+		if got, want := m.cursor, 2; got != want {
+			t.Fatalf("cursor after a second j = %d, want %d", got, want)
+		}
+		if got, want := m.rows.rowForCommit(m.cursor), 4; got != want {
+			t.Fatalf("commit 2's row = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("the cursor's row is always a commit row", func(t *testing.T) {
+		m := build(t)
+		for i := 0; i < 4; i++ {
+			pressKey(m, keyMsg('j'))
+			if _, ok := m.rows.commitAtRow(m.rows.rowForCommit(m.cursor)); !ok {
+				t.Fatalf("the cursor landed on a raccord row (commit %d)", m.cursor)
+			}
+		}
+		if got, want := m.cursor, 2; got != want {
+			t.Fatalf("cursor after four j presses = %d, want the last commit %d", got, want)
+		}
+	})
+
+	t.Run("the viewport follows the cursor and never moves on its own", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 5 // the body band is four rows
+		m.setWindow(seqWindow(10, 0))
+
+		if got := m.vp.YOffset(); got != 0 {
+			t.Fatalf("the viewport started at offset %d, want 0", got)
+		}
+		// Three steps stay inside the four-row band: the offset does not move.
+		for i := 0; i < 3; i++ {
+			pressKey(m, keyMsg('j'))
+		}
+		if got := m.vp.YOffset(); got != 0 {
+			t.Fatalf("offset after three steps = %d, want the unchanged 0", got)
+		}
+		// The fourth step leaves the band: the offset moves by exactly one.
+		pressKey(m, keyMsg('j'))
+		if got, want := m.vp.YOffset(), 1; got != want {
+			t.Fatalf("offset after the cursor left the band = %d, want %d", got, want)
+		}
+		if got, want := m.cursor, 4; got != want {
+			t.Fatalf("cursor = %d, want %d", got, want)
+		}
+		row := m.rows.rowForCommit(m.cursor)
+		if row < m.vp.YOffset() || row >= m.vp.YOffset()+m.vp.Height() {
+			t.Fatalf("the cursor's row %d is outside the band [%d, %d)",
+				row, m.vp.YOffset(), m.vp.YOffset()+m.vp.Height())
+		}
+	})
+
+	t.Run("it clamps at both ends", func(t *testing.T) {
+		m := build(t)
+		pressKey(m, keyMsg('k'))
+		if got := m.cursor; got != 0 {
+			t.Fatalf("cursor after k on the top commit = %d, want 0", got)
+		}
+		pressKey(m, keyMsg('G'))
+		pressKey(m, keyMsg('j'))
+		if got := m.cursor; got != 2 {
+			t.Fatalf("cursor after j on the last commit = %d, want 2", got)
+		}
+	})
+}
+
+// TestPageMovesByCommitCount pins commit-aware paging: a pane carrying raccord
+// rows still advances by the commits it shows, not by its row count.
+func TestPageMovesByCommitCount(t *testing.T) {
+	build := func(t *testing.T) *model {
+		t.Helper()
+		m, _ := newTestModelLimit(render.Profile{}, 5)
+		m.width, m.height = 80, 24 // the body band is 23 rows
+		m.setWindow(seqWindow(20, 2))
+		return m
+	}
+
+	t.Run("the page is the visible commit count", func(t *testing.T) {
+		m := build(t)
+		// Each commit draws three rows, so the 23-row band holds eight commits
+		// (commit rows 0, 3, ... 21) — not 23.
+		if got, want := m.pageDelta(false), 8; got != want {
+			t.Fatalf("pageDelta = %d, want %d commits", got, want)
+		}
+		if got, want := m.pageDelta(true), 4; got != want {
+			t.Fatalf("half pageDelta = %d, want %d commits", got, want)
+		}
+	})
+
+	t.Run("the page keys move the cursor", func(t *testing.T) {
+		m := build(t)
+		pressKey(m, keyMsg('f'))
+		if got, want := m.cursor, 8; got != want {
+			t.Fatalf("cursor after a page down = %d, want %d", got, want)
+		}
+		pressKey(m, keyMsg('d'))
+		if got, want := m.cursor, 12; got != want {
+			t.Fatalf("cursor after a half page down = %d, want %d", got, want)
+		}
+		pressKey(m, keyMsg('u'))
+		if got, want := m.cursor, 8; got != want {
+			t.Fatalf("cursor after a half page up = %d, want %d", got, want)
+		}
+		pressKey(m, keyMsg('b'))
+		if got, want := m.cursor, 0; got != want {
+			t.Fatalf("cursor after a page up = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("a page larger than the region clamps to the last commit", func(t *testing.T) {
+		m := build(t)
+		m.setWindow(seqWindow(2, 0)) // both commits are visible in a 23-row band
+		if got, want := m.pageDelta(false), 2; got != want {
+			t.Fatalf("pageDelta over a two-commit region = %d, want %d", got, want)
+		}
+		pressKey(m, keyMsg('f'))
+		if got, want := m.cursor, 1; got != want {
+			t.Fatalf("cursor after a page over a two-commit region = %d, want the clamp to %d", got, want)
+		}
+	})
+}
+
+// TestRootReached pins the decision lock: with skip == 0 a window shorter than
+// the requested budget is the root, a window exactly the budget is not, and an
+// unborn repository is short.
+func TestRootReached(t *testing.T) {
+	newModelAt := func(t *testing.T, win log.Window) *model {
+		t.Helper()
+		m, _ := newTestModelLimit(render.Profile{}, 3)
+		m.width, m.height = 24, 4
+		m.setWindow(win)
+		return m
+	}
+
+	t.Run("a short window is the root", func(t *testing.T) {
+		m := newModelAt(t, seqWindow(2, 0))
+		if !m.rootReached {
+			t.Fatal("a two-commit window under a budget of three is the root")
+		}
+		if !strings.Contains(m.vp.GetContent(), endOfHistory) {
+			t.Fatalf("the end-of-history row is missing:\n%s", m.vp.GetContent())
+		}
+	})
+
+	t.Run("a window exactly the budget is not", func(t *testing.T) {
+		m := newModelAt(t, seqWindow(3, 0))
+		if m.rootReached {
+			t.Fatal("a window exactly the budget must not report the root")
+		}
+		if strings.Contains(m.vp.GetContent(), endOfHistory) {
+			t.Fatalf("the end-of-history row appeared before the root:\n%s", m.vp.GetContent())
+		}
+	})
+
+	t.Run("an unborn repository is the root", func(t *testing.T) {
+		m := newModelAt(t, log.Window{Commits: []log.Commit{}})
+		if !m.rootReached {
+			t.Fatal("an unborn repository has no history left to load")
+		}
+		if !strings.Contains(m.render(), emptyHeading) {
+			t.Fatalf("the empty state is missing:\n%s", m.render())
+		}
+	})
+}
+
+// TestAutoLoadAtBottom pins D-07: reaching the last loaded commit requests
+// exactly one extraction, with a strictly larger budget.
+func TestAutoLoadAtBottom(t *testing.T) {
+	m, spy := newTestModelLimit(render.Profile{}, 3)
+	m.width, m.height = 24, 4    // the body band is three rows
+	m.setWindow(seqWindow(3, 0)) // == the budget: history continues
+
+	if m.rootReached {
+		t.Fatal("a window exactly the budget is not the root")
+	}
+	if spy.count() != 0 {
+		t.Fatalf("an arrival requested %v with nothing at the bottom", spy.budgets)
+	}
+
+	pressKey(m, keyMsg('j'))
+	if spy.count() != 0 {
+		t.Fatal("a step inside the region requested a load")
+	}
+	if cmd := pressKey(m, keyMsg('j')); cmd == nil {
+		t.Fatal("landing on the last loaded commit did not start a load")
+	}
+	if got, want := spy.count(), 1; got != want {
+		t.Fatalf("load requests = %d, want %d", got, want)
+	}
+	if got, want := spy.budgets[0], 6; got != want { // grownBudget(3)
+		t.Fatalf("load budget = %d, want %d", got, want)
+	}
+	if !m.loading {
+		t.Fatal("the request did not put a load in flight")
+	}
+}
+
+// TestLoadInFlight pins D-07 and T-02-13: at most one load is in flight, and
+// Update never blocks on the refresh it starts (a synchronous refresh would
+// deadlock against the unbuffered emit channel).
+func TestLoadInFlight(t *testing.T) {
+	m, spy := newTestModelLimit(render.Profile{}, 3)
+	m.width, m.height = 24, 4
+	m.setWindow(seqWindow(3, 0))
+
+	pressKey(m, keyMsg('G'))
+	if !m.loading || spy.count() != 1 {
+		t.Fatalf("G on a full window: loading = %v, requests = %d, want true and 1", m.loading, spy.count())
+	}
+
+	t.Run("a second request is a no-op", func(t *testing.T) {
+		pressKey(m, keyMsg('g'))
+		pressKey(m, keyMsg('G'))
+		if got, want := spy.count(), 1; got != want {
+			t.Fatalf("load requests while one was in flight = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("a resize refill is a no-op while loading", func(t *testing.T) {
+		m.Update(tea.WindowSizeMsg{Width: 24, Height: 60})
+		if got, want := spy.count(), 1; got != want {
+			t.Fatalf("load requests after a resize while loading = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("Update returns without blocking", func(t *testing.T) {
+		// The load is launched off the update goroutine, so this call returns
+		// and the test completes; a synchronous refresh would hang here.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			pressKey(m, keyMsg('j'))
+		}()
+		<-done
+	})
+}
+
+// TestResizeRefill pins D-08: a taller pane re-extracts to fill itself with no
+// key press, and exactly one extraction is requested.
+func TestResizeRefill(t *testing.T) {
+	m, spy := newTestModelLimit(render.Profile{}, 4)
+	m.width, m.height = 80, 5 // the body band is four rows, exactly filled
+	m.setWindow(seqWindow(4, 0))
+
+	if spy.count() != 0 {
+		t.Fatalf("a filled pane requested %v", spy.budgets)
+	}
+
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 60})
+	if got, want := spy.count(), 1; got != want {
+		t.Fatalf("load requests after the resize = %d, want %d", got, want)
+	}
+	// The new budget covers the 59-row pane (initialBudget(59) = 88), which is
+	// larger than one growth step from 4.
+	if got, want := spy.budgets[0], 88; got != want {
+		t.Fatalf("resize budget = %d, want %d", got, want)
+	}
+	if got := spy.budgets[0]; got <= 4 {
+		t.Fatalf("the resize requested a budget of %d, which is not larger than the current 4", got)
+	}
+
+	// The request itself must not queue a second one.
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 60})
+	if got, want := spy.count(), 1; got != want {
+		t.Fatalf("load requests after a second resize = %d, want %d", got, want)
+	}
+}
+
+// TestCursorAnchor pins D-10: the cursor is anchored by commit identity across
+// a window replacement, and only clamps when its commit has left the region.
+func TestCursorAnchor(t *testing.T) {
+	m, _ := newTestModelLimit(render.Profile{}, 100)
+	m.width, m.height = 80, 24
+	m.setWindow(seqWindow(3, 0))
+	pressKey(m, keyMsg('j'))
+	pressKey(m, keyMsg('j'))
+
+	anchor := m.win.Commits[2].Hash
+	if got := m.anchor; got != anchor {
+		t.Fatalf("anchor = %q, want the cursor's commit %q", got, anchor)
+	}
+
+	t.Run("the anchor survives two commits arriving at the head", func(t *testing.T) {
+		m.Update(windowMsg{gen: 0, win: prependWindow(seqWindow(3, 0), 2)})
+		if got, want := m.cursor, 4; got != want {
+			t.Fatalf("cursor after an arrival = %d, want the anchored commit at %d", got, want)
+		}
+		if got := m.hashAt(m.cursor); got != anchor {
+			t.Fatalf("the cursor moved to %q, want the anchored %q", got, anchor)
+		}
+	})
+
+	t.Run("a commit that left the region clamps", func(t *testing.T) {
+		m.Update(windowMsg{gen: 0, win: seqWindow(2, 0)})
+		if got, want := m.cursor, 1; got != want {
+			t.Fatalf("cursor after the region shrank = %d, want the clamp to %d", got, want)
+		}
+		if got := m.anchor; got != m.hashAt(m.cursor) {
+			t.Fatalf("anchor = %q, want the cursor's new commit %q", got, m.hashAt(m.cursor))
+		}
+		if m.cursor < 0 || m.cursor >= m.rows.commits() {
+			t.Fatalf("cursor %d is outside the region (%d commits)", m.cursor, m.rows.commits())
+		}
+	})
+}
+
+// TestPrependGrowth pins D-09/D-10: a window that arrives with N new leading
+// commits raises the budget by N and re-extracts, so the previously-loaded
+// bottom commit is still loaded.
+func TestPrependGrowth(t *testing.T) {
+	base := seqWindow(3, 0)
+	full := prependWindow(base, 2) // new0, new1, h0000, h0001, h0002
+
+	m, spy := newTestModelLimit(render.Profile{}, 3)
+	m.width, m.height = 24, 4
+	m.setWindow(base)
+	bottom := m.win.Commits[2].Hash // h0002, the bottom-most loaded commit
+
+	// Two commits land at the head and the limit-3 extraction returns three
+	// commits again: the region must grow by two.
+	m.Update(windowMsg{gen: 0, win: headWindow(full, 3)})
+	if got, want := m.budget, 5; got != want {
+		t.Fatalf("budget after a two-commit prepend = %d, want %d", got, want)
+	}
+	if spy.count() != 1 || spy.budgets[0] != 5 {
+		t.Fatalf("load requests = %v, want exactly one at 5", spy.budgets)
+	}
+
+	// The re-extraction at the new budget brings the old bottom commit back.
+	m.Update(windowMsg{gen: 0, win: full})
+	if _, ok := reanchor(bottom, m.win.Commits); !ok {
+		t.Fatalf("the previously-loaded bottom commit %q left the region", bottom)
+	}
+	if got, want := m.rows.commits(), 5; got != want {
+		t.Fatalf("region commits = %d, want %d", got, want)
+	}
+}
+
+// TestHeadJump pins `H`: HEAD's commit when the extraction resolved it, the
+// top plus the footer state when it did not, and nothing at all when HEAD is
+// unborn.
+func TestHeadJump(t *testing.T) {
+	t.Run("HEAD loaded", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(3, 0))
+		pressKey(m, keyMsg('j'))
+		pressKey(m, keyMsg('j'))
+		pressKey(m, keyMsg('H'))
+		if got, want := m.cursor, 0; got != want {
+			t.Fatalf("cursor after H = %d, want HEAD at %d", got, want)
+		}
+		if m.state != "" {
+			t.Fatalf("H on a loaded HEAD set the footer state to %q", m.state)
+		}
+	})
+
+	t.Run("HEAD not loaded", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		win := seqWindow(3, 0)
+		missing := "ffffffffffffffffffffffffffffffffffffffff"
+		win.Head = &missing
+		m.setWindow(win)
+		pressKey(m, keyMsg('j'))
+		pressKey(m, keyMsg('H'))
+
+		if got, want := m.cursor, 0; got != want {
+			t.Fatalf("cursor after H = %d, want the top %d", got, want)
+		}
+		if got, want := m.state, headNotLoaded; got != want {
+			t.Fatalf("footer state = %q, want %q", got, want)
+		}
+		if !strings.Contains(m.render(), headNotLoaded) {
+			t.Fatalf("the footer does not show the state:\n%s", m.render())
+		}
+
+		// The next movement clears it (D-14's quiet default).
+		pressKey(m, keyMsg('j'))
+		if m.state != "" {
+			t.Fatalf("the state survived a movement: %q", m.state)
+		}
+	})
+
+	t.Run("unborn HEAD is a no-op", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(log.Window{Commits: []log.Commit{}})
+		if cmd := pressKey(m, keyMsg('H')); cmd != nil {
+			t.Fatal("H in an unborn repository produced a command")
+		}
+		if m.cursor != 0 || m.state != "" {
+			t.Fatalf("H in an unborn repository moved the cursor to %d and set the state to %q", m.cursor, m.state)
+		}
+	})
+}
+
+// TestStatusRow pins the trailing status row: the accent loading label plus a
+// spinner frame while a load is in flight, the dim end-of-history literal once
+// the root is loaded, and absent otherwise. It is content, not a reserved
+// band: when it appears it adds one line to the region.
+func TestStatusRow(t *testing.T) {
+	t.Run("loading while a load is in flight", func(t *testing.T) {
+		m, spy := newTestModelLimit(render.Profile{}, 3)
+		m.width, m.height = 24, 4
+		m.setWindow(seqWindow(3, 0))
+		pressKey(m, keyMsg('G'))
+		if spy.count() != 1 || !m.loading {
+			t.Fatalf("the load did not start (requests %v, loading %v)", spy.budgets, m.loading)
+		}
+
+		content := m.vp.GetContent()
+		if !strings.Contains(content, loadingLabel) {
+			t.Fatalf("the loading row is missing:\n%s", content)
+		}
+		if !strings.Contains(content, m.spin.View()) {
+			t.Fatalf("the spinner frame is missing from the loading row:\n%s", content)
+		}
+		if strings.Contains(content, endOfHistory) {
+			t.Fatalf("the end-of-history row appeared while loading:\n%s", content)
+		}
+		if got, want := len(strings.Split(content, "\n")), 4; got != want {
+			t.Fatalf("content lines = %d, want the three commits plus the status row (%d)", got, want)
+		}
+	})
+
+	t.Run("end of history once the root is loaded", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 3)
+		m.width, m.height = 24, 4
+		m.setWindow(seqWindow(2, 0))
+
+		content := m.vp.GetContent()
+		if !strings.Contains(content, endOfHistory) {
+			t.Fatalf("the end-of-history row is missing:\n%s", content)
+		}
+		if strings.Contains(content, loadingLabel) {
+			t.Fatalf("the loading row survived the arrival:\n%s", content)
+		}
+	})
+
+	t.Run("absent while more history exists", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 3)
+		m.width, m.height = 24, 4
+		m.setWindow(seqWindow(3, 0)) // == the budget, nothing in flight
+
+		content := m.vp.GetContent()
+		if strings.Contains(content, loadingLabel) || strings.Contains(content, endOfHistory) {
+			t.Fatalf("a status row appeared with more history to load:\n%s", content)
+		}
+		if got, want := len(strings.Split(content, "\n")), 3; got != want {
+			t.Fatalf("content lines = %d, want the three commit rows only (%d)", got, want)
+		}
+	})
+}
+
+// TestSpinner pins the UI-SPEC's wake-up rule: the tick chain is armed when a
+// load begins, advances the frame while the load is in flight, and is never
+// re-armed once the load has landed — an idle view produces no wake-up.
+func TestSpinner(t *testing.T) {
+	m, _ := newTestModelLimit(render.Profile{}, 3)
+	m.width, m.height = 24, 4
+	m.setWindow(seqWindow(3, 0))
+
+	cmd := pressKey(m, keyMsg('G'))
+	if cmd == nil {
+		t.Fatal("the load did not arm the spinner tick chain")
+	}
+	if _, ok := runCmd(cmd).(spinner.TickMsg); !ok {
+		t.Fatalf("the load's command is not a spinner tick: %T", runCmd(cmd))
+	}
+
+	before := m.spin.View()
+	if _, tick := m.Update(spinner.TickMsg{}); tick == nil {
+		t.Fatal("a tick while loading did not re-arm the chain")
+	}
+	if m.spin.View() == before {
+		t.Fatalf("the spinner frame did not advance: %q", m.spin.View())
+	}
+
+	// The load lands: the tick chain must die with it.
+	m.Update(windowMsg{gen: 0, win: seqWindow(6, 0)})
+	if m.loading {
+		t.Fatal("the arrival did not clear the load")
+	}
+	if strings.Contains(m.vp.GetContent(), loadingLabel) {
+		t.Fatalf("the loading row survived the arrival:\n%s", m.vp.GetContent())
+	}
+	if _, tick := m.Update(spinner.TickMsg{}); tick != nil {
+		t.Fatal("an idle view re-armed the spinner tick chain")
 	}
 }

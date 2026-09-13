@@ -65,18 +65,24 @@ func grownBudget(current int) int {
 	return current * 2
 }
 
-// needsFilling is the single fill/auto-load decision, shared by the resize
-// refill and the cursor-at-the-bottom auto-load so the two paths cannot
-// disagree. It is true only when the pane is underfilled AND history continues
-// AND no load is in flight AND the attempt cap has room (T-02-12).
-func needsFilling(loadedRows, paneRows int, rootReached, loading bool, attempts int) bool {
+// needsFillRequest is the shared gate of every load request, the underfill
+// question excluded: history continues, no load is in flight, and the attempt
+// cap has room (T-02-12). The cursor-at-the-bottom auto-load consults it
+// directly, because the cursor can legitimately reach the last loaded commit
+// with the pane full; needsFilling adds the underfill question on top, so the
+// two paths can never disagree about the cap or about liveness.
+func needsFillRequest(rootReached, loading bool, attempts int) bool {
 	if rootReached || loading {
 		return false
 	}
-	if attempts >= maxFillAttempts {
-		return false
-	}
-	return loadedRows < paneRows
+	return attempts < maxFillAttempts
+}
+
+// needsFilling is the resize/arrival refill decision: the pane is underfilled
+// AND needsFillRequest holds. It is the shared half of the auto-load decision,
+// so a resize refill and a bottom-of-region refill can never disagree.
+func needsFilling(loadedRows, paneRows int, rootReached, loading bool, attempts int) bool {
+	return needsFillRequest(rootReached, loading, attempts) && loadedRows < paneRows
 }
 
 // prepended counts the commits next holds at the front that prev did not: D-03's

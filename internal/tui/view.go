@@ -3,13 +3,11 @@ package tui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
-	"charm.land/lipgloss/v2"
 	tea "charm.land/bubbletea/v2"
-	"github.com/lmarques/efx-next/internal/log"
+	"charm.land/lipgloss/v2"
 	"github.com/lmarques/efx-next/internal/render"
 )
 
@@ -28,6 +26,7 @@ const (
 	emptyBody       = "make a commit and it will appear here without relaunching"
 	loadingLabel    = "loading..."
 	endOfHistory    = "end of history"
+	headNotLoaded   = "HEAD not loaded - r refreshes"
 	bannerLong      = "! live updates stopped - r to retry"
 	bannerShort     = "! stopped - r to retry"
 	helpGrammarLine = "search  /   text = subject | author:<text> | path:<text> | Enter runs, Esc clears"
@@ -98,30 +97,16 @@ func (m *model) bannerRow() string {
 	return render.Style(copy, render.SGRBoldRed, m.profile.Enabled)
 }
 
-// body is the commit rows plus the trailing status row. The status row is not
-// a reserved band: when it appears it shifts the last commit row up by one.
-// In help mode the overlay takes the region over instead.
+// body is the body band: the loaded region's rows plus the trailing status
+// row, cut and padded to the pane by the viewport. The status row is not a
+// reserved band — it is one more content line, so when it appears it shifts
+// the last commit row up by one. In help mode the overlay takes the region
+// over instead.
 func (m *model) body() []string {
 	if m.mode == modeHelp {
 		return strings.Split(m.helpBody(), "\n")
 	}
-	if len(m.rows) == 0 {
-		if m.loading {
-			return []string{loadingLabel}
-		}
-		// An empty window is a state, not an error: an unborn HEAD lands here
-		// and the dim body line says what to do about it.
-		return []string{emptyHeading, render.Style(emptyBody, render.SGRDim, m.profile.Enabled)}
-	}
-	out := make([]string, 0, len(m.rows)+1)
-	out = append(out, m.rows...)
-	switch {
-	case m.loading:
-		out = append(out, loadingLabel)
-	case m.rootReached:
-		out = append(out, render.Style(endOfHistory, render.SGRDim, m.profile.Enabled))
-	}
-	return out
+	return strings.Split(m.vp.View(), "\n")
 }
 
 // footer is exactly one row, always last: the state zone then the hints. The
@@ -140,11 +125,13 @@ func (m *model) footer() string {
 	return state + "  " + hints
 }
 
-// stateZone is the footer's left zone. It is empty until a state exists: the
-// `+N new` counter (LOG-08), the `filter:` marker (LOG-10), the copy
-// confirmation (LOG-11) and the in-flight labels are each added by their plan.
+// stateZone is the footer's left zone: the UI-SPEC's copy literals only, and
+// empty for D-14's quiet default. The `+N new` counter (LOG-08), the `filter:`
+// marker (LOG-10) and the copy confirmation (LOG-11) are each added by their
+// plan; `HEAD not loaded - r refreshes` is the one this plan contributes, and
+// it is cleared by the next successful movement or arrival.
 func (m *model) stateZone() string {
-	return ""
+	return m.state
 }
 
 // hintZone picks the widest hint group that fits the room the state zone left.
@@ -161,42 +148,6 @@ func (m *model) hintZone(width int) string {
 		}
 	}
 	return ""
-}
-
-// commitRow renders one commit from the sanitized model, in the lg1 shape the
-// text mirror uses. The graph prefix is the only verbatim git text and it
-// passed the graph-alphabet assertion at the parse boundary; every other field
-// is styled by reconstruction, never forwarded (T-02-01).
-func commitRow(c log.Commit, p render.Profile, now time.Time) string {
-	var b strings.Builder
-	b.WriteString(c.GraphPrefix)
-	b.WriteString(render.Style(c.ShortHash, render.SGRBoldBlue, p.Enabled))
-	b.WriteString(" - ")
-	b.WriteString(render.Style(dateLabel(c.AuthorDate, now), render.SGRBoldGreen, p.Enabled))
-	b.WriteString(" ")
-	b.WriteString(c.Subject) // terminal default foreground: the dominant tier
-	b.WriteString(" ")
-	b.WriteString(render.Style("- "+c.AuthorName, render.SGRDimWhite, p.Enabled))
-	if len(c.Refs) > 0 {
-		b.WriteString(render.Style(" ("+strings.Join(c.Refs, ", ")+")", render.SGRBoldYellow, p.Enabled))
-	}
-	return b.String()
-}
-
-// dateLabel brackets the relative author date. An empty or unparseable date
-// renders `(?)` — never `()`.
-func dateLabel(iso string, now time.Time) string {
-	label := render.RelativeLabel(iso, now)
-	if label == "" {
-		label = "?"
-	}
-	return "(" + label + ")"
-}
-
-// raccordRow renders a graph-continuation row dim and verbatim: it is part of
-// the 2D drawing, and it is never selectable (D-01).
-func raccordRow(r string, p render.Profile) string {
-	return render.Style(r, render.SGRDim, p.Enabled)
 }
 
 // helpBody is the `?` overlay's content: the binding groups plus the search
