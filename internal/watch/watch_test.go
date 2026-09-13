@@ -951,6 +951,39 @@ func TestWatchDirOnVanishedPathIsNotAnError(t *testing.T) {
 	}
 }
 
+// TestAddNamespaceDirVanishedPathIsBenignAndOtherErrorsStayLoud is the WR-01
+// regression proof. WatchDir's NamespaceDir check Lstats the path, and fsnotify
+// Lstats it again inside Add; a directory removed inside that two-syscall
+// window comes back as a raw ENOENT. Unmapped, it would join ErrWatcherDeath
+// and kill the follower over the benign race the code explicitly documents.
+func TestAddNamespaceDirVanishedPathIsBenignAndOtherErrorsStayLoud(t *testing.T) {
+	gitDir := initRepo(t)
+	w, err := New(Roots{GitDir: gitDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+
+	gone := filepath.Join(gitDir, relRefsHeads, "gone")
+	if err := w.addNamespaceDir(gone); err != nil {
+		t.Errorf("addNamespaceDir(%s) on a vanished directory = %v, want nil: "+
+			"the benign Create-vs-removal race must not become watcher death", gone, err)
+	}
+
+	// Control: an Add failure that is not a vanished directory stays typed, so
+	// the mapping above cannot be passing because every error is swallowed. A
+	// path through a regular file fails with ENOTDIR, which is not ENOENT.
+	writeFiles(t, filepath.Join(gitDir, relRefsHeads), "file")
+	err = w.addNamespaceDir(filepath.Join(gitDir, relRefsHeads, "file", "deeper"))
+	if err == nil {
+		t.Fatal("addNamespaceDir on a path that cannot be added returned nil, want a typed error")
+	}
+	var we *Error
+	if !errors.As(err, &we) {
+		t.Errorf("addNamespaceDir error is not the typed watch error: %T %v", err, err)
+	}
+}
+
 // TestWatchDirReCoversRemovedNamespaceDirectory is the CR-01 regression proof:
 // a namespace directory that git removes (deleting the last ref inside it) and
 // later recreates must be covered again. fsnotify drops the kernel registration

@@ -184,8 +184,17 @@ func (w *Watcher) WatchDir(path string) error {
 // addNamespaceDir registers one namespace directory explicitly. It is the
 // single registration path of the runtime half of coverage, so the typed error
 // and the refused paths are identical wherever a runtime directory is added.
+//
+// A directory that vanished between the caller's check and fsnotify's own
+// Lstat (backend addWatch) comes back as a raw ENOENT. It is the documented
+// benign race — a fast `git branch hot/x && git branch -d hot/x` is ref churn,
+// not watcher death — so it returns nil instead of the loudest possible
+// failure. A genuine error stays typed and loud.
 func (w *Watcher) addNamespaceDir(path string) error {
 	if err := w.raw.Add(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // the Create event raced the directory's own removal
+		}
 		return watchError("watchdir", path, err)
 	}
 	return nil
