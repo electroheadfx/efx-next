@@ -1,7 +1,7 @@
-*   aaa1111 - (2 hours ago) merge: wire the follower into the event loop - Laure
-|\                                                                              
-* bbb2222 - (1 day ago) refactor: fold the relative-date ladder into the render 
-end of history                                                                  
+>*   aaa1111 - (2 hours ago) merge: wire the follower into the event loop - Laur
+ |\                                                                             
+ *   bbb2222 - (1 day ago) refactor: fold the relative-date ladder into the rend
+     end of history                                                             
                                                                                 
                                                                                 
                                                                                 
@@ -21,4 +21,4 @@ end of history
                                                                                 
                                                                                 
                                                                                 
-j/k move  / search  y copy  ? help
+[ ] 0/69[>]  j/k move  / search  y copy  ? help

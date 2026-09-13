@@ -80,10 +80,25 @@ type model struct {
 	// It is rebuilt only when the window's data differs, so an arrival that
 	// carries nothing new leaves the frame byte-identical (Pitfall 4).
 	rows rowSet
+	// rowsTier is the content tier m.rows was built with. The tier selects a
+	// field set at build time (row.go), so a width change that crosses the
+	// 45-cell boundary must rebuild the rows (LOG-07).
+	rowsTier tier
+	// labels holds the age label per commit, stamped when the window arrived.
+	// A tier rebuild reuses them, so the same window always rebuilds to the same
+	// bytes whatever the wall clock says (Pitfall 4; relabelling belongs to
+	// LOG-09's ticker, not here).
+	labels []string
 	// vp is the body's window: the vertical scroll position and the
 	// horizontal cut. It never owns the motion (Pitfall 8) and it is sized
 	// from the pane on every content change.
 	vp viewport.Model
+	// maxXOffset is the largest body offset the loaded region can pan to:
+	// longest padded line width minus the pane width (LOG-06's `M`). It is
+	// recomputed by syncBody from the same padded content the viewport is
+	// given, so the counter can never claim overflow the pan cannot reach, and
+	// it is the value the pan is clamped against after a rebuild.
+	maxXOffset int
 	// cursor is the selected *commit* index into win.Commits — never a row
 	// index, and never a raccord row (D-01).
 	cursor int
@@ -185,10 +200,12 @@ func newModel(ctx context.Context, gitDir, commonDir string, opts follow.Options
 	}
 	// SoftWrap is off — one row per commit, never wrapped (the locked product
 	// decision); the viewport's horizontal cut is the narrow pane's answer.
-	// The step is set here so the pan keys 02-04 wires inherit it.
+	// The step matches panStep, which is what the model's own pan branches
+	// actually move by; setting it on the viewport keeps the component's own
+	// keymap consistent with the model's for anyone reading either.
 	m.vp = viewport.New()
 	m.vp.SoftWrap = false
-	m.vp.SetHorizontalStep(4)
+	m.vp.SetHorizontalStep(panStep)
 	m.launchLoad = m.launchFollowLoad
 	return m
 }
@@ -266,6 +283,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A resize is an explicit user action: it clears the fill cap, so a
 		// taller pane refills even after an exhausted fill burst (T-02-12).
 		m.fillAttempts = 0
+		if m.rowsTier != m.contentTier() {
+			// The pane crossed the LOG-07 boundary: the row text itself
+			// changes, so the rows are rebuilt before the body is re-synced.
+			m.rebuildRows()
+		}
 		m.syncBody()
 		m.followCursor()
 		return m, m.maybeLoad()
@@ -307,13 +329,20 @@ func (m *model) setWindow(win log.Window) tea.Cmd {
 	if n != len(prev) {
 		m.fillAttempts = 0 // progress: the loaded commit count changed
 	}
-	if !sameWindowData(prev, win.Commits) {
-		labels := make([]string, n)
+	// The rows are rebuilt when the data changed or when the pane crossed the
+	// tier boundary: the tier picks a field set at build time (LOG-07), so a
+	// resize that changes it changes the row text. An arrival with no new data
+	// and an unchanged tier rebuilds nothing, so the frame stays byte-identical
+	// (Pitfall 4).
+	if changed := !sameWindowData(prev, win.Commits); changed {
+		m.labels = make([]string, n)
 		now := m.now()
 		for i, c := range win.Commits {
-			labels[i] = render.RelativeLabel(c.AuthorDate, now)
+			m.labels[i] = render.RelativeLabel(c.AuthorDate, now)
 		}
-		m.rows = buildRows(win, m.profile, labels, tierFull)
+		m.rebuildRows()
+	} else if m.rowsTier != m.contentTier() {
+		m.rebuildRows()
 	}
 
 	// The cursor is anchored by commit identity (D-10): it stays on the same
@@ -426,10 +455,42 @@ func (m *model) launchFollowLoad(budget int) {
 	}()
 }
 
+// contentTier is the LOG-07 content tier for the current pane width: the full
+// field set at or above tierFullWidth, the compact hash-and-subject form below
+// it. Below the 24-cell floor the guard view owns the frame, so the tier is
+// never rendered there; the comparison stays total for that reason.
+func (m *model) contentTier() tier {
+	if m.width < tierFullWidth {
+		return tierCompact
+	}
+	return tierFull
+}
+
+// rebuildRows rebuilds the body rows for the pane's current tier and records
+// the tier they were built with. The tier is a build-time parameter: the
+// compact form is a different field set, not a shorter rendering of the full
+// one (the age label sits between the hash and the subject in the reading
+// order), so crossing the boundary must rebuild rather than re-cut.
+//
+// The stored labels are reused, never recomputed, so a rebuild is a pure
+// function of (window, width) and two rebuilds from the same inputs return
+// identical bytes (Pitfall 4).
+func (m *model) rebuildRows() {
+	m.rowsTier = m.contentTier()
+	m.rows = buildRows(m.win, m.profile, m.labels, m.rowsTier)
+}
+
 // syncBody rebuilds the viewport's content lines and re-applies its size. The
 // trailing status row is an extra content line, not a reserved band: it
 // scrolls with the content and shifts the last commit row up by one when it
 // appears (UI-SPEC Layout grid).
+//
+// This is the one place the frame's horizontal arithmetic is computed, and the
+// three values must agree: the gutter width the body is cut at, the number of
+// trailing spaces every line carries, and the offset the counter reports as the
+// maximum. The gutter function, the pad and M are all read from this frame's
+// single `gw`; one cell of drift and either the tail becomes unreachable or the
+// counter over-reports (T-02-18).
 func (m *model) syncBody() {
 	m.vp.SetWidth(max(1, m.width))
 	m.vp.SetHeight(m.paneBodyRows())
@@ -443,15 +504,30 @@ func (m *model) syncBody() {
 		// and the dim body line says what to do about it.
 		lines = []string{emptyHeading, render.Style(emptyBody, render.SGRDim, m.profile.Enabled)}
 	default:
+		// The pannable half only: the graph half is the pinned gutter, which
+		// the viewport prepends after its own cut.
 		lines = make([]string, 0, len(m.rows.rows)+1)
 		for _, r := range m.rows.rows {
-			lines = append(lines, r.line())
+			lines = append(lines, r.text)
 		}
 		if row := m.statusRow(); row != "" {
 			lines = append(lines, row)
 		}
 	}
-	m.vp.SetContentLines(lines)
+
+	gw := gutterWidth(m.vp.Width(), graphTextWidth(m.rows.rows))
+	m.vp.LeftGutterFunc = makeGutter(m.rows.rows, m.rows.rowForCommit(m.cursor), gw, m.profile)
+	padded := padContent(lines, gw)
+	m.vp.SetContentLines(padded)
+
+	// The pan's ceiling is derived here, from the same padded content the
+	// viewport measured, and the current offset is re-clamped to it: a rebuild
+	// can shorten the region (a narrower tier, a dropped trailing row) and the
+	// body must never sit panned past the end of its own content.
+	m.maxXOffset = max(0, contentWidth(padded)-m.vp.Width())
+	if m.vp.XOffset() > m.maxXOffset {
+		m.vp.SetXOffset(m.maxXOffset)
+	}
 }
 
 // statusRow is the trailing status row's copy: the accent label plus the
@@ -542,6 +618,22 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.moveTo(m.rows.commits() - 1)
 	case keyMatches(msg, m.keys.Head):
 		return m, m.jumpToHead()
+
+	// Horizontal motion: the body alone moves. The cursor, the anchor, the
+	// vertical offset and the gutter are untouched — the gutter is the
+	// viewport's pinned prefix, not content, so it has no offset to change
+	// (LOG-05/LOG-06). The footer's state literal is not cleared either: D-14's
+	// literals describe the cursor's relation to the region, which a pan does
+	// not change.
+	case keyMatches(msg, m.keys.Right):
+		m.vp.ScrollRight(panStep)
+		return m, nil
+	case keyMatches(msg, m.keys.Left):
+		m.vp.ScrollLeft(panStep)
+		return m, nil
+	case keyMatches(msg, m.keys.Zero):
+		m.vp.SetXOffset(0)
+		return m, nil
 	}
 	return m, nil
 }

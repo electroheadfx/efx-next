@@ -11,7 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 )
@@ -32,6 +32,16 @@ var sgrPattern = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 // stripSGR removes our own styling.
 func stripSGR(s string) string { return sgrPattern.ReplaceAllString(s, "") }
+
+// firstRow is the frame's first row — the cursor's commit row, whose gutter cell
+// carries the selection marker.
+func firstRow(frame string) string {
+	rows := strings.Split(frame, "\n")
+	if len(rows) == 0 {
+		return ""
+	}
+	return rows[0]
+}
 
 // goldenWindow is the window both live-log fixtures render. It is deliberately
 // two commits: one merge commit carrying raccord lines and refs, one
@@ -122,7 +132,8 @@ func TestGoldenFrames(t *testing.T) {
 		got := goldenFrame(t, "live-log-80x24", goldenWindow(), 80, 24, render.Profile{})
 
 		// The row string is assembled whole; the frame shows the pane-width
-		// window, so the viewport cuts the long row at the pane edge.
+		// window minus the pinned gutter, so the viewport cuts the long row at
+		// the body's edge.
 		m := newTestModel(render.Profile{})
 		m.width, m.height = 80, 24
 		m.setWindow(goldenWindow())
@@ -130,19 +141,36 @@ func TestGoldenFrames(t *testing.T) {
 			t.Fatalf("the long subject was not assembled whole: %q", m.rows.rows[2].text)
 		}
 		if strings.Contains(got, longSubject) {
-			t.Fatalf("the viewport did not cut the long row to the pane width:\n%s", got)
+			t.Fatalf("the viewport did not cut the long row to the body width:\n%s", got)
 		}
 		if !strings.Contains(got, "|\\") {
 			t.Fatalf("the raccord row is missing:\n%s", got)
 		}
-		// The 02-01 commit text survives the viewport: the short hashes are
-		// early in their rows and land inside the pane. The author label is
-		// assembled whole but sits at the row's tail, so the pane cuts it —
-		// assert it on the row, not on the frame.
-		for _, want := range []string{"aaa1111", "bbb2222"} {
-			if !strings.Contains(got, want) {
-				t.Fatalf("the regenerated fixture lost %q:\n%s", want, got)
+		// The regenerated fixture must not have lost a field. Every commit's
+		// short hash is in the frame, and every subject is either whole (the
+		// rows that fit) or the head of the pane's cut (the long row) — an
+		// assertion on the bytes alone cannot tell a regeneration that dropped
+		// a field from one that legitimately re-wrapped.
+		for i, c := range goldenWindow().Commits {
+			if !strings.Contains(got, c.ShortHash) {
+				t.Fatalf("the regenerated fixture lost commit %d's short hash %q:\n%s", i, c.ShortHash, got)
 			}
+			if head := ansi.Cut(c.Subject, 0, 10); !strings.Contains(got, head) {
+				t.Fatalf("the regenerated fixture lost commit %d's subject head %q:\n%s", i, head, got)
+			}
+		}
+		// The pinned gutter carries the graph and the marker, and the row text
+		// no longer wastes cells on the graph.
+		if !strings.HasPrefix(firstRow(got), gutterMarker) {
+			t.Fatalf("the cursor's row does not start with the selection marker:\n%s", got)
+		}
+		// LOG-06's counter zone is in the footer, at rest: offset 0, the
+		// region's overflow, and the right-hand edge marker.
+		if zone := m.counterZone(); !strings.Contains(got, zone) {
+			t.Fatalf("the footer lost its counter zone %q:\n%s", zone, got)
+		}
+		if !strings.Contains(firstRow(got), "aaa1111 - (2 hours ago)") {
+			t.Fatalf("the full tier lost the hash or the age label:\n%s", got)
 		}
 		if !strings.Contains(m.rows.rows[0].text, "Laurent Marques") {
 			t.Fatalf("the author label was not assembled whole: %q", m.rows.rows[0].text)
@@ -155,18 +183,49 @@ func TestGoldenFrames(t *testing.T) {
 		if len(rows) != 4 {
 			t.Fatalf("the 24x4 frame must be exactly four rows, got %d:\n%s", len(rows), got)
 		}
-		// The footer is one unwrapped row: no row carries an embedded newline
-		// (strings.Split would have shown it) and the footer fits the pane, so
-		// the terminal never wraps it either.
-		footer := rows[len(rows)-1]
-		if w := lipgloss.Width(footer); w > 24 {
-			t.Fatalf("the footer is %d cells wide at the 24-cell floor, so it wraps: %q", w, footer)
+		// Every row measures at most the pane, so the terminal never wraps one
+		// and the frame's row count holds.
+		for i, row := range rows {
+			if w := ansi.StringWidth(row); w > 24 {
+				t.Fatalf("row %d measures %d cells at the 24-cell floor: %q", i, w, row)
+			}
 		}
+		// The footer is one unwrapped row: no row carries an embedded newline
+		// (strings.Split would have shown it) and the footer fits the pane.
+		footer := rows[len(rows)-1]
 		if !strings.Contains(footer, "? help") {
 			t.Fatalf("the last row is not the footer: %q", footer)
 		}
-		if !strings.Contains(got, "aaa1111") || !strings.Contains(got, "bbb2222") {
-			t.Fatalf("the regenerated fixture lost its 02-01 commit text:\n%s", got)
+		if !strings.Contains(footer, "0/") {
+			t.Fatalf("the floor's footer lost its counter: %q", footer)
+		}
+		if !strings.HasPrefix(firstRow(got), gutterMarker) {
+			t.Fatalf("the cursor's row does not start with the selection marker:\n%s", got)
+		}
+		// The pane is below the 45-cell boundary, so the rows render the
+		// compact form: the short hash and the subject, and neither the
+		// parenthesised age label nor the author. Asserted on the assembled row
+		// as well as on the fixture, so a regeneration cannot silently change
+		// the tier.
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 24, 4
+		m.setWindow(goldenWindow())
+		if m.rowsTier != tierCompact {
+			t.Fatalf("a 24-cell pane built the %v tier", m.rowsTier)
+		}
+		if !strings.Contains(m.rows.rows[2].text, longSubject) {
+			t.Fatalf("the compact row was cut rather than built: %q", m.rows.rows[2].text)
+		}
+		for i, c := range goldenWindow().Commits {
+			if !strings.Contains(got, c.ShortHash) {
+				t.Fatalf("the regenerated fixture lost commit %d's short hash %q:\n%s", i, c.ShortHash, got)
+			}
+			if head := ansi.Cut(c.Subject, 0, 10); !strings.Contains(got, head) {
+				t.Fatalf("the regenerated fixture lost commit %d's subject head %q:\n%s", i, head, got)
+			}
+		}
+		if strings.Contains(got, "ago)") || strings.Contains(got, "Laurent Marques") {
+			t.Fatalf("the compact tier rendered a full-tier field:\n%s", got)
 		}
 	})
 }

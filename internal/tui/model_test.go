@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
@@ -1067,5 +1070,249 @@ func TestSpinner(t *testing.T) {
 	}
 	if _, tick := m.Update(spinner.TickMsg{}); tick != nil {
 		t.Fatal("an idle view re-armed the spinner tick chain")
+	}
+}
+
+// panModel builds a model at (width, height) holding the golden window, whose
+// longest content line overflows every supported pane width — so `M` has a
+// non-zero value and every pan assertion has room to move.
+func panModel(t *testing.T, width, height int) *model {
+	t.Helper()
+	m := newTestModel(render.Profile{})
+	m.width, m.height = width, height
+	m.setWindow(goldenWindow())
+	if m.maxXOffset <= 0 {
+		t.Fatalf("the fixture does not overflow a %d-cell pane: M = %d", width, m.maxXOffset)
+	}
+	return m
+}
+
+// TestPanKeys pins the LOG-05/LOG-06 key contract: `l`/`right` and `h`/`left`
+// move the body by exactly the four-cell step and clamp at the two ends, `0`
+// resets the offset, and no pan touches the cursor, the anchor or the vertical
+// offset — horizontal motion is the body's alone (D-11, Pitfall 8).
+func TestPanKeys(t *testing.T) {
+	t.Run("one press is the four-cell step, and only the body moves", func(t *testing.T) {
+		m := panModel(t, 80, 24)
+		cursor, anchor, yoff := m.cursor, m.anchor, m.vp.YOffset()
+
+		m.Update(keyMsg('l'))
+		if got := m.vp.XOffset(); got != panStep {
+			t.Fatalf("one `l` moved the body to %d, want the %d-cell step", got, panStep)
+		}
+		m.Update(keyMsg('l'))
+		if got := m.vp.XOffset(); got != 2*panStep {
+			t.Fatalf("two `l` moved the body to %d, want %d", got, 2*panStep)
+		}
+		m.Update(keyMsg('h'))
+		if got := m.vp.XOffset(); got != panStep {
+			t.Fatalf("one `h` moved the body to %d, want %d", got, panStep)
+		}
+		m.Update(keyMsg('0'))
+		if got := m.vp.XOffset(); got != 0 {
+			t.Fatalf("`0` left the body at %d, want the reset 0", got)
+		}
+
+		if m.cursor != cursor || m.anchor != anchor || m.vp.YOffset() != yoff {
+			t.Fatalf("a pan moved the cursor (%d), the anchor (%q) or the vertical offset (%d)",
+				m.cursor, m.anchor, m.vp.YOffset())
+		}
+	})
+
+	t.Run("the arrows are the same binding", func(t *testing.T) {
+		m := panModel(t, 80, 24)
+		m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+		if got := m.vp.XOffset(); got != panStep {
+			t.Fatalf("`right` moved the body to %d, want %d", got, panStep)
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+		if got := m.vp.XOffset(); got != 0 {
+			t.Fatalf("`left` left the body at %d, want 0", got)
+		}
+	})
+
+	t.Run("the two ends clamp", func(t *testing.T) {
+		m := panModel(t, 24, 6)
+		// A long run right stops exactly at M, not one step past it.
+		for i := 0; i < 200; i++ {
+			m.Update(keyMsg('l'))
+		}
+		if got, want := m.vp.XOffset(), m.maxXOffset; got != want {
+			t.Fatalf("the pan stopped at %d, want the region's maximum %d", got, want)
+		}
+		if m.vp.XOffset()%panStep == 0 {
+			// The maximum is not required to be a multiple of the step; when it
+			// is, one more press must not move past it.
+			m.Update(keyMsg('l'))
+			if got := m.vp.XOffset(); got != m.maxXOffset {
+				t.Fatalf("a press at the maximum moved the body to %d", got)
+			}
+		}
+		for i := 0; i < 200; i++ {
+			m.Update(keyMsg('h'))
+		}
+		if got := m.vp.XOffset(); got != 0 {
+			t.Fatalf("the pan left the body at %d, want 0", got)
+		}
+	})
+}
+
+// TestPanCounter pins the footer's `[<]N/M[>]` arithmetic: N is the offset the
+// viewport reports, M is the offset the pan actually reaches, and the edge cells
+// appear only at the ends they describe — with the field's width constant, so it
+// never jitters (LOG-06).
+func TestPanCounter(t *testing.T) {
+	t.Run("N and M track the pan at every step", func(t *testing.T) {
+		m := panModel(t, 80, 24)
+		digits := len(strconv.Itoa(m.maxXOffset))
+		wantW := 7 + 2*digits // [c]N/M[c], N right-aligned to M
+		for {
+			zone := m.counterZone()
+			if w := lipgloss.Width(zone); w != wantW {
+				t.Fatalf("the counter field measured %d cells, want the constant %d: %q", w, wantW, zone)
+			}
+			n, max := m.vp.XOffset(), m.maxXOffset
+			// The edge cells are the pan's own ends and nothing else, and the
+			// numbers are the offset and the region's overflow.
+			less, more := " ", " "
+			if n > 0 {
+				less = "<"
+			}
+			if n < max {
+				more = ">"
+			}
+			want := "[" + less + "]" + fmt.Sprintf("%*d", digits, n) + "/" + strconv.Itoa(max) + "[" + more + "]"
+			if zone != want {
+				t.Fatalf("counter = %q, want %q", zone, want)
+			}
+			before := n
+			m.Update(keyMsg('l'))
+			if m.vp.XOffset() == before {
+				break
+			}
+		}
+		if m.vp.XOffset() != m.maxXOffset {
+			t.Fatalf("the counter's M = %d but the pan stopped at %d", m.maxXOffset, m.vp.XOffset())
+		}
+	})
+
+	t.Run("the edge cells never change the footer's width", func(t *testing.T) {
+		m := panModel(t, 80, 24)
+		atRest, footerAtRest := m.counterZone(), m.footer()
+		for i := 0; i < 200; i++ {
+			m.Update(keyMsg('l'))
+		}
+		atEnd, footerAtEnd := m.counterZone(), m.footer()
+
+		if w, want := lipgloss.Width(atRest), lipgloss.Width(atEnd); w != want {
+			t.Fatalf("the counter's width changed across the pan: %d vs %d (%q / %q)", w, want, atRest, atEnd)
+		}
+		if w, want := lipgloss.Width(footerAtRest), lipgloss.Width(footerAtEnd); w != want {
+			t.Fatalf("the footer's width changed across the pan: %d vs %d (%q / %q)",
+				w, want, footerAtRest, footerAtEnd)
+		}
+		if atRest[1] != ' ' || atEnd[1] != '<' {
+			t.Fatalf("the `<` cell: at rest %q, at the end %q", atRest, atEnd)
+		}
+		if atRest[len(atRest)-2] != '>' || atEnd[len(atEnd)-2] != ' ' {
+			t.Fatalf("the `>` cell: at rest %q, at the end %q", atRest, atEnd)
+		}
+	})
+
+	t.Run("a region that fits reports no overflow", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(1, 0))
+		if m.maxXOffset != 0 {
+			t.Fatalf("a short region reported an overflow of %d", m.maxXOffset)
+		}
+		if got, want := m.counterZone(), "[ ]0/0[ ]"; got != want {
+			t.Fatalf("counterZone = %q, want %q", got, want)
+		}
+		if strings.ContainsAny(m.counterZone(), "<>") {
+			t.Fatalf("a fitting region still drew an edge marker: %q", m.counterZone())
+		}
+		// No edge cell, and no pan: the body cannot move.
+		m.Update(keyMsg('l'))
+		if got := m.vp.XOffset(); got != 0 {
+			t.Fatalf("a fitting region panned to %d", got)
+		}
+	})
+}
+
+// counterAt is the expected counter zone for (N, M), spelled out independently
+// of counterZone so a drift between the two is a failure rather than a
+// tautology.
+func counterAt(n, max int) string {
+	less, more := " ", " "
+	if n > 0 {
+		less = "<"
+	}
+	if n < max {
+		more = ">"
+	}
+	return "[" + less + "]" + strconv.Itoa(n) + "/" + strconv.Itoa(max) + "[" + more + "]"
+}
+
+// TestGutterPinned is LOG-05's pan proof at the frame level: the gutter columns
+// of every rendered row are byte-identical at rest and at the maximum offset,
+// while the body's columns differ — the graph, the raccord lanes and the marker
+// do not move when the body pans.
+func TestGutterPinned(t *testing.T) {
+	for _, size := range []struct{ w, h int }{{24, 6}, {80, 24}} {
+		t.Run(fmt.Sprintf("%dx%d", size.w, size.h), func(t *testing.T) {
+			m := panModel(t, size.w, size.h)
+			gw := gutterWidth(m.vp.Width(), graphTextWidth(m.rows.rows))
+			if gw < 1 {
+				t.Fatalf("the gutter measured %d cells", gw)
+			}
+			columns := func() (gutter, body []string) {
+				lines := strings.Split(m.vp.View(), "\n")
+				gutter = make([]string, len(lines))
+				body = make([]string, len(lines))
+				for i, line := range lines {
+					gutter[i] = ansi.Cut(line, 0, gw)
+					body[i] = ansi.Cut(line, gw, gw+m.vp.Width())
+				}
+				return gutter, body
+			}
+
+			gutterAtRest, bodyAtRest := columns()
+			for i := 0; i < 200; i++ {
+				m.Update(keyMsg('l'))
+			}
+			pan := m.vp.XOffset()
+			if pan == 0 {
+				t.Fatal("the fixture never panned")
+			}
+			gutterAtMax, bodyAtMax := columns()
+
+			for i := range gutterAtRest {
+				if gutterAtMax[i] != gutterAtRest[i] {
+					t.Fatalf("row %d's gutter moved with the pan:\n at rest %q\n at max   %q",
+						i, gutterAtRest[i], gutterAtMax[i])
+				}
+			}
+			same := true
+			for i := range bodyAtRest {
+				if bodyAtMax[i] != bodyAtRest[i] {
+					same = false
+				}
+			}
+			if same {
+				t.Fatalf("the body did not pan at all:\n%s", strings.Join(bodyAtMax, "\n"))
+			}
+			// The marker is a gutter property: the cursor's row carries it at
+			// every offset, and only that row does.
+			for i := range gutterAtRest {
+				want := " "
+				if i == m.rows.rowForCommit(m.cursor) {
+					want = gutterMarker
+				}
+				if got := stripSGR(ansi.Cut(gutterAtMax[i], 0, 1)); got != want {
+					t.Fatalf("row %d's marker cell = %q at maximum pan, want %q", i, got, want)
+				}
+			}
+		})
 	}
 }
