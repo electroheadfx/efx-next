@@ -1,7 +1,8 @@
 ---
 phase: "2"
 slug: "live-log-view"
-status: draft
+status: approved
+reviewed_at: "2026-09-13"
 shadcn_initialized: false
 preset: none
 created: "2026-09-13"
@@ -108,7 +109,7 @@ itself (the viewport scrolls *inside* it):
 | Banner | 1, **conditional** | present only in a degraded/abnormal watch state; absent otherwise |
 | Body (viewport) | `H − 1 − (banner ? 1 : 0)` | `SetHeight` exactly this; `SetWidth(W)`; the viewport's own width math subtracts the gutter automatically |
 | Footer | exactly 1, last row | always present (counter + state + hints); never scrolls, never wraps |
-| Trailing status row | inside the Body content, after the last loaded row | `loading…` + spinner while a load is in flight; `end of history` (dim) when the root is loaded; absent when more history exists and nothing is loading. It is **not** a reserved row: when it appears it shifts the last commit row up by one, at the bottom edge, at the moment a load starts — accepted, and the cursor's commit is preserved |
+| Trailing status row | inside the Body content, after the last loaded row | `loading...` + spinner while a load is in flight; `end of history` (dim) when the root is loaded; absent when more history exists and nothing is loading. It is **not** a reserved row: when it appears it shifts the last commit row up by one, at the bottom edge, at the moment a load starts — accepted, and the cursor's commit is preserved |
 
 **Below-floor guard.** `W < 24` or `H < 4` ⇒ the frame renders only the guard view: row 1
 `need 24x4`, row 2 (only when `H ≥ 2`) the current size dimmed, e.g. `current 18x3`. The program
@@ -128,7 +129,7 @@ budget that plays the role of "size". Nothing outside this set is permitted in t
 | Body (subject) | normal | terminal default foreground — **no SGR colour** (theme-proof on light and dark backgrounds; the dominant tier) | pane body width (pans; never wraps) |
 | Graph prefix / raccord | normal | terminal default foreground | its own drawn width, padded to a constant gutter |
 | Hash | bold | blue (`1;34`) | 7 (pinned by `--abbrev=7`, Phase 1 decision lock) |
-| Relative / absolute date | bold | green (`1;32`) | 12 cells as `(N days ago)` / `(YYYY-MM-DD)`; `(?)` when unparseable |
+| Relative / absolute date | bold | green (`1;32`) | 16 cells as `(N days ago)` / `(YYYY-MM-DD)`; `(?)` when unparseable — the true maximum of the relative forms (`(59 seconds ago)`) |
 | Refs (decorations) | bold | yellow (`1;33`) | pane body width (pans) |
 | Author | dim | white (`2;37`) | pane body width (pans) |
 | Chrome (footer, trailing status, raccord rows, help key column) | dim | default foreground (`2` only) or `2;37` | per footer zone |
@@ -148,16 +149,16 @@ malformed. No row is ever empty: the graph gutter alone renders.
 |------|---------------------------|-------|
 | Dominant (60%) | terminal default fg/bg — **no SGR emitted** | the commit subject, the graph prefix, help text, and the terminal's own background. No background is ever painted, in any state |
 | Secondary (30%) | dim `2` and dim white `2;37` | chrome: the footer, the author field, raccord rows, the trailing status row, the help overlay's key column |
-| Accent (10%) | bold yellow `1;33` | reserved for exactly: the `>` selection marker, the `+N new` counter, the `filter:` marker, `copied <hash>`, and the `searching…`/`loading…` labels |
+| Accent (10%) | bold yellow `1;33` | reserved for exactly: the `>` selection marker, the `+N new` counter, the `filter:` marker, `copied <hash>`, and the `searching...`/`loading...` labels |
 | Error | bold red `1;31` | the watcher-death banner only |
 | Inherited lg1 field palette | blue `1;34` (hash), green `1;32` (date), yellow `1;33` (refs) | content fields only. Locked by lg1 fidelity (the user's daily muscle memory); **not available** for new UI elements |
 
 Accent reserved for: the selection marker `>`, the `+N new` commits counter, the active-filter
-marker `filter:`, the copy confirmation `copied …`, and the in-flight labels `searching…` /
-`loading…`. Nothing else. The accent is never used for content fields, hints, or the help overlay.
+marker `filter:`, the copy confirmation `copied <hash>`, and the in-flight labels `searching...` /
+`loading...`. Nothing else. The accent is never used for content fields, hints, or the help overlay.
 
 **Monochrome / `NO_COLOR` is designed, not degraded.** No state is conveyed by colour alone —
-every loud state also carries a literal token (`>`, `!`, `+`, `filter:`, `copied`, `searching…`).
+every loud state also carries a literal token (`>`, `!`, `+`, `filter:`, `copied`, `searching...`).
 Colour enablement follows Phase 1's resolution and gate: styles are applied through the same
 `Enabled` decision as `render.ProfileFrom` (`--color` mode / non-empty `NO_COLOR` / terminal
 probe), so the TUI cannot colour-enable against `NO_COLOR` even if the renderer would downsample
@@ -183,7 +184,7 @@ restored, exit 0); `Esc` acts on the topmost mode.
 | `ctrl+u` / `u` | half page up |
 | `g` | top of the loaded region (newest commit); clears the `+N new` counter and resumes follow-at-top |
 | `G` | last loaded commit; arriving there triggers the next load when history continues (repeat to descend to the true root) |
-| `H` | cursor to HEAD's commit; if HEAD is not in the loaded region, the cursor goes to the top and the footer shows `HEAD not loaded — r refreshes` |
+| `H` | cursor to HEAD's commit; if HEAD is not in the loaded region, the cursor goes to the top and the footer shows `HEAD not loaded - r refreshes` |
 | `h` / `←` | pan the body left by 4 cells (clamps at 0) — graph and marker never move |
 | `l` / `→` | pan the body right by 4 cells (clamps at the max) |
 | `0` | reset the pan to 0 |
@@ -215,7 +216,7 @@ Placeholder `author:  path:` advertises the two prefix scopes; plain text scopes
 Prefixes compose in one query (`path:internal/log fix parse` — D-05), and a query is never
 interpreted as a git flag: the executor passes it through the `--grep=`/`--author=`/`--` argv
 forms, never as a bare positional (the argv is never shell-interpreted, Phase 1 discipline).
-While a deep search runs: footer shows `searching…` + the ASCII spinner; the log stays readable;
+While a deep search runs: footer shows `searching...` + the ASCII spinner; the log stays readable;
 there is no as-you-type filtering (D-04).
 
 ### Help mode (`?`)
@@ -230,7 +231,7 @@ The overlay takes over the body region (no floating box — a box would need a p
 which the medium forbids). It is viewport-backed so it works down to the 24×4 floor; it renders in
 **2 columns when `W ≥ 60`, 1 column below** (per binding group: Move / Page / Pan / Search / View /
 Copy / Quit). Content, verbatim: the key tables above plus the search grammar line
-`search  /   text = subject · author:<text> · path:<text> · Enter runs, Esc clears`.
+`search  /   text = subject | author:<text> | path:<text> | Enter runs, Esc clears`.
 
 ### Selection, follow and the counter
 
@@ -276,13 +277,13 @@ Copy / Quit). Content, verbatim: the key tables above plus the search grammar li
   precision collapses); an unparseable or empty date renders `(?)` — never `()`.
 - Watcher death (D-12) is an in-app state, not an exit: a persistent banner row, the loaded history
   fully navigable, `r` attempts a full rebuild, the banner clears only on success. Banner copy:
-  `! live updates stopped — r to retry` (35 cells) at `W ≥ 35`; `! stopped — r to retry` at
+  `! live updates stopped - r to retry` (35 cells) at `W ≥ 35`; `! stopped - r to retry` at
   `24 ≤ W < 35`; below the floor the guard view owns the frame. A repeated failed retry keeps the
   same string (the retry itself is the feedback, and untrusted-shaped error text stays out of the
   frame — it is written to stderr on exit, per Phase 1's diagnostics discipline).
 - Non-fatal watch diagnostics (the `Follower.Diagnostics()` list: an absent required ref
   directory, a namespace directory that could not be added, a ref tree deeper than the bound) use
-  the same banner row with `! watcher coverage reduced — r to rebuild` (dim error styling, not
+  the same banner row with `! watcher coverage reduced - r to rebuild` (dim error styling, not
   red). *Flagged interpretation:* this is the only place where D-14's "no persistent status chip"
   and D-12's "watcher health is made visible" pull against each other; the banner row (not the
   footer) is used because a permanently narrowed watch set is exactly the degradation D-12 forbids
@@ -312,7 +313,7 @@ Copy / Quit). Content, verbatim: the key tables above plus the search grammar li
 | Primary action (CTA analog) | `/` — Search the log (message text, `author:<text>`, `path:<text>`); prompt label `filter: ` |
 | Empty state heading | `no commits yet` |
 | Empty state body | `make a commit and it will appear here without relaunching` (dim) |
-| Error state | `efx-next: not a git repository` / `efx-next: the interactive view needs a terminal; use efx-next log or efx-next log --json` / in-app: `! live updates stopped — r to retry` |
+| Error state | `efx-next: not a git repository` / `efx-next: the interactive view needs a terminal; use efx-next log or efx-next log --json` / in-app: `! live updates stopped - r to retry` |
 | Destructive confirmation | none — the tool is strictly read-only (v1 never modifies the repository or `.planning/`); no destructive action exists in this phase, so no confirmation pattern is defined |
 
 State and hint strings (all created this phase; no string is invented at execution time):
@@ -321,15 +322,15 @@ State and hint strings (all created this phase; no string is invented at executi
 |--------|------|-------|
 | Selection marker | `>` (bold + accent) | gutter column 1, cursor row only; blank cell elsewhere |
 | New-commits counter | `+N new` (`+1 new`, `+3 new`, `+1234 new` — plural-neutral by construction) | footer state zone |
-| Filter applied | `filter:<query>` (tail-truncated with `…` when the zone is too narrow; head preserved) | footer state zone |
+| Filter applied | `filter:<query>` (tail-truncated with `...` when the zone is too narrow; head preserved) | footer state zone |
 | Zero matches | `no commits match this filter` + dim `Esc clears the filter` | body |
-| Search in flight | `searching…` + spinner | footer state zone |
-| First load / paging | `loading…` + spinner | trailing status row |
+| Search in flight | `searching...` + spinner | footer state zone |
+| First load / paging | `loading...` + spinner | trailing status row |
 | End of history | `end of history` (dim) | trailing status row, once the root is loaded |
 | Copy confirmation | `copied <7-char short hash>` — cleared by the next keypress or the next state change (no timer) | footer state zone |
-| Degraded banner | `! live updates stopped — r to retry` / `! stopped — r to retry` | banner row |
-| Reduced coverage banner | `! watcher coverage reduced — r to rebuild` | banner row |
-| HEAD not loaded | `HEAD not loaded — r refreshes` | footer state zone |
+| Degraded banner | `! live updates stopped - r to retry` / `! stopped - r to retry` | banner row |
+| Reduced coverage banner | `! watcher coverage reduced - r to rebuild` | banner row |
+| HEAD not loaded | `HEAD not loaded - r refreshes` | footer state zone |
 | Below-floor guard | `need 24x4` (+ row 2, dim: `current {W}x{H}`) | guard view |
 | Footer hints | `j/k move  / search  y copy  ? help` — two ASCII spaces between groups; groups drop by importance when the row is narrow: `j/k move` first, then `y copy`, then `/ search`; `? help` is never dropped. The counter is never dropped; state truncates before `? help` does | footer hints zone |
 
@@ -342,29 +343,41 @@ State and hint strings (all created this phase; no string is invented at executi
 > UI *state* coverage (empty / loading / error / populated / partial / overflow / zero-one-many /
 > long-text). Empty-state and error-state COPY live in `## Copywriting Contract` above — this
 > section covers state coverage and REFERENCES those rows rather than restating the copy (de-dup).
+>
+> Probe provenance: 7 surfaces (E1 commit log body, E2 footer row, E3 filter prompt, E4 help
+> overlay, E5 banner row, E6 trailing status row, E7 below-floor guard view) run through
+> `ui-consideration-probe.cjs` with authored `elements` overrides — the prose classifier
+> over-matches (any "row"/"listing" mention trips the whole collection cluster), so the kinds
+> were corrected before the run. 23 applicable considerations, all resolved below.
 
-Applicable state considerations resolved: 16 covered, 2 backstop, 0 unresolved
+Applicable state considerations resolved: 22 covered, 2 backstop, 0 unresolved
 
 | Category | Element(s) | Status | Resolution / Reason |
 |----------|------------|--------|---------------------|
-| empty | commit list (no commits / unborn HEAD) | ✅ covered | The documented `no commits yet` copy replaces the body; the footer keeps its counter and hints; no CTA or menu is invented. Zero-commit windows already render as an empty window in Phase 1 |
-| empty | commit list (filter, zero matches) | ✅ covered | `no commits match this filter` + the dim `Esc clears the filter` hint; the `filter:` marker stays in the footer so the view never looks unfiltered |
-| loading | commit list (first load at launch, and paging) | ✅ covered | The trailing status row renders `loading…` + the ASCII spinner from the first frame (no blank screen at launch); it scrolls with the content and is not a reserved row |
-| loading | filter prompt (deep search over all history) | ✅ covered | `searching…` + spinner in the footer state zone; the log remains fully interactive; no as-you-type filtering (D-04) |
-| error | watcher death in the TUI | ✅ covered | Persistent banner + fully navigable history + `r` rebuild + banner clears only on restoration (D-12); the loaded region is never blanked |
-| error | outside a repository / non-terminal stdout | ✅ covered | Exit-1 copy reusing Phase 1's exact strings; the TUI is never entered, so there is no half-drawn frame |
-| partial | commit row with missing/empty fields (a wide-octopus row whose graph prefix was dropped by the `graphAlphabet` gap, an unparseable date, an absent author or refs) | ✅ covered | Fields are optional; separators collapse; an unparseable date renders `(?)`; the padded gutter keeps every row aligned; no row is ever empty (the gutter alone renders) |
-| partial | a graph prefix wider than its allocation | ✅ covered | The constant gutter is capped at `W − 5`; the offending row's graph is cut on the right; all rows keep the same gutter width, so alignment holds and the body keeps ≥ 4 cells |
-| populated | loaded window at typical volume (commits + raccord rows interleaved) | ✅ covered | One row per commit, raccord rows dimmed and non-selectable, the marker never lands on one (D-01); the graph reads continuously because raccord rows share the pinned gutter |
-| overflow | commit body (horizontal axis, LOG-05/06) | ✅ covered | Body-only pan through the viewport; graph + marker pinned by the gutter; `<`/`>` edge markers and an `N/M` counter in the footer; no wrapping, ever |
-| overflow | footer zones at 24–44 cells | ✅ covered | The zone-drop ladder (hints drop by importance; state tail-truncates; counter never drops) keeps the footer to exactly one row at every width ≥ 24 |
-| overflow | help overlay | ✅ covered | Its own viewport (scrollable with the same movement keys), 2 columns ≥ 60 cells and 1 below, so it works at the 24×4 floor |
-| overflow | banner row | ✅ covered | Two copy forms keyed on width (35 cells / 24 cells); below the floor the guard view replaces the whole frame |
-| zero-one-many | `+N new` commits counter | ✅ covered | `+1 new` through `+N new`; the form is plural-neutral (no inflection to get wrong) and bounded by construction |
-| long-text | subject / author / refs (untrusted repository text) | ✅ covered | Never wrapped (locked); sanitized at the parse boundary; styled only by reconstructing from the sanitized model, so no git-produced SGR or control byte can reach the frame; the body pans and the counter reports the offset |
-| long-text | the filter query (typed or pasted) | ✅ covered | Control bytes stripped at the input boundary before storage/render; the footer marker tail-truncates while the prompt shows the full value and the textinput scrolls horizontally |
-| overflow | compact tier (24–44 cells) | 🧪 backstop | Golden-frame UI-state test at 24×4, 30×10 and 44×20: the marker and padded gutter still pin, rows render `hash + subject` only, and the footer ladder produces one unwrapped row in each case |
-| overflow | below the 24×4 floor | 🧪 backstop | Golden-frame UI-state test at 20×3 and 10×2: only the `need 24x4` guard (plus the dim current-size row when height allows), and the log returns when the size grows back with no key press |
+| empty | E1 commit log body | ✅ covered | Zero-commit windows render as an empty body carrying the `no commits yet` copy — the footer keeps its counter and hints; no CTA or menu is invented |
+| loading | E1 commit log body | ✅ covered | The trailing status row renders `loading...` + the ASCII spinner from the first frame (no blank screen at launch); the row is not reserved and scrolls with the content |
+| error | E1 commit log body | ✅ covered | A failed load never blanks the view: outside a repository or on a non-terminal stdout the TUI is never entered (Phase 1 copy, exit 1, no half-drawn frame); in-session, a failed extraction or watcher death keeps the loaded region fully navigable, the banner reports it, and `r` retries / rebuilds the watcher (D-12/D-13) |
+| populated | E1 commit log body | ✅ covered | One row per commit at typical volume, raccord rows dimmed and never selectable (D-01); the marker lives in the pinned gutter so the graph reads continuously |
+| partial | E1 commit log body | ✅ covered | Fields are optional — separators collapse, a degenerate row renders shorter rather than malformed, and no row is ever empty (the gutter alone renders); an unparseable date renders `(?)`; a graph prefix wider than the cap is cut on the right while every row keeps the constant gutter width |
+| overflow | E1 commit log body | ✅ covered | Body-only horizontal pan (viewport SoftWrap=false, ANSI-aware cut) with the graph prefix and marker pinned by the constant-width left gutter; `<`/`>` edge markers and the `N/M` counter live in the footer; rows never wrap |
+| zero-one-many | E1 commit log body | ✅ covered | One row per commit at any count; `+N new` is plural-neutral by construction (`+1 new` … `+1234 new`) and appears only when N >= 1; zero is the documented empty state |
+| long-text | E1 commit log body | ✅ covered | Untrusted repository text is sanitized at the parse boundary and styled only by reconstruction from the sanitized model; rows never wrap — the subject pans and the footer counter reports the offset (LOG-05) |
+| overflow | E2 footer row | ✅ covered | The zone-drop ladder keeps exactly one unwrapped footer row at every W >= 24: hints drop by importance (`j/k move`, then `y copy`, then `/ search`; `? help` never drops), state tail-truncates, the counter never drops |
+| long-text | E2 footer row | ✅ covered | The only growable footer string is the filter marker — tail-truncated with the Copywriting Contract's ellipsis form, head preserved; everything else is a fixed literal |
+| empty | E3 filter prompt (`/`) | ✅ covered | An unfilled prompt shows its placeholder advertising the two prefix scopes — no menu, no dropdown; Esc returns to the log keeping the previous filter state |
+| loading | E3 filter prompt (`/`) | ✅ covered | A deep search shows `searching...` + the ASCII spinner in the footer while the log stays readable; one server-side traversal per Enter, no as-you-type filtering (D-04) |
+| error | E3 filter prompt (`/`) | ✅ covered | A query that matches nothing renders `no commits match this filter` + the dim `Esc clears the filter` hint and keeps the `filter:` marker so the view never looks unfiltered; there is no error mode — the grammar is prefix-or-plain-text (D-05) |
+| partial | E3 filter prompt (`/`) | ✅ covered | Prefixes compose in a single query (`path:internal/log fix parse` — D-05); the prompt holds the full query while the footer marker tail-truncates |
+| long-text | E3 filter prompt (`/`) | ✅ covered | Control bytes are stripped at the input boundary before storage/render; the textinput scrolls horizontally and the value never wraps |
+| overflow | E4 help overlay (`?`) | ✅ covered | The overlay is viewport-backed (scrolls and pans with the movement keys), 2 columns at W >= 60 and 1 below, so it works at the 24x4 floor |
+| long-text | E4 help overlay (`?`) | ✅ covered | The search-grammar line renders as-is inside the overlay's own viewport — never a reflow of the frame |
+| overflow | E5 banner row | ✅ covered | Two width-keyed forms: the full form at W >= 35 and the short form at 24 <= W < 35; below the floor the guard view owns the frame |
+| long-text | E5 banner row | ✅ covered | Fixed literals only; untrusted-shaped error text never enters the frame (written to stderr on exit — Phase 1 diagnostics discipline) |
+| overflow | E6 trailing status row | ✅ covered | The trailing row's fixed literals fit any pane >= 24 cells; when it appears it shifts the last commit row up by one at the bottom edge (accepted) and the cursor's commit is preserved |
+| long-text | E6 trailing status row | ✅ covered | No variable-length text renders in this row — fixed literals only (`loading...` + spinner, `end of history`) |
+| overflow | E7 below-floor guard view | 🧪 backstop | Golden-frame UI-state test at 20x3 and 10x2: only the guard copy renders (plus the dim current-size row when height allows); the log returns when the pane grows back with no key press |
+| long-text | E7 below-floor guard view | ✅ covered | Fixed literals (`need 24x4`, `current {W}x{H}`) with ASCII `x` — U+00D7 is width-ambiguous |
+| overflow | all surfaces (compact tier 24–44 cells) | 🧪 backstop | Golden-frame UI-state test at 24x4, 30x10 and 44x20: the marker and padded gutter still pin, compact rows render hash + subject only, and the footer ladder produces one unwrapped row in each case |
 
 <!-- Status vocabulary (locked by probe-core projectTruths):
      ✅ covered   → a plain truth string lifted into must_haves.truths
@@ -391,12 +404,12 @@ versions. No `npx shadcn view` vetting applies because nothing is fetched from a
 
 ## Checker Sign-Off
 
-- [ ] Dimension 1 Copywriting: PASS
-- [ ] Dimension 2 Visuals: PASS
-- [ ] Dimension 3 Color: PASS
-- [ ] Dimension 4 Typography: PASS
-- [ ] Dimension 5 Spacing: PASS
-- [ ] Dimension 6 Registry Safety: PASS
-- [ ] Dimension 7 Inventory Provenance: PASS
+- [x] Dimension 1 Copywriting: FLAG → corrected (post-verification: chrome strings switched to the declared ASCII alphabet per the checker's recommendation)
+- [x] Dimension 2 Visuals: PASS
+- [x] Dimension 3 Color: PASS
+- [x] Dimension 4 Typography: FLAG → corrected (post-verification: date character budget raised from 12 to the true 16-cell maximum)
+- [x] Dimension 5 Spacing: PASS
+- [x] Dimension 6 Registry Safety: PASS
+- [x] Dimension 7 Inventory Provenance: PASS
 
-**Approval:** pending
+**Approval:** approved 2026-09-13 (0 BLOCKs, 2 FLAGs — both recommendations applied post-verification)
