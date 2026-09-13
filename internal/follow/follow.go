@@ -113,6 +113,18 @@ type Follower struct {
 	// window reflects. It is the gate: an event burst whose fingerprint lands
 	// back on this value emits nothing.
 	lastFP string
+	// stale records that the options moved since the last extraction took its
+	// snapshot, so the window that extraction is producing no longer describes
+	// the live lens. SetQuery writes it, extractWindow clears it in the same
+	// critical section as the snapshot it protects, and the refresh paths read
+	// it to decide whether to extract again.
+	//
+	// It is what keeps a filter applied mid-refresh from being lost twice over:
+	// ForceRefresh's TryLock gives way to the refresh already in flight (whose
+	// snapshot predates the query), and onTick's fingerprint gate then refuses
+	// to re-extract a repository that has not changed — leaving `filter:` in
+	// the footer over an unfiltered body with no way back (WR-01).
+	stale bool
 	// timer is the one and only timer in this package, and it is created
 	// stopped. Every arm is an event; nothing re-arms it on a schedule.
 	timer *time.Timer
@@ -259,10 +271,18 @@ func (f *Follower) SetLimit(n int) {
 // (ForceRefresh), because the follower has no argument-less "something
 // changed" signal to hang it on.
 //
+// The change also marks the options stale, which is the promise that makes the
+// trigger optional: a refresh already in flight (the one ForceRefresh's TryLock
+// gives way to) re-reads the options and re-extracts rather than emitting a
+// window the new query no longer describes. Without it the correction would
+// have to come from the caller, and the fingerprint gate would refuse to
+// re-extract an unchanged repository.
+//
 // Same discipline as SetLimit: mutex-guarded, no I/O, nothing scheduled.
 func (f *Follower) SetQuery(q *git.SearchSpec) {
 	f.mu.Lock()
 	f.opts.Query = q
+	f.stale = true
 	f.mu.Unlock()
 }
 
@@ -275,6 +295,12 @@ func (f *Follower) SetQuery(q *git.SearchSpec) {
 // rather than a queue that would block the update loop on a git fork. Nothing
 // here arms a timer — a forced refresh is a user keypress, not a schedule, so
 // the package's zero-polling invariant is unchanged.
+//
+// Giving way is not lossy for the one request that cannot be retried by hand:
+// SetQuery marks the options stale, and the refresh this call deferred to
+// re-reads them and re-extracts before it finishes (see refresh). The `r` key's
+// re-extract is lossy in the same way, and is meant to be: the refresh already
+// in flight emits a window of its own.
 func (f *Follower) ForceRefresh(ctx context.Context) error {
 	if !f.refreshMu.TryLock() {
 		return nil
@@ -290,15 +316,31 @@ func (f *Follower) ForceRefresh(ctx context.Context) error {
 //
 // The caller holds refreshMu.
 func (f *Follower) refresh(ctx context.Context) error {
-	win, settled, err := f.extractWindow(ctx)
-	if err != nil {
-		return err
+	for {
+		win, settled, err := f.extractWindow(ctx)
+		if err != nil {
+			return err
+		}
+		// A window extracted from options that have since moved is dropped
+		// rather than emitted: it would put a body under a marker that names a
+		// different lens (WR-01). The iteration is bounded in practice by the
+		// SetQuery calls that land mid-extraction, and only the last window of
+		// the run is ever handed over.
+		if f.staleOptions() {
+			continue
+		}
+		if err := f.emitWindow(win); err != nil {
+			return &Error{Op: "emit", Err: err}
+		}
+		f.lastFP = settled
+		// The emit blocks on the caller's channel, so a SetQuery can land while
+		// the window is being handed over. The gate cannot absorb that one — the
+		// fingerprint has not changed — so the refresh runs once more rather
+		// than leaving the frame a lens behind.
+		if !f.staleOptions() {
+			return nil
+		}
 	}
-	if err := f.emitWindow(win); err != nil {
-		return &Error{Op: "emit", Err: err}
-	}
-	f.lastFP = settled
-	return nil
 }
 
 // emitWindow is the only path to the emit callback, so two concurrent refreshes
@@ -376,18 +418,23 @@ func (f *Follower) onTick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if fp == f.lastFP {
+	// The fingerprint is the gate, but it is not the only reason to extract: a
+	// query that moved since the last extraction changes what the window should
+	// contain without changing the repository at all.
+	if fp == f.lastFP && !f.staleOptions() {
 		return nil // nothing observable changed
 	}
-	win, settled, err := f.extractWindow(ctx)
-	if err != nil {
-		return err
-	}
-	if err := f.emitWindow(win); err != nil {
-		return &Error{Op: "emit", Err: err}
-	}
-	f.lastFP = settled
-	return nil
+	return f.refresh(ctx)
+}
+
+// staleOptions reports whether the options moved since the last extraction
+// snapshotted them: the refresh paths' re-run condition. It reads under the
+// options mutex, the same one SetQuery writes under, so a query can never be
+// seen as applied while the extraction that ignored it is still being emitted.
+func (f *Follower) staleOptions() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stale
 }
 
 // extractWindow runs the bounded extraction behind the double-read guard and
@@ -400,6 +447,11 @@ func (f *Follower) extractWindow(ctx context.Context) (log.Window, string, error
 	// touches f.opts again.
 	f.mu.Lock()
 	skip, limit, query := f.opts.Skip, f.opts.Limit, f.opts.Query
+	// The snapshot consumes the staleness it just acted on. A SetQuery landing
+	// after this point marks the options stale again, and that is the signal the
+	// refresh paths re-run on — so the flag and the snapshot can never disagree
+	// about which options the window being extracted reflects.
+	f.stale = false
 	f.mu.Unlock()
 
 	win := log.Window{Commits: []log.Commit{}}

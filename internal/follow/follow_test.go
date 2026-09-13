@@ -841,3 +841,142 @@ func TestForceRefreshConcurrentWithRun(t *testing.T) {
 		t.Fatal("Run did not return after its context was cancelled")
 	}
 }
+
+// blockingEmit is an emit callback a test can park: the first call signals
+// entered and every call blocks until release is closed, then records the
+// window. It models the TUI's unbuffered Program.Send, which is exactly the
+// window in which a SetQuery can land (WR-01).
+type blockingEmit struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+
+	mu      sync.Mutex
+	windows []log.Window
+}
+
+func (b *blockingEmit) emit(w log.Window) error {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.windows = append(b.windows, w)
+	return nil
+}
+
+func (b *blockingEmit) count() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.windows)
+}
+
+func (b *blockingEmit) window(i int) log.Window {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.windows[i]
+}
+
+// TestQueryAppliedMidRefreshIsNotLost is WR-01's regression net for the parked
+// case: a query set while a refresh is blocked in its emit callback must still
+// reach the frame. ForceRefresh's TryLock gives way to the in-flight refresh,
+// whose snapshot predates the query, so without the follower re-reading its
+// options the parked window would be the last one emitted — and the
+// fingerprint gate would then refuse to re-extract a repository that has not
+// changed, leaving an unfiltered body under a filter marker.
+func TestQueryAppliedMidRefreshIsNotLost(t *testing.T) {
+	gitDir := initRepo(t) // subject "initial"
+	appendCommits(t, gitDir, "alpha one", "alpha two", "beta one")
+	emit := &blockingEmit{entered: make(chan struct{}), release: make(chan struct{})}
+	f, err := New(watch.Roots{GitDir: gitDir}, Options{Limit: 20}, emit.emit)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	ctx := context.Background()
+
+	refreshed := make(chan error, 1)
+	go func() { refreshed <- f.ForceRefresh(ctx) }()
+	select {
+	case <-emit.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the refresh never reached its emit callback")
+	}
+
+	// The query lands while the refresh is parked in emit: the refresh holding
+	// refreshMu has already snapshotted the unfiltered options.
+	f.SetQuery(&git.SearchSpec{Grep: "alpha"})
+
+	// The second forced refresh is the keypress that would accompany the query.
+	// It gives way to the parked refresh and reports success.
+	if err := f.ForceRefresh(ctx); err != nil {
+		t.Fatalf("the forced refresh beside a parked one: %v", err)
+	}
+	if got := emit.count(); got != 0 {
+		t.Fatalf("the parked refresh emitted %d windows before its callback was released, want 0", got)
+	}
+
+	close(emit.release)
+	select {
+	case err := <-refreshed:
+		if err != nil {
+			t.Fatalf("the parked ForceRefresh returned %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the parked ForceRefresh did not return after its emit was released")
+	}
+
+	if got := emit.count(); got != 2 {
+		t.Fatalf("emitted %d windows, want 2: the unfiltered one extracted before the query, then the re-extracted filtered one", got)
+	}
+	win := emit.window(1)
+	if len(win.Commits) != 2 {
+		t.Fatalf("the window emitted after the query carries %d commits, want the 2 alpha commits", len(win.Commits))
+	}
+	for _, c := range win.Commits {
+		if !strings.Contains(c.Subject, "alpha") {
+			t.Errorf("the window emitted after the query carries %q, which does not match the query", c.Subject)
+		}
+	}
+}
+
+// TestStaleQueryRefreshesOnTheNextTick pins the other half of WR-01: a query
+// applied while no refresh is in flight changes what the window should contain
+// without changing the repository at all, so the fingerprint gate alone must
+// not refuse the tick.
+func TestStaleQueryRefreshesOnTheNextTick(t *testing.T) {
+	gitDir := initRepo(t) // subject "initial"
+	appendCommits(t, gitDir, "alpha one", "beta one")
+	f, rec := newFollower(t, gitDir)
+	ctx := context.Background()
+
+	// The gate needs something to emit: New already recorded the current
+	// fingerprint, so the repository must change once before the first tick.
+	commit(t, gitDir, "second")
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick before the query: %v", err)
+	}
+	if got := rec.count(); got != 1 {
+		t.Fatalf("the first tick emitted %d windows, want 1", got)
+	}
+
+	// The repository has not changed; only the lens has.
+	f.SetQuery(&git.SearchSpec{Grep: "alpha"})
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick after the query: %v", err)
+	}
+	if got := rec.count(); got != 2 {
+		t.Fatalf("a query applied while idle emitted %d windows in total, want 2: the tick must re-extract an unchanged repository", got)
+	}
+	win := rec.window(1)
+	if len(win.Commits) != 1 || !strings.Contains(win.Commits[0].Subject, "alpha") {
+		t.Fatalf("the tick after the query carries %+v, want the one alpha commit", win.Commits)
+	}
+
+	// And the gate is not now stuck open: the next unchanged tick is silent.
+	if err := f.onTick(ctx); err != nil {
+		t.Fatalf("onTick after the refresh settled: %v", err)
+	}
+	if got := rec.count(); got != 2 {
+		t.Errorf("an unchanged tick after the query emitted %d windows in total, want 2", got)
+	}
+}
