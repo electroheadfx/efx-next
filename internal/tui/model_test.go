@@ -978,6 +978,42 @@ func TestHeadJump(t *testing.T) {
 	})
 }
 
+// TestClearCounter pins LOG-08's clearing rule on the movement route: returning
+// to the top by stepping clears the counter, so a non-zero counter always
+// implies a non-zero offset no matter which key produced the state.
+func TestClearCounter(t *testing.T) {
+	t.Run("stepping back to the top clears it", func(t *testing.T) {
+		m := frozenWithNew(t)
+		for i := 0; i < 3; i++ {
+			pressKey(m, keyMsg('k'))
+		}
+		if m.cursor != 0 || m.vp.YOffset() != 0 {
+			t.Fatalf("after stepping back: cursor %d offset %d, want 0/0", m.cursor, m.vp.YOffset())
+		}
+		if m.newCount != 0 {
+			t.Fatalf("the counter survived the return to the top: %d", m.newCount)
+		}
+	})
+
+	t.Run("no key sequence leaves a non-zero counter at offset 0", func(t *testing.T) {
+		m := frozenWithNew(t)
+		for i, key := range []rune{'k', 'k', 'k', 'g', 'j', 'G', '0'} {
+			pressKey(m, keyMsg(key))
+			if m.newCount != 0 && atTop(m.vp.YOffset()) {
+				t.Fatalf("step %d (%q) left counter %d at offset %d", i, key, m.newCount, m.vp.YOffset())
+			}
+		}
+	})
+
+	t.Run("moving away from the top keeps it", func(t *testing.T) {
+		m := frozenWithNew(t)
+		pressKey(m, keyMsg('G'))
+		if m.newCount != 2 {
+			t.Fatalf("the counter dropped to %d after moving away from the top", m.newCount)
+		}
+	})
+}
+
 // TestStatusRow pins the trailing status row: the accent loading label plus a
 // spinner frame while a load is in flight, the dim end-of-history literal once
 // the root is loaded, and absent otherwise. It is content, not a reserved
