@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,6 +199,139 @@ func TestNewCount(t *testing.T) {
 		}
 		if with == without {
 			t.Fatal("clearing the counter did not change the frame")
+		}
+	})
+}
+
+// labelWindow is the ticker fixture: one commit whose age label sits on the
+// minute boundary — so one tick changes it — and one beyond the 30-day
+// threshold, whose absolute form no tick can change.
+func labelWindow() log.Window {
+	head := "aaa1111"
+	return log.Window{
+		Head: &head,
+		Commits: []log.Commit{
+			{
+				Hash:        "aaa111122223333444455556666777788889999a",
+				ShortHash:   "aaa1111",
+				Subject:     "just landed",
+				AuthorName:  "Ada",
+				AuthorDate:  at(-90 * time.Second),
+				GraphPrefix: "* ",
+			},
+			{
+				Hash:        "bbb222233334444555566667777888899990000b",
+				ShortHash:   "bbb2222",
+				Subject:     "long ago",
+				AuthorName:  "Bo",
+				AuthorDate:  at(-40 * 24 * time.Hour),
+				GraphPrefix: "* ",
+			},
+		},
+	}
+}
+
+// TestLabelTick pins LOG-09's tick command: one call returns a command, and
+// receiving its message re-arms the chain. The command itself is never
+// evaluated here — tea.Tick sleeps for the interval — so only the synthetic
+// message travels through Update.
+func TestLabelTick(t *testing.T) {
+	t.Run("labelTick returns a command", func(t *testing.T) {
+		if labelTick() == nil {
+			t.Fatal("labelTick returned no command")
+		}
+	})
+
+	t.Run("receiving the message re-arms the chain", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(labelWindow())
+		if _, cmd := m.Update(labelTickMsg(fixedNow)); cmd == nil {
+			t.Fatal("labelTickMsg did not re-arm the tick chain")
+		}
+	})
+
+	t.Run("the chain re-arms while a load is in flight", func(t *testing.T) {
+		m, _ := newTestModelLimit(render.Profile{}, 3)
+		m.width, m.height = 24, 4
+		m.setWindow(seqWindow(3, 0))
+		pressKey(m, keyMsg('G')) // one extraction in flight
+		if !m.loading {
+			t.Fatal("the fixture did not start a load")
+		}
+		if _, cmd := m.Update(labelTickMsg(fixedNow)); cmd == nil {
+			t.Fatal("the tick chain stopped while a load was in flight")
+		}
+	})
+}
+
+// TestRefreshLabels pins LOG-09's mutate-only-on-change rule (Pitfall 4): a
+// tick that changes no visible label must leave the frame byte-identical, a
+// tick that does change one must move the frame, and neither may fork git or
+// request an extraction.
+func TestRefreshLabels(t *testing.T) {
+	t.Run("an unchanged tick leaves the frame byte-identical", func(t *testing.T) {
+		m, spy := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(sampleWindow())
+		before := m.render()
+		labels := append([]string(nil), m.labels...)
+
+		_, cmd := m.Update(labelTickMsg(fixedNow))
+		if cmd == nil {
+			t.Fatal("the tick did not re-arm")
+		}
+		if got := m.render(); got != before {
+			t.Fatalf("an unchanged tick moved the frame:\n%s\n---\n%s", before, got)
+		}
+		if !slices.Equal(m.labels, labels) {
+			t.Fatalf("an unchanged tick rewrote the labels: %v -> %v", labels, m.labels)
+		}
+		if got := spy.count(); got != 0 {
+			t.Fatalf("a tick requested %d extractions", got)
+		}
+	})
+
+	t.Run("a minute later changes a visible label and the frame", func(t *testing.T) {
+		m, spy := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(labelWindow())
+		before := m.render()
+		if !strings.Contains(before, "1 minute ago") {
+			t.Fatalf("the fixture does not start on the minute boundary:\n%s", before)
+		}
+
+		_, cmd := m.Update(labelTickMsg(fixedNow.Add(time.Minute)))
+		if cmd == nil {
+			t.Fatal("the tick did not re-arm")
+		}
+		after := m.render()
+		if after == before {
+			t.Fatal("the frame did not follow the label change")
+		}
+		if !strings.Contains(after, "2 minutes ago") {
+			t.Fatalf("the recomputed label is missing:\n%s", after)
+		}
+		if !strings.Contains(after, "(2026-08-04)") {
+			t.Fatalf("the absolute form did not survive the tick:\n%s", after)
+		}
+		if got := spy.count(); got != 0 {
+			t.Fatalf("the tick requested %d extractions", got)
+		}
+	})
+
+	t.Run("several ticks extract nothing and never refresh", func(t *testing.T) {
+		m, spy := newTestModelLimit(render.Profile{}, 100)
+		m.width, m.height = 80, 24
+		m.setWindow(labelWindow())
+		for i := 1; i <= 5; i++ {
+			m.Update(labelTickMsg(fixedNow.Add(time.Duration(i) * time.Minute)))
+		}
+		if got := spy.count(); got != 0 {
+			t.Fatalf("five ticks requested %d extractions", got)
+		}
+		if m.loading {
+			t.Fatal("a tick put a load in flight")
 		}
 	})
 }

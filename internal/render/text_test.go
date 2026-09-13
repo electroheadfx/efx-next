@@ -186,6 +186,41 @@ func TestRelativeAuthorDate(t *testing.T) {
 	}
 }
 
+// TestAgeLabel pins LOG-09's TUI presentation rule: the exported ladder below
+// the 30-day boundary, the absolute date at and beyond it, and "?" for a date
+// that cannot be read — never an empty pair of parentheses.
+func TestAgeLabel(t *testing.T) {
+	cases := []struct {
+		name string
+		iso  string
+		want string
+	}{
+		{"minutes stay relative", at(-5 * time.Minute), "5 minutes ago"},
+		{"29 days stay relative", at(-29 * 24 * time.Hour), "4 weeks ago"},
+		{"30 days flip to absolute", at(-30 * 24 * time.Hour), "2026-05-02"},
+		{"31 days are absolute", at(-31 * 24 * time.Hour), "2026-05-01"},
+		{"a year is absolute", at(-365 * 24 * time.Hour), "2025-06-01"},
+		{"empty is unknown", "", "?"},
+		{"malformed is unknown", "not a date", "?"},
+		{"a future date stays relative", at(2 * time.Hour), "0 seconds ago"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AgeLabel(tc.iso, fixedNow); got != tc.want {
+				t.Fatalf("AgeLabel(%q, fixedNow) = %q, want %q", tc.iso, got, tc.want)
+			}
+		})
+	}
+
+	t.Run("RelativeLabel keeps the ladder beyond the threshold", func(t *testing.T) {
+		// The 30-day rule is the TUI's alone: the published one-shot text must
+		// stay byte-identical to Phase 1's, so the ladder keeps its month form.
+		if got, want := RelativeLabel(at(-31*24*time.Hour), fixedNow), "1 month ago"; got != want {
+			t.Fatalf("RelativeLabel at 31 days = %q, want the ladder's %q", got, want)
+		}
+	})
+}
+
 func TestProfileFrom(t *testing.T) {
 	notTTY, err := os.Open(os.DevNull)
 	if err != nil {
