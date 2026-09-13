@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Headless Foundation
 status: executing
-stopped_at: Completed 01-04-PLAN.md
-last_updated: "2026-09-12T18:54:52.716Z"
+stopped_at: Completed 01-05-PLAN.md
+last_updated: "2026-09-13T07:19:28.727Z"
 last_activity: 2026-09-12
 last_activity_desc: Phase 01 execution started
-state_head: d1ba94cdbb5ee7be0110823059d7118cf638dfa7
+state_head: ae721254eb7b453e9881dfd99f574e9ffd8e0ddb
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 5
-  completed_plans: 4
+  completed_plans: 5
   percent: 0
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-12)
 ## Current Position
 
 Phase: 01 (Headless Foundation) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-09-12 — Phase 01 execution started
 
@@ -62,6 +62,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 01 P02 | 14min | 3 tasks | 11 files |
 | Phase 01 P03 | 12min | 3 tasks | 8 files |
 | Phase 01 P04 | 9min | 3 tasks | 7 files |
+| Phase 01 P05 | 22min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -89,6 +90,10 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 01]: A failed runtime coverage extension is watcher death (errors.Join(ErrWatcherDeath, err)), never a silently narrowed watch set (D-12/T-04-03)
 - [Phase 01]: Chmod is stripped from the event bit set rather than dropping the whole event, so a Chmod|Write event no longer swallows a real change (WR-04)
 - [Phase 01]: Watch diagnostics are written to stderr before f.Run's opening envelope, so a degraded watch set is announced before a consumer can read the first stdout line as readiness
+- [Phase 01]: The common dir is resolved once in runFollow via git.CommonDir (rev-parse --git-common-dir + filepath.Abs); symlink canonicalisation is internal/watch's Roots.dirs() policy, because only the watch tier must decide whether two spellings name one directory
+- [Phase 01]: watch.Roots{GitDir, CommonDir}: every root is validated before anything is derived from it, so an unusable root is a typed *watch.Error naming it — there is no code path that narrows the watch set to the root that works (D-12)
+- [Phase 01]: Watch-set ref trees are asymmetric: <common>/refs and <common>/refs/heads are required, a distinct per-worktree root's ref trees are optional and silent, because git writes the worktree's refs into the common dir
+- [Phase 01]: Only the two declared roots are exempt from the forbidden-directory rule: <common>/worktrees/<name> is watched because it is a root, while a sibling worktree stays unwatched
 
 ### Pending Todos
 
@@ -111,6 +116,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-12T18:54:48.880Z
-Stopped at: Completed 01-04-PLAN.md
+Last session: 2026-09-13T07:19:28.711Z
+Stopped at: Completed 01-05-PLAN.md
 Resume file: None

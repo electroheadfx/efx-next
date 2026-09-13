@@ -55,7 +55,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. The deliverable is a single self-contained binary that runs with no runtime dependency beyond the system `git`.
   5. Hostile commit messages or branch names cannot inject terminal escapes, and after any run the repository shows no lock files, no writes, and no `.planning/` modification.
 
-**Plans**: 4/5 plans executed (3 executed; 2 gap-closure after `01-VERIFICATION.md`)
+**Plans**: 5/5 plans executed (3 executed; 2 gap-closure after `01-VERIFICATION.md`)
 Plans:
 
 **Wave 1**
@@ -76,7 +76,7 @@ Plans:
 
 **Gap closure continuation** *(blocked on 01-04)*
 
-- [ ] 01-05-PLAN.md — Linked-worktree common-dir coverage: two-root watch set (`--git-common-dir`), canonicalised roots, containment guard pinned, proven end-to-end (wave 2, tracer)
+- [x] 01-05-PLAN.md — Linked-worktree common-dir coverage: two-root watch set (`--git-common-dir`), canonicalised roots, containment guard pinned, proven end-to-end (wave 2, tracer)
 
 ### Phase 2: Live Log View
 
@@ -151,7 +151,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Headless Foundation | 4/5 | In Progress|  |
+| 1. Headless Foundation | 5/5 | In Progress|  |
 | 2. Live Log View | 0/TBD | Not started | - |
 | 3. GSD Parser (Headless) | 0/TBD | Not started | - |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |

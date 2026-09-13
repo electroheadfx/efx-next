@@ -221,3 +221,8 @@ None. Every path this plan added is wired: `CommonDir` is called from `runFollow
 ---
 *Phase: 01-headless-foundation*
 *Completed: 2026-09-13*
+
+## Self-Check: PASSED
+
+- All 9 changed files present on disk; all 3 task commits (`3b4f04c`, `b8ebca9`, `8c0df07`) and the SUMMARY commit (`ae72125`) found in `git log --all`.
+- Symbol anchors re-verified by grep: `TestCommonDirAbsolutisesTheRelativeAnswer` (1), the four Task 2 watch tests (4), `newWorktreeFollower` + `TestFollowerOverWorktreeEmitsOnSharedRefChange` (2).
