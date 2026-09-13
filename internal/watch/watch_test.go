@@ -995,6 +995,66 @@ func TestWatchDirReCoversRemovedNamespaceDirectory(t *testing.T) {
 	}
 }
 
+// TestWatchDirCoversDescendantsCreatedInTheSameBurst is the CR-02 regression
+// proof: `git branch hot/sub/one` creates refs/heads/hot, refs/heads/hot/sub
+// and the ref in one command, so when WatchDir is handed the directory the
+// Create event names, its child already exists and is registered by kqueue with
+// NOTE_DELETE|NOTE_RENAME only — write-invisible until it is Added explicitly.
+func TestWatchDirCoversDescendantsCreatedInTheSameBurst(t *testing.T) {
+	gitDir := initRepo(t)
+	w, err := New(Roots{GitDir: gitDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	hot := filepath.Join(gitDir, relRefsHeads, "hot")
+	sub := filepath.Join(hot, "sub")
+	writeFiles(t, sub, "one")
+
+	if err := w.WatchDir(hot); err != nil {
+		t.Fatalf("WatchDir(%s): %v", hot, err)
+	}
+	drainEvents(w)
+
+	// The falsifiable half: a write at the deeper level is observable only if
+	// the runtime walk covered the descendant directory too.
+	writeFiles(t, sub, "two")
+	if !waitEventFor(t, w, filepath.Join(sub, "two"), time.Second) {
+		t.Errorf("no event within 1s for a ref written at %s: "+
+			"the descendant of a namespace created in one burst was never covered", sub)
+	}
+}
+
+// TestNamespaceDescendantsRespectDepthBound pins the bound on the runtime walk:
+// an unbounded recursive Add would hand back the fd bomb maxNamespaceDepth
+// exists to prevent (T-04-02), and the truncation must match the build-time
+// walk's boundary exactly.
+func TestNamespaceDescendantsRespectDepthBound(t *testing.T) {
+	gitDir := initRepo(t)
+	deep := filepath.Join(gitDir, relRefsHeads, "a", "b", "c", "d", "e", "f", "g")
+	truncated := filepath.Join(deep, "h")
+	mkdirAll(t, truncated)
+
+	set, err := Build(Roots{GitDir: gitDir})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	got := set.NamespaceDescendants(filepath.Join(gitDir, relRefsHeads, "a"))
+	if !hasPath(got, deep) {
+		t.Errorf("NamespaceDescendants does not cover the depth-%d directory %s: %v", maxNamespaceDepth, deep, got)
+	}
+	if hasPath(got, truncated) {
+		t.Errorf("NamespaceDescendants walked past the %d-level bound to %s: %v", maxNamespaceDepth, truncated, got)
+	}
+	if !sort.StringsAreSorted(got) {
+		t.Errorf("NamespaceDescendants is not sorted: %v", got)
+	}
+}
+
 func TestWatchDirIsIdempotent(t *testing.T) {
 	gitDir := initRepo(t)
 	w, err := New(Roots{GitDir: gitDir})

@@ -286,6 +286,19 @@ func setPaths(set *Set) []string {
 	return out
 }
 
+// rootLiteralSet is rootLiterals for every root, as the lookup a walk uses to
+// leave the fixed paths Build registers out of its output while still
+// descending through them.
+func rootLiteralSet(roots Roots) map[string]struct{} {
+	skip := make(map[string]struct{})
+	for _, root := range roots.dirs() {
+		for _, p := range rootLiterals(root) {
+			skip[p] = struct{}{}
+		}
+	}
+	return skip
+}
+
 // rootLiterals are the fixed paths derived from one root: the root itself, its
 // ref entry points and its reflog tree. discoverNamespaces uses them to leave
 // the paths Build registers out of the namespace list while still descending
@@ -318,12 +331,7 @@ func rootLiterals(root string) []string {
 // unsafeWatchPath rejects are skipped without being descended.
 func discoverNamespaces(roots Roots) (dirs []string, diagnostics []string) {
 	rootsList := roots.dirs()
-	skip := make(map[string]struct{})
-	for _, root := range rootsList {
-		for _, p := range rootLiterals(root) {
-			skip[p] = struct{}{}
-		}
-	}
+	skip := rootLiteralSet(roots)
 	seen := make(map[string]struct{})
 	for _, root := range rootsList {
 		for _, ns := range namespaceRoots {
@@ -417,6 +425,56 @@ func (s *Set) NamespaceDir(p string) bool {
 		}
 	}
 	return false
+}
+
+// NamespaceDescendants returns every directory beneath p that may enter the
+// watch set, sorted: the runtime counterpart of discoverNamespaces.
+//
+// It exists because a namespace directory can be created together with its own
+// descendants in a single git command (`git branch hot/sub/one` creates
+// refs/heads/hot, refs/heads/hot/sub and the ref at once). The Create event
+// names only the outer directory, and kqueue registers it — and any child it
+// discovers — with NOTE_DELETE|NOTE_RENAME only, so a descendant stays
+// write-invisible until it is Added explicitly (CR-02).
+//
+// The walk applies the same guards as the build-time walk: the same
+// unsafeWatchPath filter, symlinks never followed, and the maxNamespaceDepth
+// bound, so the runtime path cannot become the fd bomb T-04-02 forbids.
+// Truncation at that bound is deliberately silent here: Build emits the
+// diagnostic before the stream opens, and a runtime Create event has no
+// diagnostic channel left.
+func (s *Set) NamespaceDescendants(p string) []string {
+	if s == nil || !s.NamespaceDir(p) {
+		return nil
+	}
+	depth, ok := namespaceRootDepth(s.Roots, p)
+	if !ok {
+		return nil
+	}
+	var ignored []string
+	dirs := walkNamespaces(s.Roots, p, depth, rootLiteralSet(s.Roots), &ignored)
+	sort.Strings(dirs)
+	return dirs
+}
+
+// namespaceRootDepth returns p's depth below its namespace root — refs/heads is
+// depth 1, refs/heads/feature depth 2 — and false when no watched root holds p
+// beneath the refs or logs trees. Starting the runtime descent at this depth is
+// what makes it and discoverNamespaces count maxNamespaceDepth identically.
+func namespaceRootDepth(roots Roots, p string) (int, bool) {
+	for _, root := range roots.dirs() {
+		rel, err := filepath.Rel(root, p)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		first, _, _ := strings.Cut(rel, string(filepath.Separator))
+		for _, ns := range namespaceRoots {
+			if first == ns {
+				return strings.Count(rel, string(filepath.Separator)), true
+			}
+		}
+	}
+	return 0, false
 }
 
 // unsafeWatchPath reports why p may not enter the watch set, or "" when it is

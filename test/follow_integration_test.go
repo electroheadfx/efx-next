@@ -230,6 +230,75 @@ func TestFollowNestedRefNamespacesRefresh(t *testing.T) {
 	})
 }
 
+// TestFollowNamespaceCreatedWithItsChildrenRefresh is the CR-02 regression
+// proof: a namespace directory created together with its own children in one
+// git command is covered only one level deep unless the runtime path walks the
+// subtree, so every later write below that level is invisible for the rest of
+// the session.
+func TestFollowNamespaceCreatedWithItsChildrenRefresh(t *testing.T) {
+	t.Run("branch-namespace", func(t *testing.T) {
+		repo := newTempRepo(t)
+		c := startChild(t, repo, "log", "--follow", "--json")
+		nextEnvelope(t, c) // readiness: registration is done
+
+		// One command creates refs/heads/hot, refs/heads/hot/sub and the ref:
+		// the Create event names only the first level.
+		gitAt(t, repo, "branch", "hot/sub/one")
+		first := nextEnvelope(t, c)
+		if !refsContain(t, first, "hot/sub/one") {
+			t.Errorf("the refresh after `git branch hot/sub/one` does not carry hot/sub/one: %v", first["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		// The falsifiable half: these writes are observable only if the
+		// descendant directory was added too.
+		gitAt(t, repo, "branch", "hot/sub/two")
+		second := nextEnvelope(t, c)
+		if !refsContain(t, second, "hot/sub/two") {
+			t.Errorf("the refresh after `git branch hot/sub/two` does not carry hot/sub/two: "+
+				"the namespace's descendant was never covered: %v", second["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "branch", "hot/sub/three")
+		third := nextEnvelope(t, c)
+		if !refsContain(t, third, "hot/sub/three") {
+			t.Errorf("the refresh after `git branch hot/sub/three` does not carry hot/sub/three: %v", third["commits"])
+		}
+	})
+
+	t.Run("remote-tracking-namespace", func(t *testing.T) {
+		repo := newTempRepo(t)
+		sha := strings.TrimSpace(gitAt(t, repo, "rev-parse", "HEAD"))
+		c := startChild(t, repo, "log", "--follow", "--json")
+		nextEnvelope(t, c)
+
+		// A fetch writes refs/remotes/origin and its refs together. When
+		// refs/remotes/origin predates the follower the build-time walk covers
+		// it (which is why the suite passed); this is the first-fetch shape.
+		gitAt(t, repo, "update-ref", "refs/remotes/origin/main", sha)
+		first := nextEnvelope(t, c)
+		if !refsContain(t, first, "origin/main") {
+			t.Errorf("the refresh after creating refs/remotes/origin/main does not carry origin/main: %v", first["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "update-ref", "refs/remotes/origin/dev", sha)
+		second := nextEnvelope(t, c)
+		if !refsContain(t, second, "origin/dev") {
+			t.Errorf("the refresh after creating refs/remotes/origin/dev does not carry origin/dev: "+
+				"the remote-tracking namespace was never covered: %v", second["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "update-ref", "refs/remotes/origin/next", sha)
+		third := nextEnvelope(t, c)
+		if !refsContain(t, third, "origin/next") {
+			t.Errorf("the refresh after creating refs/remotes/origin/next does not carry origin/next: %v", third["commits"])
+		}
+	})
+}
+
 // TestFollowLinkedWorktreeCoversCommonRefs is the truth-#5 gap-closure proof:
 // inside a linked worktree `git.Discover` resolves
 // <main>/.git/worktrees/<name> — whose refs/ is EMPTY — while every branch and

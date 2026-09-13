@@ -153,6 +153,12 @@ func (w *Watcher) WatchList() []string {
 // only way to upgrade a delete/rename-only registration to a write
 // registration.
 //
+// The subtree is covered, not just the named directory: a namespace created
+// together with its descendants in one git command leaves every descendant
+// write-invisible when only the named directory is added (CR-02), and the walk
+// that closes it reuses the build-time depth bound so the runtime path cannot
+// become the fd bomb maxNamespaceDepth exists to prevent.
+//
 // A refusal is loud: a path that is not a directory under the ref or log trees
 // returns a typed error rather than being ignored. A path that is already gone
 // returns nil — the Create event raced the directory's own removal, and there
@@ -164,7 +170,15 @@ func (w *Watcher) WatchDir(path string) error {
 		}
 		return &Error{Op: "watchdir", Path: path, Err: errors.New("not a directory under the ref or log trees")}
 	}
-	return w.addNamespaceDir(path)
+	if err := w.addNamespaceDir(path); err != nil {
+		return err
+	}
+	for _, child := range w.set.NamespaceDescendants(path) {
+		if err := w.addNamespaceDir(child); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addNamespaceDir registers one namespace directory explicitly. It is the
