@@ -312,3 +312,135 @@ func TestParseWindowDropsMalformedRows(t *testing.T) {
 		t.Fatalf("a malformed row produced %d commits, want 0", len(win.Commits))
 	}
 }
+
+// TestGraphPrefixWideOctopus pins the widened drawing alphabet: git's --graph
+// renderer draws `-` and `.` lanes on wide octopus rows, and a prefix rejected
+// by the validator is discarded to "" — which silently shortens the pinned
+// gutter and breaks its constant-width contract.
+func TestGraphPrefixWideOctopus(t *testing.T) {
+	fields := defaultFields()
+	fields[4] = "merge topic, second and third"
+
+	cases := []struct {
+		name   string
+		prefix string
+	}{
+		{"a row drawing a dash lane", "*---.  "},
+		{"a row drawing dot lanes", "*.-.   "},
+		{"a wide row mixing every drawing rune", "|\\ .-  "},
+		{"a lone dash and dot", "-. "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			win := ParseWindow([]string{commitLine(tc.prefix, fields)}, testToken)
+			if len(win.Commits) != 1 {
+				t.Fatalf("ParseWindow returned %d commits, want 1", len(win.Commits))
+			}
+			if got := win.Commits[0].GraphPrefix; got != tc.prefix {
+				t.Errorf("GraphPrefix = %q, want %q verbatim: a discarded prefix shortens the pinned gutter", got, tc.prefix)
+			}
+		})
+	}
+
+	// The assertion still fails closed: text outside the drawing alphabet is
+	// never rendered as if it were graph.
+	control := defaultFields()
+	control[4] = "third"
+	win := ParseWindow([]string{commitLine("wide ", control)}, testToken)
+	if len(win.Commits) != 1 {
+		t.Fatalf("ParseWindow returned %d commits, want 1", len(win.Commits))
+	}
+	if got := win.Commits[0].GraphPrefix; got != "" {
+		t.Errorf("a non-alphabet prefix was kept as graph: %q", got)
+	}
+	if got := win.Commits[0].Subject; got != "third" {
+		t.Errorf("the commit's data was lost when its prefix was rejected: subject = %q", got)
+	}
+}
+
+// TestParseWindowSubjectFieldSep covers the surplus-field rejoin: the subject
+// is the only free-form field in the middle of the row, so a separator inside
+// it must be absorbed there rather than shifting the fields that follow.
+//
+// The model field is asserted after Sanitize (the parse boundary), which drops
+// the C0 separator itself; the proof that the rejoin happened is that every
+// neighbouring field still holds its own value.
+func TestParseWindowSubjectFieldSep(t *testing.T) {
+	fields := defaultFields()
+	fields[4] = "before" + fieldSep + "after"
+	fields[5] = "Real Author"
+	fields[6] = "real@example.com"
+
+	win := ParseWindow([]string{commitLine("* ", fields)}, testToken)
+	if len(win.Commits) != 1 {
+		t.Fatalf("ParseWindow returned %d commits, want 1", len(win.Commits))
+	}
+	c := win.Commits[0]
+	assertInert(t, "subject with field separator", c.Subject)
+	if c.Subject != "beforeafter" {
+		t.Errorf("subject = %q, want %q: the surplus must be rejoined into the subject field", c.Subject, "beforeafter")
+	}
+	if c.AuthorName != "Real Author" {
+		t.Errorf("author name = %q, want %q (fields after the subject were misaligned)", c.AuthorName, "Real Author")
+	}
+	if c.AuthorEmail != "real@example.com" {
+		t.Errorf("author email = %q, want %q", c.AuthorEmail, "real@example.com")
+	}
+	if c.AuthorDate != fields[7] {
+		t.Errorf("author date = %q, want %q", c.AuthorDate, fields[7])
+	}
+	if c.CommitterDate != fields[8] {
+		t.Errorf("committer date = %q, want %q", c.CommitterDate, fields[8])
+	}
+	if c.Hash != fields[0] || c.ShortHash != fields[1] {
+		t.Errorf("the leading fields shifted: hash = %q, short = %q", c.Hash, c.ShortHash)
+	}
+}
+
+// TestParseWindowFieldCounts pins the end-anchored rejoin across the field
+// counts a separator-bearing subject can produce: exactly nine parses, ten and
+// eleven rejoin with the four trailing fields intact, and fewer than nine is
+// dropped.
+func TestParseWindowFieldCounts(t *testing.T) {
+	cases := []struct {
+		name        string
+		subject     string
+		wantSubject string
+		wantCommits int
+	}{
+		{"exactly nine fields parses unchanged", "plain subject", "plain subject", 1},
+		{"ten fields rejoin into the subject", "one" + fieldSep + "two", "onetwo", 1},
+		{"eleven fields rejoin into the subject", "one" + fieldSep + "two" + fieldSep + "three", "onetwothree", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := defaultFields()
+			fields[4] = tc.subject
+			win := ParseWindow([]string{commitLine("* ", fields)}, testToken)
+			if len(win.Commits) != tc.wantCommits {
+				t.Fatalf("ParseWindow returned %d commits, want %d", len(win.Commits), tc.wantCommits)
+			}
+			c := win.Commits[0]
+			if c.Subject != tc.wantSubject {
+				t.Errorf("subject = %q, want %q", c.Subject, tc.wantSubject)
+			}
+			// The four trailing fields are anchored from the END: each must
+			// still hold its own value whatever the subject carried.
+			if c.AuthorName != fields[5] || c.AuthorEmail != fields[6] {
+				t.Errorf("author fields shifted: name = %q, email = %q", c.AuthorName, c.AuthorEmail)
+			}
+			if c.AuthorDate != fields[7] || c.CommitterDate != fields[8] {
+				t.Errorf("date fields shifted: author = %q, committer = %q", c.AuthorDate, c.CommitterDate)
+			}
+		})
+	}
+
+	t.Run("fewer than nine fields is dropped", func(t *testing.T) {
+		fields := defaultFields()
+		fields[4] = "short"
+		line := "* " + testToken + strings.Join(fields[:8], fieldSep)
+		if win := ParseWindow([]string{line}, testToken); len(win.Commits) != 0 {
+			t.Fatalf("an eight-field row produced %d commits, want 0", len(win.Commits))
+		}
+	})
+}
