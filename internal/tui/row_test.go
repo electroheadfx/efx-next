@@ -56,7 +56,7 @@ func TestBuildRows(t *testing.T) {
 	plain := render.Profile{}
 
 	t.Run("one row per commit plus one per raccord", func(t *testing.T) {
-		rs := buildRows(raccordWindow(), plain, raccordLabels)
+		rs := buildRows(raccordWindow(), plain, raccordLabels, tierFull)
 		if got, want := len(rs.rows), 5; got != want {
 			t.Fatalf("row count = %d, want %d", got, want)
 		}
@@ -72,49 +72,64 @@ func TestBuildRows(t *testing.T) {
 		}
 	})
 
-	t.Run("commit rows carry the assembled text", func(t *testing.T) {
-		rs := buildRows(raccordWindow(), plain, raccordLabels)
+	t.Run("commit rows carry the assembled line", func(t *testing.T) {
+		rs := buildRows(raccordWindow(), plain, raccordLabels, tierFull)
 		want := "*   aaa1111 - (2 hours ago) merge: wire the follower into the event loop - Laurent Marques"
-		if got := rs.rows[0].text; got != want {
-			t.Fatalf("row 0 text = %q, want %q", got, want)
+		if got := rs.rows[0].line(); got != want {
+			t.Fatalf("row 0 line = %q, want %q", got, want)
 		}
-		if got, want := rs.rows[4].text, "* ccc3333 - (1 month ago) chore: initial commit - Laurent Marques"; got != want {
-			t.Fatalf("row 4 text = %q, want %q", got, want)
+		if got, want := rs.rows[4].line(), "* ccc3333 - (1 month ago) chore: initial commit - Laurent Marques"; got != want {
+			t.Fatalf("row 4 line = %q, want %q", got, want)
+		}
+		// The split: the graph prefix is pinned, the rest is the pannable body.
+		if got, want := rs.rows[0].graph, "*   "; got != want {
+			t.Fatalf("row 0 graph = %q, want %q", got, want)
+		}
+		if got, want := rs.rows[0].text, "aaa1111 - (2 hours ago) merge: wire the follower into the event loop - Laurent Marques"; got != want {
+			t.Fatalf("row 0 text = %q, want %q", got, want)
 		}
 	})
 
-	t.Run("raccord rows render the continuation line verbatim", func(t *testing.T) {
-		rs := buildRows(raccordWindow(), plain, raccordLabels)
-		if got, want := rs.rows[2].text, "|\\"; got != want {
-			t.Fatalf("raccord row = %q, want %q", got, want)
+	t.Run("raccord rows render the continuation line in the pinned graph", func(t *testing.T) {
+		rs := buildRows(raccordWindow(), plain, raccordLabels, tierFull)
+		if got, want := rs.rows[2].graph, "|\\"; got != want {
+			t.Fatalf("raccord row graph = %q, want %q", got, want)
 		}
-		if got, want := rs.rows[3].text, "| * "; got != want {
-			t.Fatalf("raccord row = %q, want %q", got, want)
+		if got, want := rs.rows[3].graph, "| * "; got != want {
+			t.Fatalf("raccord row graph = %q, want %q", got, want)
+		}
+		// The lane drawing is entirely in the gutter: a raccord row has no
+		// pannable half, which is what keeps lane continuity vertical.
+		if got := rs.rows[2].text; got != "" {
+			t.Fatalf("raccord row text = %q, want empty", got)
+		}
+		if got := rs.rows[3].text; got != "" {
+			t.Fatalf("raccord row text = %q, want empty", got)
 		}
 	})
 
 	t.Run("refs are rendered when present", func(t *testing.T) {
 		win := raccordWindow()
 		win.Commits[0].Refs = []string{"HEAD -> main", "origin/main"}
-		rs := buildRows(win, plain, raccordLabels)
+		rs := buildRows(win, plain, raccordLabels, tierFull)
 		if !strings.Contains(rs.rows[0].text, " (HEAD -> main, origin/main)") {
 			t.Fatalf("refs missing from the commit row: %q", rs.rows[0].text)
 		}
 		// A commit without refs carries no decoration suffix at all.
-		if strings.Contains(rs.rows[4].text, "()") {
-			t.Fatalf("an undecorated commit rendered an empty refs suffix: %q", rs.rows[4].text)
+		if strings.Contains(rs.rows[4].line(), "()") {
+			t.Fatalf("an undecorated commit rendered an empty refs suffix: %q", rs.rows[4].line())
 		}
 	})
 
 	t.Run("an unparseable label renders (?)", func(t *testing.T) {
-		rs := buildRows(raccordWindow(), plain, []string{"", "1 day ago", "1 month ago"})
+		rs := buildRows(raccordWindow(), plain, []string{"", "1 day ago", "1 month ago"}, tierFull)
 		if !strings.Contains(rs.rows[0].text, "(?)") {
 			t.Fatalf("a missing label must render (?) and never (): %q", rs.rows[0].text)
 		}
 	})
 
 	t.Run("fewer labels than commits is not a panic", func(t *testing.T) {
-		rs := buildRows(raccordWindow(), plain, nil)
+		rs := buildRows(raccordWindow(), plain, nil, tierFull)
 		if !strings.Contains(rs.rows[0].text, "(?)") {
 			t.Fatalf("a label-less build must render (?): %q", rs.rows[0].text)
 		}
@@ -123,7 +138,7 @@ func TestBuildRows(t *testing.T) {
 	t.Run("a leading commit with raccords is still the first row", func(t *testing.T) {
 		win := raccordWindow()
 		win.Commits[0].Raccord = []string{"|\\", "|/", "| "}
-		rs := buildRows(win, plain, raccordLabels)
+		rs := buildRows(win, plain, raccordLabels, tierFull)
 		if rs.rows[0].kind != rowCommit {
 			t.Fatalf("row 0 kind = %d, want rowCommit", rs.rows[0].kind)
 		}
@@ -135,7 +150,7 @@ func TestBuildRows(t *testing.T) {
 	t.Run("a trailing commit with raccords makes rows exceed commits", func(t *testing.T) {
 		win := raccordWindow()
 		win.Commits[2].Raccord = []string{"|/"}
-		rs := buildRows(win, plain, raccordLabels)
+		rs := buildRows(win, plain, raccordLabels, tierFull)
 		if rs.commits() != 3 {
 			t.Fatalf("commits() = %d, want 3", rs.commits())
 		}
@@ -145,7 +160,7 @@ func TestBuildRows(t *testing.T) {
 	})
 
 	t.Run("an empty window has no rows", func(t *testing.T) {
-		rs := buildRows(log.Window{Commits: []log.Commit{}}, plain, nil)
+		rs := buildRows(log.Window{Commits: []log.Commit{}}, plain, nil, tierFull)
 		if got := len(rs.rows); got != 0 {
 			t.Fatalf("row count = %d, want 0", got)
 		}
@@ -176,10 +191,13 @@ func TestBuildRows(t *testing.T) {
 		if len(parsed.Commits) != 1 {
 			t.Fatalf("ParseWindow produced %d commits, want 1", len(parsed.Commits))
 		}
-		rs := buildRows(parsed, plain, []string{"1 hour ago"})
-		for _, r := range rs.rows[0].text {
+		rs := buildRows(parsed, plain, []string{"1 hour ago"}, tierFull)
+		// Both halves are asserted: the graph prefix reaches the gutter verbatim
+		// (T-02-17) and the pannable text is reconstructed from the sanitized
+		// model, so no control rune may reach either.
+		for _, r := range rs.rows[0].line() {
 			if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-				t.Fatalf("control rune %#U survived into the rendered row: %q", r, rs.rows[0].text)
+				t.Fatalf("control rune %#U survived into the rendered row: %q", r, rs.rows[0].line())
 			}
 		}
 		if !strings.Contains(rs.rows[0].text, "evil [31mred[0m bell nel 31m end") {
@@ -188,16 +206,103 @@ func TestBuildRows(t *testing.T) {
 	})
 
 	t.Run("styling follows the profile", func(t *testing.T) {
-		flat := buildRows(raccordWindow(), plain, raccordLabels)
-		if strings.ContainsRune(flat.rows[0].text, '\x1b') {
-			t.Fatalf("colour is disabled but the row carries an ESC byte: %q", flat.rows[0].text)
+		flat := buildRows(raccordWindow(), plain, raccordLabels, tierFull)
+		if strings.ContainsRune(flat.rows[0].line(), '\x1b') {
+			t.Fatalf("colour is disabled but the row carries an ESC byte: %q", flat.rows[0].line())
 		}
-		coloured := buildRows(raccordWindow(), render.Profile{Enabled: true}, raccordLabels)
-		if got := stripSGR(coloured.rows[0].text); got != flat.rows[0].text {
-			t.Fatalf("stripping SGR changed the logical content:\n got %q\nwant %q", got, flat.rows[0].text)
+		coloured := buildRows(raccordWindow(), render.Profile{Enabled: true}, raccordLabels, tierFull)
+		if got := stripSGR(coloured.rows[0].line()); got != flat.rows[0].line() {
+			t.Fatalf("stripping SGR changed the logical content:\n got %q\nwant %q", got, flat.rows[0].line())
 		}
-		if !strings.ContainsRune(coloured.rows[2].text, '\x1b') {
-			t.Fatalf("a raccord row must carry the dim style when colour is on: %q", coloured.rows[2].text)
+		if !strings.ContainsRune(coloured.rows[2].graph, '\x1b') {
+			t.Fatalf("a raccord row must carry the dim style when colour is on: %q", coloured.rows[2].graph)
+		}
+		// The commit's graph prefix is git's own lane drawing, never styled: the
+		// pinned half must be identical in both profiles.
+		if flat.rows[0].graph != coloured.rows[0].graph {
+			t.Fatalf("the graph prefix was styled: %q vs %q", flat.rows[0].graph, coloured.rows[0].graph)
+		}
+	})
+}
+
+// TestTierRows pins the narrow-pane tier ladder's row half (LOG-07): the compact
+// tier is produced by construction — the builder emits the short hash and the
+// subject and never the label, the author or the refs — rather than by cutting a
+// full row, which could not work because the label sits between the hash and the
+// subject in the reading order. The pinned graph is identical in both tiers, so
+// switching tiers cannot shift the lane drawing.
+func TestTierRows(t *testing.T) {
+	plain := render.Profile{}
+	full := buildRows(raccordWindow(), plain, raccordLabels, tierFull)
+	compact := buildRows(raccordWindow(), plain, raccordLabels, tierCompact)
+
+	t.Run("both tiers build one row per commit plus one per raccord", func(t *testing.T) {
+		if len(compact.rows) != len(full.rows) {
+			t.Fatalf("compact built %d rows, full built %d", len(compact.rows), len(full.rows))
+		}
+		if got, want := len(compact.rows), 5; got != want {
+			t.Fatalf("compact row count = %d, want %d", got, want)
+		}
+		if compact.commits() != full.commits() {
+			t.Fatalf("compact commits() = %d, full = %d", compact.commits(), full.commits())
+		}
+	})
+
+	t.Run("a compact row is the short hash and the subject only", func(t *testing.T) {
+		got := compact.rows[0].text
+		if want := "aaa1111 merge: wire the follower into the event loop"; got != want {
+			t.Fatalf("compact row 0 text = %q, want %q", got, want)
+		}
+		for _, absent := range []string{"(", ")", "Laurent Marques", "ago"} {
+			if strings.Contains(got, absent) {
+				t.Fatalf("the compact tier kept %q: %q", absent, got)
+			}
+		}
+	})
+
+	t.Run("a full row carries the label, the author and the refs", func(t *testing.T) {
+		got := full.rows[0].text
+		for _, present := range []string{"(2 hours ago)", "Laurent Marques"} {
+			if !strings.Contains(got, present) {
+				t.Fatalf("the full tier dropped %q: %q", present, got)
+			}
+		}
+		win := raccordWindow()
+		win.Commits[0].Refs = []string{"HEAD -> main"}
+		rs := buildRows(win, plain, raccordLabels, tierFull)
+		if !strings.Contains(rs.rows[0].text, " (HEAD -> main)") {
+			t.Fatalf("the full tier dropped the refs: %q", rs.rows[0].text)
+		}
+	})
+
+	t.Run("the compact tier drops the refs too", func(t *testing.T) {
+		win := raccordWindow()
+		win.Commits[0].Refs = []string{"HEAD -> main"}
+		rs := buildRows(win, plain, raccordLabels, tierCompact)
+		if strings.Contains(rs.rows[0].text, "HEAD -> main") {
+			t.Fatalf("the compact tier kept the refs: %q", rs.rows[0].text)
+		}
+	})
+
+	t.Run("the graph is identical in both tiers", func(t *testing.T) {
+		for j := range full.rows {
+			if full.rows[j].graph != compact.rows[j].graph {
+				t.Fatalf("row %d graph differs between tiers: %q vs %q", j, full.rows[j].graph, compact.rows[j].graph)
+			}
+			if full.rows[j].kind != compact.rows[j].kind {
+				t.Fatalf("row %d kind differs between tiers: %d vs %d", j, full.rows[j].kind, compact.rows[j].kind)
+			}
+		}
+	})
+
+	t.Run("a compact row still starts with its short hash", func(t *testing.T) {
+		for i, r := range compact.rows {
+			if r.kind != rowCommit {
+				continue
+			}
+			if !strings.HasPrefix(r.text, raccordWindow().Commits[i].ShortHash) {
+				t.Fatalf("compact row %d does not start with its short hash: %q", r.commitIdx, r.text)
+			}
 		}
 	})
 }
@@ -205,7 +310,7 @@ func TestBuildRows(t *testing.T) {
 // TestRowMapping pins the two index spaces: both directions agree, and every
 // raccord row reports no commit.
 func TestRowMapping(t *testing.T) {
-	rs := buildRows(raccordWindow(), render.Profile{}, raccordLabels)
+	rs := buildRows(raccordWindow(), render.Profile{}, raccordLabels, tierFull)
 
 	t.Run("rowForCommit", func(t *testing.T) {
 		cases := []struct {
@@ -257,7 +362,7 @@ func TestRowMapping(t *testing.T) {
 	})
 
 	t.Run("mapping is total on an empty set", func(t *testing.T) {
-		empty := buildRows(log.Window{Commits: []log.Commit{}}, render.Profile{}, nil)
+		empty := buildRows(log.Window{Commits: []log.Commit{}}, render.Profile{}, nil, tierFull)
 		if got := empty.rowForCommit(0); got != -1 {
 			t.Fatalf("rowForCommit(0) on an empty set = %d, want -1", got)
 		}
@@ -270,7 +375,7 @@ func TestRowMapping(t *testing.T) {
 // TestMoveCursor is LOG-04's core assertion: one step crosses any number of
 // raccord rows, and the result is always a valid commit index.
 func TestMoveCursor(t *testing.T) {
-	rs := buildRows(raccordWindow(), render.Profile{}, raccordLabels)
+	rs := buildRows(raccordWindow(), render.Profile{}, raccordLabels, tierFull)
 	n := rs.commits()
 
 	t.Run("one step down crosses two raccord rows", func(t *testing.T) {
@@ -314,7 +419,7 @@ func TestMoveCursor(t *testing.T) {
 	})
 
 	t.Run("an empty set stays at zero", func(t *testing.T) {
-		empty := buildRows(log.Window{Commits: []log.Commit{}}, render.Profile{}, nil)
+		empty := buildRows(log.Window{Commits: []log.Commit{}}, render.Profile{}, nil, tierFull)
 		for _, delta := range []int{-1, 0, 1, 10} {
 			if got := empty.moveCursor(0, delta, empty.commits()); got != 0 {
 				t.Fatalf("moveCursor(0, %d, 0) = %d, want 0", delta, got)
@@ -344,7 +449,7 @@ func TestMoveCursor(t *testing.T) {
 // TestPageSize pins the commit-aware page: the band counts commit rows only, so
 // three raccord rows on screen do not shorten a page.
 func TestPageSize(t *testing.T) {
-	rs := buildRows(raccordWindow(), render.Profile{}, raccordLabels)
+	rs := buildRows(raccordWindow(), render.Profile{}, raccordLabels, tierFull)
 
 	cases := []struct {
 		name        string
@@ -372,7 +477,7 @@ func TestPageSize(t *testing.T) {
 // TestRowSetEmpty pins the zero values: an empty window yields empty non-nil
 // slices and no accessor panics (Slice's defensive house style).
 func TestRowSetEmpty(t *testing.T) {
-	rs := buildRows(log.Window{Commits: []log.Commit{}}, render.Profile{}, nil)
+	rs := buildRows(log.Window{Commits: []log.Commit{}}, render.Profile{}, nil, tierFull)
 
 	if rs.rows == nil {
 		t.Fatal("rows is nil; it must be a non-nil empty slice")
