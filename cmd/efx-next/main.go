@@ -191,7 +191,21 @@ func runFollow(ctx context.Context, gitDir string, opts follow.Options, profile 
 		emit = func(win log.Window) error { return repaint(os.Stdout, win, profile) }
 	}
 
-	f, err := follow.New(watch.Roots{GitDir: gitDir}, opts, emit)
+	// The second root is resolved HERE and nowhere else: --follow is the only
+	// mode that watches anything, so a one-shot `log` invocation must not pay
+	// for a second git fork (runLog never calls this), and it is resolved after
+	// the terminal guard so a rejected invocation spends no fork either.
+	//
+	// An unresolvable common dir is a loud failure, never a fall back to the
+	// git dir alone: a permanently narrower watch set is the stale-silently
+	// failure mode D-12 forbids (T-05-03).
+	commonDir, err := git.CommonDir(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+
+	f, err := follow.New(watch.Roots{GitDir: gitDir, CommonDir: commonDir}, opts, emit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
 		return exitFailure

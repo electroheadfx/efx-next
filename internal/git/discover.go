@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -30,6 +31,44 @@ func Discover(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("git rev-parse --absolute-git-dir: %w: %s", err, strings.TrimSpace(string(stderr)))
 	}
 	return strings.TrimSpace(string(stdout)), nil
+}
+
+// CommonDir returns the absolute path of the shared git directory that holds
+// the repository's refs, via `git rev-parse --git-common-dir`.
+//
+// The git binary is again the authority: `--git-common-dir` honours GIT_DIR and
+// GIT_COMMON_DIR exactly as `--absolute-git-dir` does (T-05-05). In an ordinary
+// checkout it names the same directory Discover returns; inside a linked
+// worktree Discover answers <main>/.git/worktrees/<name> — whose refs/ is empty
+// — while this answers the ancestor <main>/.git, which is where every branch
+// and tag the worktree creates is actually written. Watching only the first
+// root is the silent stall LOG-02 forbids.
+//
+// Absolutisation: git prints a path RELATIVE to the process working directory
+// (".git" at the repository root, "../.git" in a subdirectory) in an ordinary
+// checkout, and an absolute one in a linked worktree, so filepath.Abs is the
+// correct and sufficient normalisation. --path-format=absolute is deliberately
+// NOT used: it would add a git >= 2.31 precondition for no benefit here.
+//
+// This function does NOT resolve symlinks. On macOS `--absolute-git-dir`
+// returns the realpath (/private/var/...) while the absolutised answer here
+// keeps the spelling it was given (/var/...); canonicalising the two into one
+// identity is internal/watch's policy, because only the watch tier must decide
+// whether two spellings name one directory.
+func CommonDir(ctx context.Context) (string, error) {
+	stdout, stderr, err := runGit(ctx, "rev-parse", "--git-common-dir")
+	if err != nil {
+		if isExitCode(err, 128) && strings.Contains(string(stderr), "not a git repository") {
+			return "", ErrNotARepo
+		}
+		return "", fmt.Errorf("git rev-parse --git-common-dir: %w: %s", err, strings.TrimSpace(string(stderr)))
+	}
+	raw := strings.TrimSpace(string(stdout))
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse --git-common-dir: absolutise %q: %w", raw, err)
+	}
+	return filepath.Clean(abs), nil
 }
 
 // HeadSHA returns the SHA of the commit HEAD resolves to, in the repository

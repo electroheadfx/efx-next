@@ -140,60 +140,119 @@ type Set struct {
 	ProjectedDescriptors int
 }
 
-// Build constructs the watch set for one git directory.
+// Build constructs the watch set for a repository's roots.
 //
-// Every path is `<gitDir>` plus a fixed literal. The justification for each
-// entry, written down because an unjustified watch is a leaked descriptor:
+// Every path is a root plus a fixed literal. The justification for each entry,
+// written down because an unjustified watch is a leaked descriptor:
 //
-//   - `<gitDir>` — fires a Write on every commit (index churn, COMMIT_EDITMSG),
-//     on every checkout (HEAD.lock created, written and renamed away) and on
-//     every `git gc` (gc.pid.lock, packed-refs.lock, packed-refs).
-//   - `<gitDir>/refs` — catches the creation and removal of whole ref
+//   - `<root>` — for the SHARED root this fires a Write on every commit (ref
+//     churn, packed-refs.lock) and on every `git gc`; for the per-worktree root
+//     it fires on index churn, COMMIT_EDITMSG, HEAD.lock and logs/HEAD.
+//   - `<shared>/refs` — catches the creation and removal of whole ref
 //     namespaces; required and cheap.
-//   - `<gitDir>/refs/heads` — fires on every commit and on branch creation.
-//   - `<gitDir>/refs/tags` — required for `git tag`, which produced literally
+//   - `<shared>/refs/heads` — fires on every commit and on branch creation.
+//     This is the entry that makes a worktree branch observable at all: the
+//     worktree's own git dir has no refs/heads, so the shared root is the only
+//     place the ref appears.
+//   - `<root>/refs/tags` — required for `git tag`, which produced literally
 //     zero events without it (D-03's `--all` scope depends on this).
-//   - `<gitDir>/refs/remotes` — same argument for remote-tracking refs, which
+//   - `<root>/refs/remotes` — same argument for remote-tracking refs, which
 //     `--all` also covers. The directory itself only reveals the creation of a
 //     remote namespace; the namespace directory itself is covered by the
 //     discovered Namespaces list, because kqueue never enumerates a directory
 //     it discovers inside another watch.
-//   - `<gitDir>/logs` — reflog writes; redundant with refs/heads, cheap.
+//   - `<root>/logs` — reflog writes; redundant with refs/heads, cheap.
+//
+// The two roots are NOT symmetric, and the asymmetry is the whole point. The
+// shared root holds the refs, so its ref trees are asserted exactly as they
+// always were. A distinct per-worktree root holds no refs by construction: git
+// writes the worktree's refs into the common dir, so `<wt>/refs/heads` never
+// exists, and its absence is a normal layout rather than an exotic ref backend.
+// Its ref trees are therefore Optional and skipped silently — announcing them
+// would print a diagnostic on every worktree run for a condition the product
+// cannot fix (T-05-04).
 func Build(roots Roots) (*Set, error) {
 	if strings.TrimSpace(roots.GitDir) == "" {
 		return nil, &Error{Op: "build", Path: roots.GitDir, Err: fmt.Errorf("empty git directory")}
 	}
-	abs := canonicalRoot(roots.GitDir)
-	info, err := os.Stat(abs)
-	if err != nil {
-		return nil, &Error{Op: "build", Path: abs, Err: err}
+	gitDir := canonicalRoot(roots.GitDir)
+	commonDir := canonicalRoot(roots.CommonDir)
+	if commonDir == "" {
+		// An empty CommonDir is the documented single-root spelling: the git dir
+		// is its own common dir, which is the ordinary-checkout layout.
+		commonDir = gitDir
 	}
-	if !info.IsDir() {
-		return nil, &Error{Op: "build", Path: abs, Err: fmt.Errorf("not a directory")}
-	}
+	dirs := roots.dirs()
 
-	set := &Set{Roots: Roots{GitDir: abs}, Required: []string{abs}}
-
-	// The required ref directories are asserted, not assumed. A missing one is
-	// reported and dropped from Required rather than failing startup: a crash
-	// on an exotic ref backend would be a worse failure mode than a diagnostic,
-	// and a directory that does not exist cannot be registered anyway.
-	for _, p := range []string{
-		filepath.Join(abs, "refs"),
-		filepath.Join(abs, "refs", "heads"),
-	} {
-		if !isDir(p) {
-			set.Diagnostics = append(set.Diagnostics,
-				fmt.Sprintf("required watch directory %s is absent; its parent is watched instead (exotic ref backend?)", p))
-			continue
+	// Validate EVERY root, before anything is derived from it. A root that is
+	// absent or is not a directory is a loud typed error naming it — never a
+	// silent fall back to the root that happens to work, because a permanently
+	// narrower watch set is precisely the stale-silently failure mode D-12
+	// forbids (T-05-03).
+	for _, r := range dirs {
+		info, err := os.Stat(r)
+		if err != nil {
+			return nil, &Error{Op: "build", Path: r, Err: err}
 		}
+		if !info.IsDir() {
+			return nil, &Error{Op: "build", Path: r, Err: fmt.Errorf("not a directory")}
+		}
+	}
+
+	set := &Set{Roots: Roots{GitDir: gitDir}}
+	if commonDir != gitDir {
+		set.Roots.CommonDir = commonDir
+	}
+
+	// The union is deduped as it is built: a root that passed validation twice
+	// (one directory reached by two spellings the caller failed to canonicalise
+	// identically) must still cost exactly one registration, or kqueue takes two
+	// descriptors for it and fires every event twice.
+	requiredSeen := make(map[string]struct{}, len(dirs)+2)
+	optionalSeen := make(map[string]struct{}, 3*len(dirs))
+	addRequired := func(p string) {
+		if _, dup := requiredSeen[p]; dup {
+			return
+		}
+		requiredSeen[p] = struct{}{}
 		set.Required = append(set.Required, p)
 	}
+	addOptional := func(p string) {
+		if _, dup := optionalSeen[p]; dup {
+			return
+		}
+		optionalSeen[p] = struct{}{}
+		set.Optional = append(set.Optional, p)
+	}
 
-	set.Optional = []string{
-		filepath.Join(abs, "refs", "tags"),
-		filepath.Join(abs, "refs", "remotes"),
-		filepath.Join(abs, "logs"),
+	for _, root := range dirs {
+		addRequired(root)
+		if root == commonDir {
+			// The required ref directories are asserted, not assumed. A missing
+			// one is reported and dropped from Required rather than failing
+			// startup: a crash on an exotic ref backend would be a worse failure
+			// mode than a diagnostic, and a directory that does not exist cannot
+			// be registered anyway.
+			for _, p := range []string{
+				filepath.Join(root, "refs"),
+				filepath.Join(root, "refs", "heads"),
+			} {
+				if !isDir(p) {
+					set.Diagnostics = append(set.Diagnostics,
+						fmt.Sprintf("required watch directory %s is absent; its parent is watched instead (exotic ref backend?)", p))
+					continue
+				}
+				addRequired(p)
+			}
+		} else {
+			// A distinct per-worktree root: present -> added, absent -> skipped
+			// with no diagnostic.
+			addOptional(filepath.Join(root, "refs"))
+			addOptional(filepath.Join(root, "refs", "heads"))
+		}
+		addOptional(filepath.Join(root, "refs", "tags"))
+		addOptional(filepath.Join(root, "refs", "remotes"))
+		addOptional(filepath.Join(root, "logs"))
 	}
 	set.ProjectedDescriptors = projectDescriptors(set.Optional)
 
@@ -247,6 +306,10 @@ func rootLiterals(root string) []string {
 // found beneath them, sorted, together with one diagnostic for each directory
 // whose descent was truncated by maxNamespaceDepth.
 //
+// Every distinct root is walked: in a linked worktree the ref namespaces live
+// under the common root while the per-worktree root contributes its own logs/
+// tree, and both must be covered or a write inside either is invisible.
+//
 // The root's fixed literals are skipped rather than repeated — refs/heads is an
 // entry point, not a namespace — but they are still descended through, because
 // that is exactly where a namespace such as refs/heads/feature lives. Symlinks
@@ -254,17 +317,28 @@ func rootLiterals(root string) []string {
 // link out of the git directory cannot drag the watch set with it. Paths
 // unsafeWatchPath rejects are skipped without being descended.
 func discoverNamespaces(roots Roots) (dirs []string, diagnostics []string) {
-	gitDir := canonicalRoot(roots.GitDir)
+	rootsList := roots.dirs()
 	skip := make(map[string]struct{})
-	for _, p := range rootLiterals(gitDir) {
-		skip[p] = struct{}{}
-	}
-	for _, root := range namespaceRoots {
-		base := filepath.Join(gitDir, root)
-		if !isDir(base) {
-			continue
+	for _, root := range rootsList {
+		for _, p := range rootLiterals(root) {
+			skip[p] = struct{}{}
 		}
-		dirs = append(dirs, walkNamespaces(roots, base, 0, skip, &diagnostics)...)
+	}
+	seen := make(map[string]struct{})
+	for _, root := range rootsList {
+		for _, ns := range namespaceRoots {
+			base := filepath.Join(root, ns)
+			if !isDir(base) {
+				continue
+			}
+			for _, dir := range walkNamespaces(roots, base, 0, skip, &diagnostics) {
+				if _, dup := seen[dir]; dup {
+					continue
+				}
+				seen[dir] = struct{}{}
+				dirs = append(dirs, dir)
+			}
+		}
 	}
 	sort.Strings(dirs)
 	return dirs, diagnostics
