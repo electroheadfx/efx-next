@@ -25,7 +25,7 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 - [x] **LOG-08**: When commits arrive while the user is reading older history, the view does not jump; an "N new commits" counter appears and jumping to them is a single action
 - [x] **LOG-09**: Relative timestamps stay fresh without git events (label-only ticker with change comparison; absolute dates beyond a threshold)
 - [x] **LOG-10**: User can search/filter the log (message, author, path) with results spanning all history — routed server-side to git, never an in-memory filter of the loaded window
-- [ ] **LOG-11**: User can copy the selected commit hash without a mouse (OSC 52) with visible confirmation
+- [x] **LOG-11**: User can copy the selected commit hash without a mouse (OSC 52) with visible confirmation
 
 ### RECAP
 
@@ -109,7 +109,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LOG-08 | Phase 2 | Complete |
 | LOG-09 | Phase 2 | Complete |
 | LOG-10 | Phase 2 | Complete |
-| LOG-11 | Phase 2 | Pending |
+| LOG-11 | Phase 2 | Complete |
 | RECAP-01 | Phase 3 | Pending |
 | RECAP-02 | Phase 4 | Pending |
 | RECAP-03 | Phase 4 | Pending |

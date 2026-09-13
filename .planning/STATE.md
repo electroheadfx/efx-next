@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v2.0.5
 current_phase: 02
 current_phase_name: Live Log View
-status: executing
-stopped_at: Completed 02-05-PLAN.md
-last_updated: "2026-09-13T18:34:21.409Z"
+status: verifying
+stopped_at: Completed 02-06-PLAN.md
+last_updated: "2026-09-13T19:00:15.456Z"
 last_activity: 2026-09-13
 last_activity_desc: Phase 02 execution started
-state_head: 326e3712777c5486e67a0ab096749f2205521c30
+state_head: fb0f47c5191666ea698c633c280edca07b365288
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 11
-  completed_plans: 10
+  completed_plans: 11
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-13)
 
 Phase: 02 (Live Log View) — EXECUTING
 Plan: 6 of 6
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-13 — Phase 02 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -68,6 +68,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 02 P03 | 12min | 3 tasks | 10 files |
 | Phase 02 P04 | 19 | 3 tasks | 15 files |
 | Phase 02 P05 | 18min | 3 tasks | 8 files |
+| Phase 02 P06 | 24min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -118,6 +119,9 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 02]: AgeLabel lives in internal/render beside RelativeLabel so the ticker, the row builder and the headless text mirror render one rule; RelativeLabel and the one-shot output are untouched
 - [Phase 02]: refreshCmd takes the healthy/degraded branch on the update goroutine and spawns the work as a command, so the refresh never races the arms that write m.degraded (T-02-26)
 - [Phase 02]: Neither banner carries a generation counter: degraded clears only on a window arriving from a live follower, reducedCoverage only on an empty Diagnostics() re-capture, so r can never make the banner blink out while the watcher is still dead
+- [Phase 02]: Esc has two meanings, one branch each: prompt Esc cancels the edit and keeps the applied filter; log Esc clears the filter, its marker and the follower's lens (the mode precedence prompt > help > filter > quit makes Esc twice from the prompt do exactly what D-06 promises)
+- [Phase 02]: The filter is a lens, not a snapshot: the spec lives on the follower's options so every refresh re-runs it, and the marker is always the reconstructed query (never the raw prompt buffer), fitted to the state zone's real budget with the counter and '? help' never sacrificed
+- [Phase 02]: The copy confirmation asserts 'the sequence was emitted', not 'the clipboard now holds it' (OSC 52 delivery is environment-dependent, Pitfall 3); it clears on the next keypress or state change and never on a timer, and the real-pane paste is the manual UAT row in 02-VALIDATION.md
 
 ### Pending Todos
 
@@ -140,6 +144,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-13T18:34:21.389Z
-Stopped at: Completed 02-05-PLAN.md
+Last session: 2026-09-13T19:00:15.429Z
+Stopped at: Completed 02-06-PLAN.md
 Resume file: None

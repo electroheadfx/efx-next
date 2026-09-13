@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 6
+open_count: 11
 waived_count: 0
 fixed_count: 0
-total_count: 6
-last_updated: 2026-09-13T18:33:27.185Z
+total_count: 11
+last_updated: 2026-09-13T18:59:10.629Z
 ---
 
 # Broken Windows Ledger
@@ -21,6 +21,11 @@ last_updated: 2026-09-13T18:33:27.185Z
 | 4 | 02 | unrun-verify |  |  | 02-05 Task 2/3 verify: 'go test ./test/ -run TestLog' matches no test (exit 0, no tests to run); replaced with the full 'go test ./test/ -count=1' (67 s, green) | open |  | 2026-09-13T18:33:06.704Z |  |
 | 5 | 02 | deviation | internal/tui/view.go |  | Rule 3: Task 1 also touched view.go (stateZone delegated to the new footerState) outside its declared file list, because Task 1's acceptance requires the +N counter to reach the frame; Task 3 then added the banner half | open |  | 2026-09-13T18:33:21.969Z |  |
 | 6 | 02 | deviation | internal/tui/model_test.go |  | Rule 3: Task 3 also touched model_test.go (newTestModelLimit's call site moved to newModel's watch.Roots signature) outside its declared file list; the package does not compile otherwise | open |  | 2026-09-13T18:33:27.185Z |  |
+| 7 | 02 | deviation | internal/tui/live.go |  | Rule 2: applied the UI-SPEC accent (SGRBoldYellow) to the three state-zone literals 02-06 introduced (copied <hash>, searching..., filter: marker) via the new stateStyle helper; the plan's task actions did not name the accent | open |  | 2026-09-13T18:56:55.172Z |  |
+| 8 | 02 | deviation | go.mod |  | Rule 3: 'go mod tidy' added github.com/atotto/clipboard v0.1.4 (indirect) to go.mod/go.sum — required by bubbles/v2/textinput, which the / prompt imports; the plan's threat model T-02-SC assumed no dependency change in this plan | open |  | 2026-09-13T18:56:59.334Z |  |
+| 9 | 02 | deviation | internal/tui/live_test.go |  | Rule 3: Task 2 also touched live_test.go (fakeFollower gains SetQuery/lastQuery and the 'hold' gate on ForceRefresh) outside the plan's files_modified list; the package's test build does not compile otherwise | open |  | 2026-09-13T18:56:59.452Z |  |
+| 10 | 02 | deviation | internal/tui/live.go |  | Deferred: the +N new counter is not wrapped in the UI-SPEC accent (SGRBoldYellow reserved for the loud states, counter named among them); 02-06 styled the three literals it introduced but not 02-05's counter (scope boundary) — see deferred-items.md 'From plan 02-06' | open |  | 2026-09-13T18:56:59.571Z |  |
+| 11 | 02 | deviation | internal/tui/filter_test.go |  | Rule 2: added TestPromptLiteralTraversal after the task commits — the threat register's T-02-28 mitigation names this plan asserting the prompt path's literal behaviour ("." reaching a traversal under --fixed-strings); the earlier commits asserted only the grammar side | open |  | 2026-09-13T18:59:10.629Z |  |
 
 ````json
 [
@@ -94,6 +99,66 @@ last_updated: 2026-09-13T18:33:27.185Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-13T18:33:27.185Z",
+    "resolved_at": null
+  },
+  {
+    "id": 7,
+    "kind": "deviation",
+    "phase": "02",
+    "file": "internal/tui/live.go",
+    "line": null,
+    "description": "Rule 2: applied the UI-SPEC accent (SGRBoldYellow) to the three state-zone literals 02-06 introduced (copied <hash>, searching..., filter: marker) via the new stateStyle helper; the plan's task actions did not name the accent",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-13T18:56:55.172Z",
+    "resolved_at": null
+  },
+  {
+    "id": 8,
+    "kind": "deviation",
+    "phase": "02",
+    "file": "go.mod",
+    "line": null,
+    "description": "Rule 3: 'go mod tidy' added github.com/atotto/clipboard v0.1.4 (indirect) to go.mod/go.sum — required by bubbles/v2/textinput, which the / prompt imports; the plan's threat model T-02-SC assumed no dependency change in this plan",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-13T18:56:59.334Z",
+    "resolved_at": null
+  },
+  {
+    "id": 9,
+    "kind": "deviation",
+    "phase": "02",
+    "file": "internal/tui/live_test.go",
+    "line": null,
+    "description": "Rule 3: Task 2 also touched live_test.go (fakeFollower gains SetQuery/lastQuery and the 'hold' gate on ForceRefresh) outside the plan's files_modified list; the package's test build does not compile otherwise",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-13T18:56:59.452Z",
+    "resolved_at": null
+  },
+  {
+    "id": 10,
+    "kind": "deviation",
+    "phase": "02",
+    "file": "internal/tui/live.go",
+    "line": null,
+    "description": "Deferred: the +N new counter is not wrapped in the UI-SPEC accent (SGRBoldYellow reserved for the loud states, counter named among them); 02-06 styled the three literals it introduced but not 02-05's counter (scope boundary) — see deferred-items.md 'From plan 02-06'",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-13T18:56:59.571Z",
+    "resolved_at": null
+  },
+  {
+    "id": 11,
+    "kind": "deviation",
+    "phase": "02",
+    "file": "internal/tui/filter_test.go",
+    "line": null,
+    "description": "Rule 2: added TestPromptLiteralTraversal after the task commits — the threat register's T-02-28 mitigation names this plan asserting the prompt path's literal behaviour (\".\" reaching a traversal under --fixed-strings); the earlier commits asserted only the grammar side",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-13T18:59:10.629Z",
     "resolved_at": null
   }
 ]

@@ -34,3 +34,17 @@ here; each is recorded for the plan that owns it.
   (02-03's), and the UI-SPEC fixes both literals verbatim, so neither the fix
   (cutting the size row) nor the spec change belongs to 02-04. No log-level frame
   is affected: `TestFooterFits` asserts every log fixture's row count and width.
+
+## From plan 02-06
+
+- `internal/tui/live.go` — the `+N new` counter is not wrapped in the UI-SPEC's
+  accent. The UI-SPEC's Color section reserves bold yellow (`render.SGRBoldYellow`)
+  for the "loud" states, and names the counter among them; plan 02-06 applied the
+  accent to the three literals it introduced (`copied <hash>`, `searching...`,
+  the `filter:` marker — all via `stateStyle`) but left the counter as 02-05
+  wrote it (`return newCountLabel(m.newCount)`), because the counter's string is
+  not this plan's to restyle (scope boundary). Fix is one line in `footerState`'s
+  fall-through — `return m.stateStyle(newCountLabel(m.newCount))`; `stateStyle`
+  already swallows the empty string, so the quiet default stays byte-identical
+  (D-14). No test pins the counter's colour today, so the change is unpinned
+  either way.
