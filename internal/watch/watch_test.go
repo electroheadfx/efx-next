@@ -951,6 +951,50 @@ func TestWatchDirOnVanishedPathIsNotAnError(t *testing.T) {
 	}
 }
 
+// TestWatchDirReCoversRemovedNamespaceDirectory is the CR-01 regression proof:
+// a namespace directory that git removes (deleting the last ref inside it) and
+// later recreates must be covered again. fsnotify drops the kernel registration
+// together with the directory, so an in-memory "already registered" shortcut
+// would refuse the re-add for the rest of the session and every write inside
+// the recreated directory would be invisible while the process looked healthy.
+func TestWatchDirReCoversRemovedNamespaceDirectory(t *testing.T) {
+	gitDir := initRepo(t)
+	w, err := New(Roots{GitDir: gitDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	hot := filepath.Join(gitDir, relRefsHeads, "hot")
+	writeFiles(t, hot, "one")
+	if err := w.WatchDir(hot); err != nil {
+		t.Fatalf("WatchDir(%s): %v", hot, err)
+	}
+
+	// `git branch -D hot/one` unlinks the ref and then the now-empty namespace
+	// directory, which takes the kernel registration with it.
+	if err := os.RemoveAll(hot); err != nil {
+		t.Fatalf("remove %s: %v", hot, err)
+	}
+	mkdirAll(t, hot)
+
+	// The Create event that announces the recreation is the only chance to
+	// re-arm coverage.
+	if err := w.WatchDir(hot); err != nil {
+		t.Fatalf("WatchDir(%s) after the directory was recreated: %v", hot, err)
+	}
+	drainEvents(w)
+
+	writeFiles(t, hot, "two")
+	if !waitEventFor(t, w, filepath.Join(hot, "two"), time.Second) {
+		t.Errorf("no event within 1s for a ref written inside the recreated namespace %s: "+
+			"the vanished registration was never replaced", hot)
+	}
+}
+
 func TestWatchDirIsIdempotent(t *testing.T) {
 	gitDir := initRepo(t)
 	w, err := New(Roots{GitDir: gitDir})

@@ -59,11 +59,6 @@ type Watcher struct {
 	// directory that git later prunes is not a lost registration, so it must
 	// not turn a normal ref deletion into watcher death.
 	expected []string
-	// namespaces is the namespace directories this watcher actually registered,
-	// as distinct from Set.Namespaces, which is the build-time declaration. A
-	// directory that vanished between ReadDir and Add is absent from both this
-	// list and the watch set.
-	namespaces []string
 }
 
 // New builds the bounded watch set for a repository's roots and creates the
@@ -97,7 +92,6 @@ func New(roots Roots) (*Watcher, error) {
 // discoverable only as a diagnostic.
 func (w *Watcher) Register() error {
 	w.expected = nil
-	w.namespaces = nil
 	for _, p := range w.set.Required {
 		if err := w.raw.Add(p); err != nil {
 			return classifyAddError(p, err)
@@ -127,7 +121,6 @@ func (w *Watcher) Register() error {
 				fmt.Sprintf("namespace watch directory %s could not be added: %v", p, err))
 			continue
 		}
-		w.namespaces = append(w.namespaces, p)
 	}
 	sort.Strings(w.expected)
 	return nil
@@ -150,6 +143,16 @@ func (w *Watcher) WatchList() []string {
 // (backend_kqueue.go addWatch -> watchDirectoryFiles -> internalWatch). That is
 // exactly what makes a later ref write inside the directory observable.
 //
+// There is deliberately no in-memory "already covered" shortcut. The kernel's
+// registration is dropped the moment git removes the directory (the kqueue
+// backend calls remove() on every Remove or Rename event), while an in-memory
+// list would keep naming it — so a namespace that git deletes and recreates
+// would be skipped forever and the follower would go permanently stale
+// (CR-01). Add is idempotent where it matters (kqueue returns early for an
+// already-watched path; inotify merges flags with IN_MASK_ADD), and it is the
+// only way to upgrade a delete/rename-only registration to a write
+// registration.
+//
 // A refusal is loud: a path that is not a directory under the ref or log trees
 // returns a typed error rather than being ignored. A path that is already gone
 // returns nil — the Create event raced the directory's own removal, and there
@@ -161,15 +164,16 @@ func (w *Watcher) WatchDir(path string) error {
 		}
 		return &Error{Op: "watchdir", Path: path, Err: errors.New("not a directory under the ref or log trees")}
 	}
-	for _, p := range w.namespaces {
-		if p == path {
-			return nil // idempotent: the same directory never costs two registrations
-		}
-	}
+	return w.addNamespaceDir(path)
+}
+
+// addNamespaceDir registers one namespace directory explicitly. It is the
+// single registration path of the runtime half of coverage, so the typed error
+// and the refused paths are identical wherever a runtime directory is added.
+func (w *Watcher) addNamespaceDir(path string) error {
 	if err := w.raw.Add(path); err != nil {
 		return watchError("watchdir", path, err)
 	}
-	w.namespaces = append(w.namespaces, path)
 	return nil
 }
 

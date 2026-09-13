@@ -156,6 +156,78 @@ func TestFollowNestedRefNamespacesRefresh(t *testing.T) {
 		}
 		noRefreshWithin(t, c, quietPeriod)
 	})
+
+	// CR-01: a namespace directory that git removes (the last ref in it was
+	// deleted, so the now-empty directory is pruned) and then recreates must be
+	// covered again. fsnotify drops the kernel registration with the directory;
+	// an in-memory record that still names it turns every later write inside the
+	// recreated directory into a silent no-event for the rest of the session.
+	t.Run("recreated-namespace", func(t *testing.T) {
+		repo := newTempRepo(t)
+		// The namespace is part of the declared watch set at startup: it is the
+		// Build-time list that must not be trusted after the directory is gone.
+		gitAt(t, repo, "branch", "feature/one")
+
+		c := startChild(t, repo, "log", "--follow", "--json")
+		nextEnvelope(t, c) // readiness: registration is done
+
+		gitAt(t, repo, "branch", "-D", "feature/one")
+		nextEnvelope(t, c)
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "branch", "feature/two")
+		second := nextEnvelope(t, c)
+		if !refsContain(t, second, "feature/two") {
+			t.Errorf("the refresh after recreating the namespace with `git branch feature/two` does not carry feature/two: %v", second["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		// The falsifiable half: these writes are observable only if the
+		// recreated directory was re-added to the kernel watch set.
+		gitAt(t, repo, "branch", "feature/three")
+		third := nextEnvelope(t, c)
+		if !refsContain(t, third, "feature/three") {
+			t.Errorf("the refresh after `git branch feature/three` does not carry feature/three: "+
+				"the recreated namespace was never re-covered: %v", third["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "branch", "feature/four")
+		fourth := nextEnvelope(t, c)
+		if !refsContain(t, fourth, "feature/four") {
+			t.Errorf("the refresh after `git branch feature/four` does not carry feature/four: %v", fourth["commits"])
+		}
+	})
+
+	// CR-01, runtime half: the same deletion-and-recreation sequence for a
+	// namespace that only entered the watch set at runtime.
+	t.Run("recreated-runtime-namespace", func(t *testing.T) {
+		repo := newTempRepo(t)
+		c := startChild(t, repo, "log", "--follow", "--json")
+		nextEnvelope(t, c)
+
+		gitAt(t, repo, "branch", "hot/new")
+		nextEnvelope(t, c)
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "branch", "-D", "hot/new")
+		nextEnvelope(t, c)
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "branch", "hot/other")
+		second := nextEnvelope(t, c)
+		if !refsContain(t, second, "hot/other") {
+			t.Errorf("the refresh after recreating the runtime namespace with `git branch hot/other` does not carry hot/other: %v", second["commits"])
+		}
+		noRefreshWithin(t, c, quietPeriod)
+
+		gitAt(t, repo, "branch", "hot/third")
+		third := nextEnvelope(t, c)
+		if !refsContain(t, third, "hot/third") {
+			t.Errorf("the refresh after `git branch hot/third` does not carry hot/third: "+
+				"the recreated runtime namespace was never re-covered: %v", third["commits"])
+		}
+	})
 }
 
 // TestFollowLinkedWorktreeCoversCommonRefs is the truth-#5 gap-closure proof:
