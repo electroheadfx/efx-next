@@ -489,10 +489,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // setWindow stores one window and reconciles the region with it: the
 // end-of-history latch, the prepend growth, the identity-anchored cursor, the
-// row rebuild, the viewport content, and at most one follow-up extraction.
+// row rebuild, the viewport content, the frozen-offset compensation that keeps
+// a scrolled-away reader's band in place, and at most one follow-up extraction.
 func (m *model) setWindow(win log.Window) tea.Cmd {
 	m.ensureBudget()
 	prev := m.win.Commits
+	// The offset the reader is looking at before the window is adopted: the
+	// freeze decision tests it and a frozen arrival is compensated by it. Read
+	// once, here, because the viewport's own SetYOffset clamps below would
+	// otherwise leave only the post-arrival number to reason about.
+	prevOffset := m.vp.YOffset()
 	n := len(win.Commits)
 
 	// The root is a short traversal, measured against the budget the
@@ -546,6 +552,18 @@ func (m *model) setWindow(win log.Window) tea.Cmd {
 	m.searching = false
 	m.state = ""
 	m.syncBody()
+	// A prepend at a frozen offset leaves the offset's number untouched —
+	// SetContentLines preserves and clamps it — while every loaded row has moved
+	// down. Advance it by the rows the prepended commits added: the new row
+	// index of the first previously-loaded commit, not the commit count, so a
+	// prepended merge commit's raccord lines are counted too. The same rows then
+	// stay on screen (LOG-08); running before followCursor leaves it nothing to
+	// re-scroll, and the offset stays the whole freeze state (D-02).
+	if arrived > 0 && !atTop(prevOffset) {
+		if shift := m.rows.rowForCommit(arrived); shift > 0 {
+			m.vp.SetYOffset(prevOffset + shift)
+		}
+	}
 	m.followCursor()
 
 	// A prepend pushed the previously-loaded bottom commit out of the window.
