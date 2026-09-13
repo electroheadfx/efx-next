@@ -1,6 +1,19 @@
 package tui
 
+// This file is the body's row model and its cursor arithmetic (D-01).
+//
+// The cursor indexes commits, not rows. Raccord lines are graph continuation
+// rows: they are rendered (dim) but they are never selectable, and no code path
+// here can derive a selection from a row index. Every navigation target and
+// every action resolves through a commit index. The two index spaces are kept
+// in step by two O(1) maps, built once per arrival.
+//
+// It is pure arithmetic: no tea types, no clock, no I/O, so the whole cursor
+// model is unit-testable without a terminal (asserted by TestRowModelImports).
+
 import (
+	"strings"
+
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 )
@@ -35,27 +48,151 @@ type rowSet struct {
 }
 
 // buildRows is the single row builder: it turns one window into the body lines
-// and the two index maps. labels[i] is the caller-supplied age label for commit
-// i, so this function never reads a clock.
+// and the two index maps, in one pass, in commit order.
+//
+// labels[i] is the caller-supplied age label for commit i (the model computes
+// it from render.RelativeLabel when the window arrives), so this function never
+// reads a clock and the row strings are frozen at arrival time. The two index
+// slices are always non-nil, so an empty window yields empty slices rather than
+// nil ones (Slice's defensive house style).
 func buildRows(win log.Window, profile render.Profile, labels []string) rowSet {
-	return rowSet{rowOfCommit: []int{}, commitOfRow: []int{}}
+	commits := len(win.Commits)
+	rs := rowSet{
+		rows:        make([]row, 0, commits),
+		rowOfCommit: make([]int, commits),
+		commitOfRow: make([]int, 0, commits),
+	}
+	for i, c := range win.Commits {
+		rs.rowOfCommit[i] = len(rs.rows)
+		rs.rows = append(rs.rows, row{
+			kind:      rowCommit,
+			commitIdx: i,
+			text:      commitText(c, labelAt(labels, i), profile),
+		})
+		rs.commitOfRow = append(rs.commitOfRow, i)
+		for _, raccord := range c.Raccord {
+			rs.rows = append(rs.rows, row{
+				kind:      rowRaccord,
+				commitIdx: -1,
+				text:      render.Style(raccord, render.SGRDim, profile.Enabled),
+			})
+			rs.commitOfRow = append(rs.commitOfRow, -1)
+		}
+	}
+	return rs
+}
+
+// labelAt is the total read of the caller's label slice: a short or missing
+// label renders `(?)`, never `()`, for the same reason the text mirror's
+// dateLabel does (UI-SPEC).
+func labelAt(labels []string, i int) string {
+	if i < 0 || i >= len(labels) || labels[i] == "" {
+		return "?"
+	}
+	return labels[i]
+}
+
+// commitText assembles one commit row from the sanitized model: the graph
+// prefix verbatim (git's own lane drawing, admitted by the parse boundary's
+// alphabet assertion), then the short hash, the age label, the subject in the
+// terminal's default foreground, the author and the decorations. Styling is
+// reconstructed through render.Style, never forwarded (T-02-15).
+func commitText(c log.Commit, label string, profile render.Profile) string {
+	var b strings.Builder
+	b.WriteString(c.GraphPrefix)
+	b.WriteString(render.Style(c.ShortHash, render.SGRBoldBlue, profile.Enabled))
+	b.WriteString(" - ")
+	b.WriteString(render.Style("("+label+")", render.SGRBoldGreen, profile.Enabled))
+	b.WriteString(" ")
+	b.WriteString(c.Subject) // terminal default foreground: the dominant tier
+	b.WriteString(" ")
+	b.WriteString(render.Style("- "+c.AuthorName, render.SGRDimWhite, profile.Enabled))
+	if len(c.Refs) > 0 {
+		b.WriteString(render.Style(" ("+strings.Join(c.Refs, ", ")+")", render.SGRBoldYellow, profile.Enabled))
+	}
+	return b.String()
 }
 
 // commits is the number of commits the region holds.
-func (rs rowSet) commits() int { return 0 }
+func (rs rowSet) commits() int { return len(rs.rowOfCommit) }
 
-// rowForCommit maps commit i to its row index, or -1 when out of range.
-func (rs rowSet) rowForCommit(i int) int { return -1 }
+// rowForCommit maps commit i to its row index, or -1 when out of range. It is
+// the cursor-follow conversion: the cursor's commit becomes the row the
+// viewport must bring into view.
+func (rs rowSet) rowForCommit(i int) int {
+	if i < 0 || i >= len(rs.rowOfCommit) {
+		return -1
+	}
+	return rs.rowOfCommit[i]
+}
 
 // commitAtRow maps row j to its commit index, reporting whether row j is a
-// commit row at all.
-func (rs rowSet) commitAtRow(j int) (int, bool) { return 0, false }
+// commit row at all. A raccord row reports false, which is why no caller can
+// select one by row.
+func (rs rowSet) commitAtRow(j int) (int, bool) {
+	if j < 0 || j >= len(rs.commitOfRow) {
+		return 0, false
+	}
+	idx := rs.commitOfRow[j]
+	if idx < 0 {
+		return 0, false
+	}
+	return idx, true
+}
 
-// moveCursor returns the commit index delta commits away from cur.
-func (rs rowSet) moveCursor(cur, delta, commits int) int { return 0 }
+// moveCursor returns the commit index delta commits away from cur, folded into
+// [0, commits). One step is one *commit*: any number of raccord rows between
+// two commits is crossed in a single keypress, and the result is never a row
+// index.
+//
+// commits is the region's commit count as the caller knows it (the model passes
+// rs.commits()); it is the authority for the clamp, so the arithmetic stays
+// total even for a caller holding a stale set.
+func (rs rowSet) moveCursor(cur, delta, commits int) int {
+	if commits <= 0 {
+		return 0
+	}
+	return rs.clampCommit(cur+delta, commits)
+}
 
-// pageSize counts the commit rows in the half-open row band [top, bottom).
-func (rs rowSet) pageSize(cur, top, bottom int) int { return 0 }
+// pageSize counts the commit rows in the half-open row band [top, bottom) — the
+// rows the pane actually shows. It is commit-aware by construction: raccord
+// rows (and the trailing status row, which is not part of the set at all) never
+// contribute, so a screen carrying three raccord rows still advances a full
+// page of commits. The floor of one when the band holds no commit row is the
+// caller's, because only the caller knows whether it is paging by a full or a
+// half page.
+//
+// cur is the cursor's commit index. The count does not depend on it; it is part
+// of the signature so a page is always measured for a named cursor, which is
+// what keeps the call site readable.
+func (rs rowSet) pageSize(cur, top, bottom int) int {
+	if top < 0 {
+		top = 0
+	}
+	if bottom > len(rs.commitOfRow) {
+		bottom = len(rs.commitOfRow)
+	}
+	n := 0
+	for j := top; j < bottom; j++ {
+		if rs.commitOfRow[j] >= 0 {
+			n++
+		}
+	}
+	return n
+}
 
-// clampCommit folds a commit index into [0, commits).
-func (rs rowSet) clampCommit(i, commits int) int { return 0 }
+// clampCommit folds a commit index into [0, commits), total for every input
+// including an empty region.
+func (rs rowSet) clampCommit(i, commits int) int {
+	if commits <= 0 {
+		return 0
+	}
+	if i < 0 {
+		return 0
+	}
+	if i >= commits {
+		return commits - 1
+	}
+	return i
+}
