@@ -760,36 +760,44 @@ win.Commits = log.Slice(win.Commits, skip, limit)
 | A4 | The 24×4 floor is testable purely through `View()` at synthetic sizes (no Program needed) | Validation Architecture | If a real terminal behaves differently at tiny sizes, the golden-frame tests would pass while the real pane fails. Mitigation: one manual UAT step in a real 24×4 herdr pane. |
 | A5 | `git log --graph` under a filter is acceptable UX with no topology | Pitfall 6 | If the user judges the filtered graph useless, the remedy is to hide the graph column in filtered mode — a view change, not a data change. Product question, not architectural. |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+All three questions were carried to the planning gate and decided; the resolutions are locked in
+the executable plans and recorded here as the artifact of record.
 
 1. **The `maxXOffset` defect requires an explicit UI-SPEC correction — which fix?**
    - What we know: the UI-SPEC's `LeftGutterFunc`-alone design loses the last `gutterWidth` cells
      (proven by executed probe). Two fixes both restore full reachability: (B) pad every content
      line with `gutterWidth` trailing spaces, or (C) set the viewport width to the body width and
      join the gutter outside the viewport.
-   - What's unclear: which the maintainer prefers. (B) is a one-line change in the row builder and
-     preserves the UI-SPEC's structure; (C) is architecturally cleaner but changes "pinned by
-     construction" to "pinned by composition" and requires splitting/rejoining `View()` rows.
-   - Recommendation: adopt **(B)** — smallest deviation from an approved contract, empirically
-     verified, and it keeps the constant-width gutter contract intact. Record it as an evidenced
-     UI-SPEC correction in the plan. **This is the one decision that should be surfaced to the user
-     rather than silently taken,** because it amends a document the user approved.
+   - **Resolved: fix (B)** — pad every content line by `gutterWidth`. Chosen by the user at the
+     planning gate; **(C) was rejected**. Adjudicated in `02-04-PLAN.md`, whose Task 1 proves the
+     tail is reachable and derives the footer counter's M from the same padded width; the plan
+     records it as an evidenced UI-SPEC correction.
 
 2. **How does the TUI update the follower's extraction size and query?**
    - What we know: `follow.New(roots, opts, emit)` freezes `Options`; D-08 recomputes size on
      resize, D-06 threads filter state through the refresh path.
-   - What's unclear: whether to mutate `Options` (add a setter), rebuild the `Follower` on change,
-     or move the extraction into the TUI.
-   - Recommendation: additive `Options` fields plus a setter — but confirm against
-     `01-05-SUMMARY.md` that `Options` is not part of a published headless contract before changing
-     it. If it is, prefer rebuilding the `Follower`.
+   - **Resolved: the additive seam** — `Options.Query` plus the mutex-guarded `SetLimit`,
+     `SetQuery` and `ForceRefresh` methods on `Follower`, implemented in `02-02-PLAN.md`. `Options`
+     was confirmed to be an internal Go struct rather than a published headless contract (Phase 1's
+     published surfaces are the CLI/JSON/exit contracts —
+     `.planning/phases/01-headless-foundation/01-05-SUMMARY.md`), so the rebuild-the-`Follower`
+     fallback is not required.
 
 3. **Does the degraded-coverage banner (UI-SPEC "reduced coverage") duplicate `Follower.Diagnostics()`?**
    - What we know: the UI-SPEC flags this itself as pulling against D-14's "no persistent status
      chip", and suggests treating it as a resolver question.
-   - Recommendation: render it in the banner row (as the UI-SPEC proposes) — D-12's "health
-     visible" outranks quiet-by-default for a *permanently* narrowed watch set. Do not drop it
-     silently. Confirm with the user if the banner proves noisy in practice.
+   - **Resolved: the banner row, not the footer** — implemented in `02-05-PLAN.md` as the
+     reduced-coverage form of the same banner row (`! watcher coverage reduced - r to rebuild` at
+     W >= 41, `! coverage reduced - r` at 24 <= W < 41), because D-12's "health visible" outranks
+     quiet-by-default for a *permanently* narrowed watch set. The state is not dropped.
+
+**Also resolved during planning — dependency pins (verified against the local module cache, enforced
+by `02-01-PLAN.md`):** `charm.land/lipgloss/v2` is pinned at **v2.0.5** (v2.0.6's `.zip` is absent,
+so v2.0.6 would require network while v2.0.5 satisfies `bubbles >= v2.0.5`), and
+`github.com/charmbracelet/x/ansi` resolves to **v0.11.7** (v0.11.8 has `.mod` only). See Environment
+Availability below, which also carries the correction to the UI-SPEC's stated v2.0.6.
 
 ## Environment Availability
 
