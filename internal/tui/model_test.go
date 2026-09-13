@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -1800,4 +1801,124 @@ func TestSearchInFlight(t *testing.T) {
 func lastRow(frame string) string {
 	rows := strings.Split(frame, "\n")
 	return rows[len(rows)-1]
+}
+
+// TestCopyHash pins LOG-11's command: `y` emits the selected commit's full
+// 40-character hash through tea.SetClipboard and shows the 7-character short
+// form in the footer; with no selected commit the key is inert.
+//
+// The assertion is on the emitted sequence, never on delivery: OSC 52 is
+// environment-dependent (tmux's allow-passthrough, terminal support) and
+// unverifiable from inside the process, so the real-pane paste is the manual
+// UAT item in 02-VALIDATION.md (Pitfall 3).
+func TestCopyHash(t *testing.T) {
+	t.Run("y emits the full hash and confirms with the short one", func(t *testing.T) {
+		m, _ := withFollower(t)
+		c := m.win.Commits[0]
+
+		cmd := pressKey(m, keyMsg('y'))
+		if cmd == nil {
+			t.Fatal("y returned no command: nothing would reach the clipboard")
+		}
+		msg := runCmd(cmd)
+		if want := runCmd(tea.SetClipboard(c.Hash)); !reflect.DeepEqual(msg, want) {
+			t.Fatalf("y emitted %#v, want the clipboard message for %q", msg, c.Hash)
+		}
+		if got := fmt.Sprintf("%v", msg); got != c.Hash || len(got) != 40 {
+			t.Fatalf("the emitted hash is %q (%d characters), want the full 40-character object name", got, len(got))
+		}
+		if _, tick := msg.(spinner.TickMsg); tick {
+			t.Fatal("y armed a tick: the confirmation must never be timer-driven")
+		}
+		if got, want := m.copyConfirm, c.ShortHash; got != want {
+			t.Fatalf("confirmation = %q, want the short hash %q", got, want)
+		}
+		if frame := m.render(); !strings.Contains(frame, copiedPrefix+c.ShortHash) {
+			t.Fatalf("the frame lacks the confirmation %q:\n%s", copiedPrefix+c.ShortHash, frame)
+		}
+	})
+
+	t.Run("y is inert without a selected commit", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(log.Window{Commits: []log.Commit{}})
+
+		if cmd := pressKey(m, keyMsg('y')); cmd != nil {
+			t.Fatalf("y on an empty window produced %T", cmd)
+		}
+		if m.copyConfirm != "" {
+			t.Fatalf("y on an empty window confirmed %q", m.copyConfirm)
+		}
+	})
+}
+
+// TestCopyCleared pins the confirmation's lifetime: the next keypress and every
+// state change clear it, and nothing else does — in particular no timer, so a
+// confirmation survives an arbitrarily long idle stretch.
+func TestCopyCleared(t *testing.T) {
+	copied := func(t *testing.T) *model {
+		t.Helper()
+		m, _ := withFollower(t)
+		if cmd := pressKey(m, keyMsg('y')); cmd == nil {
+			t.Fatal("the fixture's y produced no command")
+		}
+		if m.copyConfirm == "" {
+			t.Fatal("the fixture's y set no confirmation")
+		}
+		return m
+	}
+
+	t.Run("the next keypress clears it", func(t *testing.T) {
+		m := copied(t)
+		pressKey(m, keyMsg('j'))
+		if m.copyConfirm != "" {
+			t.Fatalf("the next keypress left the confirmation %q", m.copyConfirm)
+		}
+	})
+
+	t.Run("a window arrival clears it", func(t *testing.T) {
+		m := copied(t)
+		m.Update(windowMsg{gen: m.followGen, win: m.win})
+		if m.copyConfirm != "" {
+			t.Fatalf("the arrival left the confirmation %q", m.copyConfirm)
+		}
+	})
+
+	t.Run("a filter change clears it", func(t *testing.T) {
+		m := copied(t)
+		spec := ParseQuery("fix")
+		m.applyQuery(&spec)
+		if m.copyConfirm != "" {
+			t.Fatalf("the filter change left the confirmation %q", m.copyConfirm)
+		}
+	})
+
+	t.Run("a banner state change clears it", func(t *testing.T) {
+		m := copied(t)
+		m.Update(followErrMsg{gen: m.followGen, err: errors.New("boom")})
+		if m.copyConfirm != "" {
+			t.Fatalf("the degraded banner left the confirmation %q", m.copyConfirm)
+		}
+	})
+
+	t.Run("a load start clears it", func(t *testing.T) {
+		m := copied(t)
+		m.requestLoad(m.budget + 10)
+		if m.copyConfirm != "" {
+			t.Fatalf("the load start left the confirmation %q", m.copyConfirm)
+		}
+	})
+
+	t.Run("an idle view keeps it", func(t *testing.T) {
+		m := copied(t)
+		// Non-key messages only: the label tick, the spinner tick with nothing in
+		// flight, and repeat renders. No clock and no timer may expire it.
+		m.Update(labelTickMsg(fixedNow))
+		m.Update(spinner.TickMsg{})
+		m.render()
+		m.render()
+		if m.copyConfirm == "" {
+			t.Fatal("an idle view cleared the confirmation: clearing is event-based, never timed")
+		}
+	})
 }

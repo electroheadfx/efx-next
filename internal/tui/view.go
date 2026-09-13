@@ -41,6 +41,7 @@ const (
 	// unfiltered `no commits yet`) and its hint names the documented way back.
 	searchingLabel    = "searching..."
 	filterPrefix      = "filter:"
+	copiedPrefix      = "copied "
 	zeroMatchHeading  = "no commits match this filter"
 	zeroMatchHint     = "Esc clears the filter"
 	promptLabel       = "filter: "

@@ -202,6 +202,10 @@ type model struct {
 	// state zone says `searching...` and a second Enter is a no-op. It is
 	// cleared by the window the traversal lands, never by a timer.
 	searching bool
+	// copyConfirm is LOG-11's in-frame confirmation: the selected commit's short
+	// hash, set by `y` and cleared by the next keypress or state change (never a
+	// timer).
+	copyConfirm string
 
 	// anchor is the identity of the commit the cursor sits on (D-10). A window
 	// replacement re-resolves it against the new commit list, so the marker
