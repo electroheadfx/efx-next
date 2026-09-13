@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/lmarques/efx-next/internal/follow"
+	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 	"github.com/lmarques/efx-next/internal/watch"
@@ -632,12 +633,16 @@ func TestReducedCoverage(t *testing.T) {
 type fakeFollower struct {
 	mu        sync.Mutex
 	limits    []int
+	queries   []*git.SearchSpec
 	refreshes int
 	closed    bool
 	diags     []string
 
 	release   chan struct{}
 	refreshed chan struct{}
+	// hold, when non-nil, parks ForceRefresh until it is closed, so a test can
+	// prove a traversal left the update goroutine while it is still running.
+	hold chan struct{}
 }
 
 func newFakeFollower(diags []string) *fakeFollower {
@@ -654,13 +659,38 @@ func (f *fakeFollower) SetLimit(n int) {
 	f.limits = append(f.limits, n)
 }
 
+func (f *fakeFollower) SetQuery(q *git.SearchSpec) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queries = append(f.queries, q)
+}
+
+// lastQuery is the lens the double is currently holding: nil for unfiltered,
+// the most recent pointer otherwise. It reads the recorded slice, so a test can
+// order a query change against a refresh without racing the follower.
+func (f *fakeFollower) lastQuery() *git.SearchSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.queries) == 0 {
+		return nil
+	}
+	return f.queries[len(f.queries)-1]
+}
+
 func (f *fakeFollower) ForceRefresh(ctx context.Context) error {
 	f.mu.Lock()
 	f.refreshes++
+	hold := f.hold
 	f.mu.Unlock()
 	select {
 	case f.refreshed <- struct{}{}:
 	default:
+	}
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+		}
 	}
 	return nil
 }

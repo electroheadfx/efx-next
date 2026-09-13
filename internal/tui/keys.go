@@ -36,6 +36,7 @@ type KeyMap struct {
 	Right    key.Binding
 	Zero     key.Binding
 	Search   key.Binding
+	Enter    key.Binding
 	Copy     key.Binding
 	Refresh  key.Binding
 	Help     key.Binding
@@ -68,7 +69,12 @@ func defaultKeyMap() KeyMap {
 		Right: key.NewBinding(key.WithKeys("l", "right"), key.WithHelp("l/right", "pan right")),
 		Zero:  key.NewBinding(key.WithKeys("0"), key.WithHelp("0", "reset pan")),
 
-		Search:  key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "search")),
+		Search: key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "search")),
+		// Enter exists only in prompt mode (it runs the query). It is declared
+		// here with the rest of the reserved keys but belongs to no overlay
+		// group: the `?` overlay documents the log's tables, and the prompt
+		// table is the mode's own contract.
+		Enter:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "run")),
 		Copy:    key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
 		Refresh: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
 		Help:    key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),

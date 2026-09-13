@@ -1420,3 +1420,384 @@ func TestGutterPinned(t *testing.T) {
 		})
 	}
 }
+
+// withFollower builds the model every filter test drives: a loaded window, a
+// fake follower behind the handle, and no terminal. It is the state a healthy
+// view is in once startup has landed.
+func withFollower(t *testing.T) (*model, *fakeFollower) {
+	t.Helper()
+	m, _ := newTestModelLimit(render.Profile{}, 100)
+	m.width, m.height = 80, 24
+	m.setWindow(seqWindow(12, 0))
+	live := newFakeFollower(nil)
+	installFollower(m, live)
+	return m, live
+}
+
+// applyFilter drives the prompt the way a user does — `/`, the query, Enter —
+// and lands the traversal so the search state is over when the helper returns.
+func applyFilter(t *testing.T, m *model, live *fakeFollower, query string) {
+	t.Helper()
+	pressKey(m, keyMsg('/'))
+	m.prompt.SetValue(query)
+	pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	live.waitRefresh(t)
+	m.Update(windowMsg{gen: m.followGen, win: m.win})
+}
+
+// TestPrompt pins the prompt's own table: `/` opens it and every printable key
+// is text (never a cursor motion, never a quit), Enter is the one trigger that
+// turns the buffer into a traversal, and an empty buffer clears the filter.
+func TestPrompt(t *testing.T) {
+	t.Run("/ enters prompt mode and captures printable keys", func(t *testing.T) {
+		m, live := withFollower(t)
+		pressKey(m, keyMsg('/'))
+		if m.mode != modePrompt {
+			t.Fatalf("mode after / = %v, want modePrompt", m.mode)
+		}
+		for _, r := range []rune{'j', 'k', 'q'} {
+			if cmd := pressKey(m, keyMsg(r)); cmd != nil {
+				t.Fatalf("%q produced a command in prompt mode: %v", r, cmd)
+			}
+			if m.mode != modePrompt {
+				t.Fatalf("%q left prompt mode", r)
+			}
+			if m.cursor != 0 {
+				t.Fatalf("%q moved the cursor to %d", r, m.cursor)
+			}
+		}
+		if got, want := m.prompt.Value(), "jkq"; got != want {
+			t.Fatalf("the prompt captured %q, want %q", got, want)
+		}
+		if got := live.refreshCount(); got != 0 {
+			t.Fatalf("typing ran %d traversals: as-you-type filtering must not exist", got)
+		}
+	})
+
+	t.Run("ctrl+c quits from prompt mode", func(t *testing.T) {
+		m, _ := withFollower(t)
+		pressKey(m, keyMsg('/'))
+		cmd := pressKey(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+		if cmd == nil {
+			t.Fatal("ctrl+c produced no command in prompt mode")
+		}
+		if _, ok := runCmd(cmd).(tea.QuitMsg); !ok {
+			t.Fatalf("ctrl+c in prompt mode produced %T, want QuitMsg", runCmd(cmd))
+		}
+	})
+
+	t.Run("Enter applies the parsed query and searches off the update goroutine", func(t *testing.T) {
+		m, live := withFollower(t)
+		gate := make(chan struct{})
+		live.hold = gate
+		defer close(gate)
+
+		pressKey(m, keyMsg('/'))
+		m.prompt.SetValue("path:internal/log fix")
+
+		// Update must return while the traversal is parked on the other
+		// goroutine: a synchronous refresh would deadlock here (the emit
+		// closure sends on an unbuffered channel) and the watchdog turns that
+		// deadlock into a readable failure.
+		done := make(chan tea.Cmd, 1)
+		go func() { done <- pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter}) }()
+		var cmd tea.Cmd
+		select {
+		case cmd = <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Update blocked on the traversal: the search ran on the update goroutine")
+		}
+
+		if m.mode != modeLog {
+			t.Fatalf("mode after Enter = %v, want modeLog", m.mode)
+		}
+		if !m.searching {
+			t.Fatal("searching was not set before the traversal left Update")
+		}
+		if got, want := m.filterMarker, "path:internal/log fix"; got != want {
+			t.Fatalf("marker = %q, want %q", got, want)
+		}
+		if q := live.lastQuery(); q == nil || q.Path != "internal/log" || q.Grep != "fix" || q.Author != "" {
+			t.Fatalf("follower query = %+v, want path=internal/log grep=fix", q)
+		}
+		if cmd == nil {
+			t.Fatal("Enter armed no command: the spinner chain was not started")
+		}
+		if frame := m.render(); !strings.Contains(frame, searchingLabel) {
+			t.Fatalf("the first frame after Enter lacks %q:\n%s", searchingLabel, frame)
+		}
+		live.waitRefresh(t) // the traversal ran, on its own goroutine
+
+		// The arrival ends the search and keeps the lens.
+		m.Update(windowMsg{gen: m.followGen, win: m.win})
+		if m.searching {
+			t.Fatal("the arriving window did not end the search state")
+		}
+		if got, want := m.filterMarker, "path:internal/log fix"; got != want {
+			t.Fatalf("the arrival changed the marker to %q", got)
+		}
+		if frame := m.render(); !strings.Contains(frame, filterPrefix+"path:internal/log fix") {
+			t.Fatalf("the settled frame lacks the filter marker:\n%s", frame)
+		}
+	})
+
+	t.Run("Enter on an empty prompt clears the filter", func(t *testing.T) {
+		m, live := withFollower(t)
+		applyFilter(t, m, live, "path:internal/log fix")
+		if m.query == nil {
+			t.Fatal("the fixture never applied a filter")
+		}
+
+		refreshBefore := live.refreshCount()
+		pressKey(m, keyMsg('/'))
+		cmd := pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		if m.query != nil || m.filterMarker != "" {
+			t.Fatalf("an empty query left query=%+v marker=%q", m.query, m.filterMarker)
+		}
+		if q := live.lastQuery(); q != nil {
+			t.Fatalf("an empty query left the follower lens at %+v", q)
+		}
+		if cmd == nil {
+			t.Fatal("clearing the filter launched no traversal command")
+		}
+		live.waitRefresh(t)
+		if got := live.refreshCount(); got <= refreshBefore {
+			t.Fatalf("clearing the filter performed no traversal (refreshes %d, was %d)", got, refreshBefore)
+		}
+	})
+}
+
+// TestFilterMarker pins the footer's live-lens marker: the applied query is
+// visible while a filter is on, it is truncated before the counter or `? help`
+// ever are, and the row never exceeds the pane.
+func TestFilterMarker(t *testing.T) {
+	const long = "path:internal/log/dir/with/a/long/path fix"
+
+	t.Run("the applied query is the marker", func(t *testing.T) {
+		m, live := withFollower(t)
+		applyFilter(t, m, live, long)
+		frame := m.render()
+		// The marker is fitted twice on purpose: fitMarker bounds it to the
+		// state zone's budget, then footerZones' own zone algebra (02-04) re-cuts
+		// it into whatever the widest surviving hint ladder leaves. What must
+		// survive is the prefix and the head of the query, so the view never
+		// looks unfiltered.
+		if !strings.Contains(frame, filterPrefix+"path:internal/log/dir") {
+			t.Fatalf("the frame lacks the marker's head %q:\n%s", filterPrefix+"path:internal/log/dir", frame)
+		}
+		if !strings.Contains(frame, "? help") {
+			t.Fatalf("the marker cost `? help`:\n%s", frame)
+		}
+	})
+
+	t.Run("a long marker truncates before the counter or ? help", func(t *testing.T) {
+		m, live := withFollower(t)
+		applyFilter(t, m, live, long)
+
+		for _, width := range []int{24, 40} {
+			m.width = width
+			m.syncBody()
+			frame := m.render()
+			rows := strings.Split(frame, "\n")
+			row := rows[len(rows)-1]
+			if !strings.HasPrefix(row, "[") {
+				t.Fatalf("at %d cells the counter zone is gone: %q", width, row)
+			}
+			if !strings.Contains(row, "? help") {
+				t.Fatalf("at %d cells `? help` was dropped: %q", width, row)
+			}
+			if w := ansi.StringWidth(row); w != width {
+				t.Fatalf("at %d cells the footer measured %d: %q", width, w, row)
+			}
+			if width == 24 && strings.Contains(row, "internal/log") {
+				t.Fatalf("at 24 cells the marker was not truncated: %q", row)
+			}
+		}
+
+		m.width = 24
+		m.syncBody()
+		if row := lastRow(m.render()); !strings.Contains(row, ellipsis) {
+			t.Fatalf("the truncated marker carries no ellipsis at 24 cells: %q", row)
+		}
+	})
+}
+
+// TestZeroMatch pins LOG-10's zero-match state: a filtered window with no
+// matching commits is a state with its own copy — never the unfiltered empty
+// state — and the marker stays so the view never looks unfiltered.
+func TestZeroMatch(t *testing.T) {
+	t.Run("a filtered empty window renders its own state", func(t *testing.T) {
+		m, _ := withFollower(t)
+		spec := ParseQuery("path:internal/log fix")
+		m.applyQuery(&spec)
+		m.setWindow(log.Window{Commits: []log.Commit{}})
+
+		frame := m.render()
+		if !strings.Contains(frame, zeroMatchHeading) {
+			t.Fatalf("the zero-match frame lacks %q:\n%s", zeroMatchHeading, frame)
+		}
+		if !strings.Contains(frame, zeroMatchHint) {
+			t.Fatalf("the zero-match frame lacks the hint %q:\n%s", zeroMatchHint, frame)
+		}
+		if strings.Contains(frame, emptyHeading) {
+			t.Fatalf("the zero-match frame rendered the unfiltered empty state:\n%s", frame)
+		}
+		if !strings.Contains(frame, filterPrefix) {
+			t.Fatalf("the zero-match frame lost its filter marker:\n%s", frame)
+		}
+	})
+
+	t.Run("an unfiltered empty window keeps the empty state", func(t *testing.T) {
+		m, _ := withFollower(t)
+		m.setWindow(log.Window{Commits: []log.Commit{}})
+		frame := m.render()
+		if !strings.Contains(frame, emptyHeading) {
+			t.Fatalf("the empty frame lacks %q:\n%s", emptyHeading, frame)
+		}
+		if strings.Contains(frame, zeroMatchHeading) {
+			t.Fatalf("the unfiltered empty frame rendered the zero-match state:\n%s", frame)
+		}
+	})
+}
+
+// TestEscSemantics pins the decision lock's two Esc meanings: in prompt mode
+// Esc cancels the edit and the applied filter survives; in log mode Esc clears
+// the filter, its marker and the follower's lens, and re-runs the traversal.
+func TestEscSemantics(t *testing.T) {
+	esc := tea.KeyPressMsg{Code: tea.KeyEsc}
+
+	t.Run("prompt Esc keeps the applied filter", func(t *testing.T) {
+		m, live := withFollower(t)
+		applyFilter(t, m, live, "path:internal/log fix")
+		refreshes := live.refreshCount()
+
+		pressKey(m, keyMsg('/'))
+		m.prompt.SetValue("author:ada")
+		pressKey(m, esc)
+
+		if m.mode != modeLog {
+			t.Fatalf("mode after prompt Esc = %v, want modeLog", m.mode)
+		}
+		if m.prompt.Value() != "" {
+			t.Fatalf("prompt Esc kept the abandoned edit %q", m.prompt.Value())
+		}
+		if got, want := m.filterMarker, "path:internal/log fix"; got != want {
+			t.Fatalf("prompt Esc changed the marker to %q, want %q", got, want)
+		}
+		if q := live.lastQuery(); q == nil || q.Path != "internal/log" {
+			t.Fatalf("prompt Esc changed the follower lens: %+v", q)
+		}
+		if got := live.refreshCount(); got != refreshes {
+			t.Fatalf("prompt Esc ran a traversal (%d, was %d)", got, refreshes)
+		}
+	})
+
+	t.Run("log Esc clears the filter and the lens", func(t *testing.T) {
+		m, live := withFollower(t)
+		applyFilter(t, m, live, "path:internal/log fix")
+
+		cmd := pressKey(m, esc)
+		if m.query != nil || m.filterMarker != "" {
+			t.Fatalf("log Esc left query=%+v marker=%q", m.query, m.filterMarker)
+		}
+		if q := live.lastQuery(); q != nil {
+			t.Fatalf("log Esc left the follower lens at %+v", q)
+		}
+		if cmd == nil {
+			t.Fatal("log Esc launched no traversal back to the unfiltered log")
+		}
+		live.waitRefresh(t)
+		if strings.Contains(m.render(), filterPrefix) {
+			t.Fatal("the marker survived log Esc in the frame")
+		}
+	})
+}
+
+// TestSearchInFlight pins D-04's one-traversal-per-run rule and the live-lens
+// contract: a second Enter while a traversal is parked is a no-op, the
+// `searching...` label is in the first frame, and the filter keeps working on
+// every later refresh (the lens lives on the follower, not on the model).
+func TestSearchInFlight(t *testing.T) {
+	t.Run("a second Enter starts no second traversal", func(t *testing.T) {
+		m, live := withFollower(t)
+		gate := make(chan struct{})
+		live.hold = gate
+		defer close(gate)
+
+		pressKey(m, keyMsg('/'))
+		m.prompt.SetValue("fix")
+		pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		live.waitRefresh(t) // the first traversal ran and is parked
+
+		pressKey(m, keyMsg('/'))
+		m.prompt.SetValue("other")
+		cmd := pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+
+		if cmd != nil {
+			t.Fatal("the second Enter returned a command while a search was in flight")
+		}
+		if got, want := m.filterMarker, "fix"; got != want {
+			t.Fatalf("the second Enter changed the marker to %q, want the in-flight %q", got, want)
+		}
+		if got := live.refreshCount(); got != 1 {
+			t.Fatalf("the second Enter started another traversal: %d refreshes, want 1", got)
+		}
+		if frame := m.render(); !strings.Contains(frame, searchingLabel) {
+			t.Fatalf("the in-flight frame lacks %q:\n%s", searchingLabel, frame)
+		}
+	})
+
+	t.Run("the tick chain dies with the search", func(t *testing.T) {
+		m, live := withFollower(t)
+		pressKey(m, keyMsg('/'))
+		m.prompt.SetValue("fix")
+		cmd := pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		if cmd == nil {
+			t.Fatal("the search did not arm the spinner tick chain")
+		}
+		if _, ok := runCmd(cmd).(spinner.TickMsg); !ok {
+			t.Fatalf("the search's command is not a spinner tick: %T", runCmd(cmd))
+		}
+		if _, tick := m.Update(spinner.TickMsg{}); tick == nil {
+			t.Fatal("a tick while searching did not re-arm the chain")
+		}
+		live.waitRefresh(t)
+
+		m.Update(windowMsg{gen: m.followGen, win: m.win})
+		if m.searching {
+			t.Fatal("the arrival did not end the search")
+		}
+		if _, tick := m.Update(spinner.TickMsg{}); tick != nil {
+			t.Fatal("a landed search re-armed the spinner tick chain")
+		}
+	})
+
+	t.Run("the counter keeps counting inside a filtered view", func(t *testing.T) {
+		m, live := withFollower(t)
+		m.setWindow(seqWindow(40, 0)) // taller than the pane: the bottom freezes
+		pressKey(m, keyMsg('G'))
+		if atTop(m.vp.YOffset()) {
+			t.Fatal("the fixture never left the top")
+		}
+		applyFilter(t, m, live, "fix")
+
+		arrived := prependWindow(m.win, 2)
+		m.Update(windowMsg{gen: m.followGen, win: arrived})
+
+		if m.searching {
+			t.Fatal("the arrival did not end the search state")
+		}
+		if got, want := m.newCount, 2; got != want {
+			t.Fatalf("+N new inside the filtered view = %d, want %d", got, want)
+		}
+		if got, want := m.filterMarker, "fix"; got != want {
+			t.Fatalf("the marker after a filtered arrival = %q, want %q", got, want)
+		}
+	})
+}
+
+// lastRow is the frame's final row — the footer, which is always last.
+func lastRow(frame string) string {
+	rows := strings.Split(frame, "\n")
+	return rows[len(rows)-1]
+}

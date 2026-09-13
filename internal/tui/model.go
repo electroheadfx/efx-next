@@ -19,13 +19,16 @@
 // from the sanitized model through internal/render's palette; no git-produced
 // byte is ever forwarded (T-01-01, T-02-01).
 //
-// Exactly three wake-ups are permitted, and the rule that separates them is
-// whether they have a transient state to end: the spinner's tick chain and the
-// prompt cursor's blink chain are armed only while their state is live and are
-// never re-armed once it ends, so an idle view writes nothing; the label-only
-// ticker (live.go) always re-arms, because its whole purpose is to notice time
-// passing with no filesystem event — it costs nothing because a tick with no
-// changed label mutates no row and leaves the frame byte-identical.
+// Exactly two wake-ups are permitted, and the rule that separates them is
+// whether they have a transient state to end: the spinner's tick chain is
+// armed only while an extraction or a filter traversal is in flight and is
+// never re-armed once both have landed, so an idle view writes nothing; the
+// label-only ticker (live.go) always re-arms, because its whole purpose is to
+// notice time passing with no filesystem event — it costs nothing because a
+// tick with no changed label mutates no row and leaves the frame
+// byte-identical. The prompt is deliberately outside this budget: its input is
+// built with zero styles and its virtual cursor off, so no keystroke arms a
+// blink chain.
 package tui
 
 import (
@@ -39,17 +42,19 @@ import (
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/lmarques/efx-next/internal/follow"
+	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 	"github.com/lmarques/efx-next/internal/watch"
 )
 
 // mode is the UI-SPEC's strict precedence ladder: prompt > help > filter >
-// quit. Only log and help exist in this plan; modePrompt is reserved for the
-// `/` filter prompt (plan 02-06) so the enum does not need reshaping later.
+// quit. All three modes exist: modePrompt is the `/` filter prompt, whose
+// precedence is what makes `q` a character there and `Esc` a cancel.
 type mode int
 
 const (
@@ -90,6 +95,10 @@ type diagnosticsMsg struct {
 // forking git; the production implementation is *follow.Follower.
 type follower interface {
 	SetLimit(n int)
+	// SetQuery applies — or, with nil, clears — the live-lens filter (D-06).
+	// The spec then lives on the follower's options, so every later refresh
+	// re-runs the traversal with no further work in the model.
+	SetQuery(q *git.SearchSpec)
 	ForceRefresh(ctx context.Context) error
 	Diagnostics() []string
 	Close() error
@@ -169,10 +178,30 @@ type model struct {
 	// observeArrival and cleared whenever the offset reaches 0 — the freeze
 	// state is the offset itself, so nothing can desync the two (D-02).
 	newCount int
-	// spin is the trailing status row's ASCII spinner. Its tick chain is armed
-	// when a load begins and is never re-armed once nothing is in flight, so an
-	// idle view produces no wake-up at all (the UI-SPEC's permitted wake-ups).
+	// spin is the trailing status row's ASCII spinner, shared with the filter
+	// search's footer label. Its tick chain is armed when a load or a search
+	// begins and is never re-armed once both have landed, so an idle view
+	// produces no wake-up at all (the UI-SPEC's permitted wake-ups).
 	spin spinner.Model
+
+	// prompt is the `/` filter prompt: the UI-SPEC's label, placeholder and
+	// character limit. Its value passes the boundary rule (filter.go) after
+	// every update, so the stored, rendered and handed-over text is sanitized
+	// at all times.
+	prompt textinput.Model
+	// query is the applied filter — D-06's live lens. The same pointer lives on
+	// the follower's options, so every refresh re-runs the traversal; nil is
+	// "unfiltered" and is the only cleared form (an empty spec is a bug, not a
+	// state).
+	query *git.SearchSpec
+	// filterMarker is the footer's `filter:` text, reconstructed from the
+	// parsed spec (never copied from the prompt buffer), so a value the grammar
+	// dropped cannot come back through the frame.
+	filterMarker string
+	// searching is true while one filter traversal is in flight: the footer's
+	// state zone says `searching...` and a second Enter is a no-op. It is
+	// cleared by the window the traversal lands, never by a timer.
+	searching bool
 
 	// anchor is the identity of the commit the cursor sits on (D-10). A window
 	// replacement re-resolves it against the new commit list, so the marker
@@ -258,6 +287,20 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, profi
 		keys:    defaultKeyMap(),
 		help:    h,
 	}
+	// The prompt carries the UI-SPEC's label and placeholder. Its styles are
+	// the zero value and its virtual cursor is off: the cursor's reverse-video
+	// block is the one SGR the zero styles cannot suppress, and a labelled
+	// prompt does not need a drawn cursor — while its absence also keeps the
+	// blink chain out of the wake-up budget entirely.
+	p := textinput.New()
+	p.Prompt = promptLabel
+	p.Placeholder = promptPlaceholder
+	p.CharLimit = promptCharLimit
+	p.SetStyles(textinput.Styles{})
+	p.SetVirtualCursor(false)
+	m.prompt = p
+	m.syncPromptWidth()
+
 	// SoftWrap is off — one row per commit, never wrapped (the locked product
 	// decision); the viewport's horizontal cut is the narrow pane's answer.
 	// The step matches panStep, which is what the model's own pan branches
@@ -350,6 +393,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.followErr = msg.err
 		m.degraded = true
 		m.loading = false
+		// A failed traversal ends the search state too: the banner announces
+		// the failure, and a footer still saying `searching...` would claim a
+		// traversal that has already returned.
+		m.searching = false
 		m.syncBody()
 		return m, nil
 
@@ -365,6 +412,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.syncPromptWidth()
 		// A resize is an explicit user action: it clears the fill cap, so a
 		// taller pane refills even after an exhausted fill burst (T-02-12).
 		m.fillAttempts = 0
@@ -391,7 +439,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, labelTick()
 
 	case spinner.TickMsg:
-		if !m.loading {
+		if !m.loading && !m.searching {
 			// The chain ends here: nothing is in flight, so the tick is not
 			// re-armed and an idle view wakes nobody. The status row is either
 			// absent or the static end-of-history literal by now.
@@ -401,6 +449,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		m.syncBody()
 		return m, cmd
+
+	case tea.PasteMsg:
+		// A bracketed paste is offered to the prompt alone: in every other mode
+		// the model has no text field to receive it.
+		if m.mode != modePrompt {
+			return m, nil
+		}
+		return m, m.promptUpdate(msg)
 
 	case tea.KeyPressMsg:
 		return m.updateKey(msg)
@@ -461,6 +517,10 @@ func (m *model) setWindow(win log.Window) tea.Cmd {
 	m.anchor = m.hashAt(m.cursor)
 
 	m.loading = false
+	// Any arriving window is the traversal's product — the load's or the
+	// filter's — so it ends both in-flight states. Nothing else could have
+	// emitted it.
+	m.searching = false
 	m.state = ""
 	m.syncBody()
 	m.followCursor()
@@ -603,6 +663,11 @@ func (m *model) syncBody() {
 	switch {
 	case len(m.rows.rows) == 0 && m.loading:
 		lines = []string{m.statusRow()}
+	case len(m.rows.rows) == 0 && m.query != nil:
+		// A filtered window with no matching commits is a state, not an error
+		// (LOG-10): its own copy, and the dim line names the way back — the
+		// marker stays in the footer so the view never looks unfiltered.
+		lines = []string{zeroMatchHeading, render.Style(zeroMatchHint, render.SGRDim, m.profile.Enabled)}
 	case len(m.rows.rows) == 0:
 		// An empty window is a state, not an error: an unborn HEAD lands here
 		// and the dim body line says what to do about it.
@@ -691,6 +756,12 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if keyMatches(msg, m.keys.Interrupt) {
 		return m, tea.Quit
 	}
+	if m.mode == modePrompt {
+		// Prompt mode outranks every other mode (the UI-SPEC's ladder), so
+		// every printable key here is text — including `q` — and only Enter,
+		// Esc and the interrupt above mean anything else.
+		return m, m.promptKey(msg)
+	}
 	if m.mode == modeHelp {
 		// In help mode `?`, `esc` and `q` all close the overlay (UI-SPEC Help
 		// mode table); nothing here forwards a movement key anywhere.
@@ -702,8 +773,17 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case keyMatches(msg, m.keys.Help):
 		m.mode = modeHelp
+	case keyMatches(msg, m.keys.Search):
+		return m, m.openPrompt()
 	case keyMatches(msg, m.keys.Quit):
 		return m, tea.Quit
+	case keyMatches(msg, m.keys.Esc):
+		// Log-mode `Esc` clears the applied filter — D-06's escape back to the
+		// unfiltered live log, and the one the zero-match hint advertises. The
+		// prompt's `Esc` means cancel instead (see promptKey); the two meanings
+		// are the decision lock that reconciles the UI-SPEC's prompt table and
+		// D-06. A no-op when no filter is applied.
+		return m, m.clearQuery()
 	case keyMatches(msg, m.keys.Refresh):
 		return m, m.refreshCmd()
 
@@ -744,6 +824,145 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+// openPrompt is `/`: the prompt takes the footer and the focus, starting from
+// an empty value so its placeholder advertises the grammar. The applied filter,
+// if any, is untouched — it stays live while a new query is typed.
+func (m *model) openPrompt() tea.Cmd {
+	m.prompt.SetValue("")
+	m.mode = modePrompt
+	return m.prompt.Focus()
+}
+
+// promptKey is prompt mode's table. Esc cancels the prompt and keeps the
+// applied filter (the decision lock); Enter runs the query; every other key is
+// the input's. The value passes the boundary rule after every update, so the
+// text is sanitized before it is stored or rendered.
+func (m *model) promptKey(msg tea.KeyPressMsg) tea.Cmd {
+	switch {
+	case keyMatches(msg, m.keys.Esc):
+		m.leavePrompt()
+		return nil
+	case keyMatches(msg, m.keys.Enter):
+		return m.runQuery()
+	}
+	return m.promptUpdate(msg)
+}
+
+// promptUpdate forwards one message to the input and re-applies the boundary
+// rule to the value it produced. SetValue is called only when the rule actually
+// changed something, because it can move the cursor to the end — a sanitizer
+// that ran unconditionally would fight the user's own editing.
+func (m *model) promptUpdate(msg tea.Msg) tea.Cmd {
+	out, cmd := m.prompt.Update(msg)
+	m.prompt = out
+	if v := m.prompt.Value(); sanitizeQuery(v) != v {
+		m.prompt.SetValue(sanitizeQuery(v))
+	}
+	return cmd
+}
+
+// leavePrompt closes the prompt and discards the edit — "cancel the prompt"
+// means the typed text is not kept — while the previously applied filter stays
+// exactly as it was (the locked reconciliation of the UI-SPEC's prompt table
+// with D-06).
+func (m *model) leavePrompt() {
+	m.prompt.SetValue("")
+	m.prompt.Blur()
+	m.mode = modeLog
+}
+
+// runQuery is the prompt's Enter: the typed text becomes a spec through the
+// phase's one grammar, an empty spec clears the filter, and anything else
+// becomes the live lens with one traversal launched off the update goroutine.
+// A second Enter while a traversal is in flight is a no-op — D-04's
+// one-traversal-per-run is a rule, not a hope.
+func (m *model) runQuery() tea.Cmd {
+	spec := ParseQuery(m.prompt.Value())
+	m.leavePrompt()
+	if m.searching {
+		return nil
+	}
+	if spec.Empty() {
+		return m.clearQuery()
+	}
+	q := spec
+	m.applyQuery(&q)
+	return m.startSearch()
+}
+
+// clearQuery drops the applied filter and re-runs the traversal: the unfiltered
+// live log is one extraction away, never an in-memory re-render. It is a no-op
+// when no filter is applied, so log-mode Esc is inert on an unfiltered view.
+func (m *model) clearQuery() tea.Cmd {
+	if m.query == nil {
+		return nil
+	}
+	m.applyQuery(nil)
+	return m.startSearch()
+}
+
+// applyQuery installs — or, with nil, clears — the live-lens filter. The spec
+// lives in two places on purpose: on the model (the marker, the Esc semantics,
+// the zero-match state) and on the follower's options, guarded by the same
+// mutex startFollower reads them under, so a follower rebuilt by `r` is born
+// holding the filter instead of silently losing it. The pointer is shared, not
+// copied: nothing may mutate it after this call.
+func (m *model) applyQuery(spec *git.SearchSpec) {
+	if spec != nil && spec.Empty() {
+		spec = nil
+	}
+	m.query = spec
+	if spec == nil {
+		m.filterMarker = ""
+	} else {
+		m.filterMarker = spec.String()
+	}
+	m.state = ""
+	m.mu.Lock()
+	m.opts.Query = spec
+	f := m.follower
+	m.mu.Unlock()
+	if f != nil {
+		f.SetQuery(spec)
+	}
+}
+
+// startSearch puts one filter traversal in flight. Two rules are structural:
+// the state is set before the work leaves this goroutine, so the first frame
+// after Enter already shows `searching...`; and the refresh runs on its own
+// goroutine, because the follower's emit closure sends on an unbuffered channel
+// and a synchronous refresh from Update would deadlock against the event loop
+// (T-02-13). With no follower there is nothing to refresh, so the state is not
+// entered at all — a sticky `searching...` would claim a traversal that can
+// never land.
+//
+// The returned command arms the spinner chain unless it is already armed for a
+// load: the two in-flight states share one chain, and a second arm would tick
+// twice.
+func (m *model) startSearch() tea.Cmd {
+	if m.searching {
+		return nil
+	}
+	m.mu.Lock()
+	f := m.follower
+	gen := m.followGen
+	m.mu.Unlock()
+	if f == nil {
+		return nil
+	}
+	armed := m.loading
+	m.searching = true
+	go func() {
+		if err := f.ForceRefresh(m.ctx); err != nil {
+			m.fail(gen, err)
+		}
+	}()
+	if armed {
+		return nil
+	}
+	return m.spin.Tick
 }
 
 // moveBy is one cursor motion of delta commits, then the viewport follows and

@@ -35,6 +35,20 @@ const (
 	loadingLabel  = "loading..."
 	endOfHistory  = "end of history"
 	headNotLoaded = "HEAD not loaded - r refreshes"
+	// The filter surfaces. `filter:` is the footer marker's token and the state
+	// zone renders it immediately before the reconstructed query;
+	// zeroMatchHeading is the filtered view's own empty state (never the
+	// unfiltered `no commits yet`) and its hint names the documented way back.
+	searchingLabel    = "searching..."
+	filterPrefix      = "filter:"
+	zeroMatchHeading  = "no commits match this filter"
+	zeroMatchHint     = "Esc clears the filter"
+	promptLabel       = "filter: "
+	promptPlaceholder = "author:  path:"
+	// promptCharLimit is the UI-SPEC's input cap: the grammar has no length
+	// rule of its own (a 300-character query parses), so the limit is a UI
+	// concern and lives here beside the other prompt literals.
+	promptCharLimit = 256
 	// The banner row's four literals: the death pair (bold red) and the
 	// reduced-coverage pair (dim), each selected by width in live.go's banner().
 	bannerLong      = "! live updates stopped - r to retry"
@@ -135,12 +149,53 @@ func (m *model) body() []string {
 }
 
 // footer is exactly one row, always last: the counter zone, the state zone,
-// then the hints. The state zone is empty in this plan — D-14's quiet-by-default
-// means state appears only when abnormal — while the counter and the hints are
-// always composed; the filter marker and copy confirmation arrive with the plans
-// that own them.
+// then the hints. D-14's quiet-by-default means the state zone appears only
+// when abnormal — a filter marker, an in-flight search or a copy confirmation
+// — while the counter and the hints are always composed.
+//
+// In prompt mode the prompt line is the footer's leftmost zone instead of the
+// counter, and the ladder composes exactly as it always does; at the UI-SPEC's
+// prompt width the input fills the row, so the ladder finds no room and the
+// prompt is the row — the same bytes the zone arithmetic's totality clamp
+// would produce. The input is built with zero styles, so nothing in this row
+// can carry an escape byte.
 func (m *model) footer() string {
-	return footerZones(m.width, m.counterZone(), m.stateZone(), m.keys.hintLadder(), m.help)
+	left, state := m.counterZone(), m.stateZone()
+	if m.mode == modePrompt {
+		left, state = m.prompt.View(), ""
+	}
+	return footerZones(m.width, left, state, m.keys.hintLadder(), m.help)
+}
+
+// syncPromptWidth sizes the prompt's horizontal scroll window from the footer:
+// the pane minus the label minus one cell of breathing room (UI-SPEC). The
+// input scrolls rather than wraps, so the footer stays exactly one row.
+func (m *model) syncPromptWidth() {
+	m.prompt.SetWidth(max(0, m.width-lipgloss.Width(m.prompt.Prompt)-1))
+}
+
+// narrowestHint is the width of the ladder's last entry — `? help`, the group
+// that is never dropped — measured with the help component at an unbounded
+// width exactly as footerZones renders it. It is the room the footer
+// guarantees to the hints at every width.
+func (m *model) narrowestHint() int {
+	ladder := m.keys.hintLadder()
+	if len(ladder) == 0 {
+		return 0
+	}
+	h := m.help
+	h.SetWidth(1 << 20)
+	return lipgloss.Width(h.ShortHelpView(ladder[len(ladder)-1]))
+}
+
+// stateBudget is the room the state zone may occupy before the counter or
+// `? help` would be at risk: the pane minus the left zone, both zone gaps and
+// the narrowest ladder entry. The growable state — the filter marker — is
+// fitted to this budget before footerZones ever measures it, so the marker
+// truncates first and the zones that must never drop are never the ones to
+// give way.
+func (m *model) stateBudget() int {
+	return m.width - lipgloss.Width(m.counterZone()) - 2*len(zoneGap) - m.narrowestHint()
 }
 
 // counterZone is the footer's left zone: `[<]N/M[>]`, the body's current offset

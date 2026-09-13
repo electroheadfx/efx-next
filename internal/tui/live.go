@@ -111,8 +111,17 @@ func newCountLabel(n int) string {
 //
 // Degradation is not in this list: watcher death and reduced coverage own the
 // banner row above the body, never the footer (D-12).
+//
+// The marker is the list's only growable string, so it alone is fitted — by
+// filter.go's marker rule, to the room the zone has after the counter and
+// `? help` — and the frozen literals above it are rendered whole.
 func (m *model) footerState() string {
-	if m.state != "" {
+	switch {
+	case m.searching:
+		return searchingLabel + " " + m.spin.View()
+	case m.filterMarker != "":
+		return fitMarker(filterPrefix+m.filterMarker, m.stateBudget())
+	case m.state != "":
 		return m.state
 	}
 	return newCountLabel(m.newCount)

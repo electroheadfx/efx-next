@@ -133,13 +133,21 @@ func renderFrame(win log.Window, width, height int, profile render.Profile) stri
 func goldenFrame(t *testing.T, name string, win log.Window, width, height int, profile render.Profile) string {
 	t.Helper()
 	got := renderFrame(win, width, height, profile)
+	goldenBytes(t, name, got, profile)
+	return got
+}
 
+// goldenBytes is goldenFrame's comparison half, split out for the fixtures that
+// need a model the window-and-size constructor cannot express (the zero-match
+// state is a window plus an applied filter).
+func goldenBytes(t *testing.T, name, got string, profile render.Profile) {
+	t.Helper()
 	path := filepath.Join("testdata", name+".golden")
 	if *update {
 		if err := os.WriteFile(path, []byte(got+"\n"), 0o644); err != nil {
 			t.Fatalf("write %s: %v", path, err)
 		}
-		return got
+		return
 	}
 
 	raw, err := os.ReadFile(path)
@@ -153,7 +161,6 @@ func goldenFrame(t *testing.T, name string, win log.Window, width, height int, p
 	if !profile.Enabled && strings.ContainsRune(got, '\x1b') {
 		t.Fatalf("monochrome fixture %s contains an ESC byte:\n%s", name, got)
 	}
-	return got
 }
 
 // TestGoldenFrames freezes the two live-log frames. The fixture bytes are the
@@ -260,6 +267,47 @@ func TestGoldenFrames(t *testing.T) {
 			t.Fatalf("the compact tier rendered a full-tier field:\n%s", got)
 		}
 	})
+}
+
+// zeroMatchModel is the zero-match fixture's model: an empty window under an
+// applied filter, the state a search that matched nothing leaves behind.
+func zeroMatchModel(t *testing.T) *model {
+	t.Helper()
+	m, _ := withFollower(t)
+	m.width, m.height = 80, 24
+	// The query first, the filtered window second: the arrival is what re-syncs
+	// the body, exactly as the real search's window would.
+	spec := ParseQuery("path:internal/log fix")
+	m.applyQuery(&spec)
+	m.setWindow(log.Window{Commits: []log.Commit{}})
+	return m
+}
+
+// TestGoldenZeroMatch freezes LOG-10's zero-match state at 80x24: the body's
+// two lines, the `filter:` marker in the footer's state zone, the counter and
+// the hints intact — and, logically, never the unfiltered `no commits yet`
+// copy that would make a filtered view look unfiltered.
+func TestGoldenZeroMatch(t *testing.T) {
+	got := strings.TrimSuffix(zeroMatchModel(t).render(), "\n")
+	goldenBytes(t, "search-zero-matches", got, render.Profile{})
+
+	rows := strings.Split(got, "\n")
+	if len(rows) != 24 {
+		t.Fatalf("the zero-match frame is %d rows, want the pane's 24:\n%s", len(rows), got)
+	}
+	footer := rows[len(rows)-1]
+	if !strings.Contains(footer, "? help") {
+		t.Fatalf("the last row is not the footer: %q", footer)
+	}
+	if !strings.Contains(footer, filterPrefix+"path:internal/log fix") {
+		t.Fatalf("the footer lost the filter marker: %q", footer)
+	}
+	if !strings.Contains(got, zeroMatchHeading) || !strings.Contains(got, zeroMatchHint) {
+		t.Fatalf("the body lost the zero-match copy:\n%s", got)
+	}
+	if strings.Contains(got, emptyHeading) {
+		t.Fatalf("the zero-match frame rendered the unfiltered empty state:\n%s", got)
+	}
 }
 
 // TestGoldenTierFrames freezes the LOG-07 ladder at its three declared sizes.
