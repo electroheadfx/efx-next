@@ -35,7 +35,9 @@ const scriptPath = "/usr/bin/script"
 // terminal rather than the repository even when the working directory is not a
 // repository at all.
 func TestTUINonTTYRefusal(t *testing.T) {
-	const want = "the interactive view needs a terminal"
+	// The whole refusal, not a fragment of it: the copy names the machine-
+	// readable mode the redirected caller should use instead.
+	const want = "efx-next: the interactive view needs a terminal; use efx-next log or efx-next log --json"
 
 	t.Run("inside a repository", func(t *testing.T) {
 		stdout, stderr, code := runEf(t, newTempRepo(t))
@@ -46,7 +48,7 @@ func TestTUINonTTYRefusal(t *testing.T) {
 			t.Fatalf("a refused run wrote %d bytes to stdout: %q", len(stdout), stdout)
 		}
 		if !strings.Contains(string(stderr), want) {
-			t.Fatalf("stderr does not carry the terminal refusal: %s", stderr)
+			t.Fatalf("stderr does not carry the terminal refusal verbatim:\n%s", stderr)
 		}
 	})
 
@@ -59,7 +61,7 @@ func TestTUINonTTYRefusal(t *testing.T) {
 			t.Fatalf("a refused run wrote %d bytes to stdout: %q", len(stdout), stdout)
 		}
 		if !strings.Contains(string(stderr), want) {
-			t.Fatalf("the terminal guard did not fire first: %s", stderr)
+			t.Fatalf("the terminal guard did not fire first:\n%s", stderr)
 		}
 		if strings.Contains(string(stderr), "not a git repository") {
 			t.Fatalf("discovery ran before the terminal guard: %s", stderr)
@@ -121,8 +123,20 @@ type ptySession struct {
 	mu  sync.Mutex
 	out bytes.Buffer
 	err error
+	// notify is closed and replaced on every write, so a waiter sleeps in a
+	// select instead of polling the buffer on a timer.
+	notify chan struct{}
 
 	done chan struct{}
+}
+
+// append stores one chunk of session output and wakes any waiter.
+func (s *ptySession) append(p []byte) {
+	s.mu.Lock()
+	s.out.Write(p)
+	close(s.notify)
+	s.notify = make(chan struct{})
+	s.mu.Unlock()
 }
 
 // startPTY runs the binary under a real tty in dir. The payload sets a 24x80
@@ -138,6 +152,7 @@ func startPTY(t *testing.T, dir string) *ptySession {
 	s := &ptySession{
 		typescript: filepath.Join(tmp, "session.ts"),
 		pidfile:    filepath.Join(tmp, "child.pid"),
+		notify:     make(chan struct{}),
 		done:       make(chan struct{}),
 	}
 
@@ -169,9 +184,7 @@ func startPTY(t *testing.T, dir string) *ptySession {
 		for {
 			n, err := stdout.Read(buf)
 			if n > 0 {
-				s.mu.Lock()
-				s.out.Write(buf[:n])
-				s.mu.Unlock()
+				s.append(buf[:n])
 			}
 			if err != nil {
 				break
@@ -201,22 +214,28 @@ func (s *ptySession) snapshot() string {
 	return s.out.String()
 }
 
-// waitForOutput blocks until the session's stdout carries want. Watching the
-// byte stream rather than sleeping is what makes the input write race-free:
-// the pattern can only appear after the program's startup is complete.
+// waitForOutput blocks until the session's stdout carries want. It waits on the
+// writer's notification rather than polling, and the timer is a deadline that
+// fails the test, never a synchronization step: watching the byte stream is
+// what makes the later input write race-free, because the pattern can only
+// appear once the program's startup is complete.
 func (s *ptySession) waitForOutput(t *testing.T, want string, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
 	for {
-		if strings.Contains(s.snapshot(), want) {
+		s.mu.Lock()
+		seen := strings.Contains(s.out.String(), want)
+		notify := s.notify
+		s.mu.Unlock()
+		if seen {
 			return
 		}
 		select {
+		case <-notify:
 		case <-s.done:
 			t.Fatalf("the session ended before %q appeared:\n%q", want, s.snapshot())
-		case <-time.After(10 * time.Millisecond):
-		}
-		if time.Now().After(deadline) {
+		case <-deadline.C:
 			t.Fatalf("no %q in the session output within %v:\n%q", want, timeout, s.snapshot())
 		}
 	}
