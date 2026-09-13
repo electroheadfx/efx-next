@@ -1,52 +1,52 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 01
-current_phase_name: Headless Foundation
-status: executing
-stopped_at: Completed 01-05-PLAN.md
-last_updated: "2026-09-13T07:19:28.727Z"
-last_activity: 2026-09-12
-last_activity_desc: Phase 01 execution started
-state_head: ae721254eb7b453e9881dfd99f574e9ffd8e0ddb
+current_phase: 2
+current_phase_name: Live Log View
+status: planning
+stopped_at: Phase 01 complete, ready to plan Phase 2
+last_updated: "2026-09-13T14:43:49.953Z"
+last_activity: 2026-09-13
+last_activity_desc: Phase 01 complete, transitioned to Phase 2
+state_head: 381428c21031c1e24f7138ac0c8e2e6d9329415c
 progress:
   total_phases: 5
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 5
   completed_plans: 5
-  percent: 0
+  percent: 20
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-12)
+See: .planning/PROJECT.md (updated 2026-09-13)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Phase 01 — Headless Foundation
+**Current focus:** Phase 2 — Live Log View
 
 ## Current Position
 
-Phase: 01 (Headless Foundation) — EXECUTING
-Plan: 5 of 5
-Status: Ready to execute
-Last activity: 2026-09-12 — Phase 01 execution started
+Phase: 2 — Live Log View
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-09-13 — Phase 01 complete, transitioned to Phase 2
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██░░░░░░░░] 20%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 0
-- Average duration: —
-- Total execution time: 0 hours
+- Total plans completed: 5
+- Average duration: 14 min
+- Total execution time: ~1.2 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| - | - | - | - |
+| 01 | 5 | - | - |
 
 **Recent Trend:**
 
@@ -101,9 +101,9 @@ None yet.
 
 ### Blockers/Concerns
 
-- Phase 1: FSEvents fallback undecided until the `watch --verbose` spike produces real observations (contained to `internal/watch`).
+- [Phase 1, carried] Three parse-side data-quality warnings were accepted, not fixed: `graphAlphabet` in `internal/log/parse.go` omits `-` and `.` (wide octopus rows lose `graphPrefix`), the `0x1F` rejoin assumes only the subject is free-form, and dates bypass sanitization. Measured 0 ESC bytes; they will be visible once the Phase 2 view renders the graph.
 - Phase 5: on-demand build/test command config location unresolved — `.planning/config.json` is off-limits (read-only invariant); use a separate read-only project file.
-- Toolchain: local Go is 1.25.6 but glamour v2 requires >= 1.25.8 (recommend 1.27.1); `charm.land/*/v2` modules are not in the local module cache, so the first `go get` needs network.
+- Toolchain: Go 1.27.1 is now installed (the Phase 1 blocker — local 1.25.6 vs glamour's >= 1.25.8 — is resolved). `charm.land/*/v2` modules are still not in the local module cache, so Phase 2's first `go get` needs network.
 - Phase 3: real-world `VERIFICATION` status/`score` shapes and UAT vocabularies must be sampled before locking parse rules.
 
 ## Deferred Items
@@ -116,6 +116,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-13T07:19:28.711Z
-Stopped at: Completed 01-05-PLAN.md
+Last session: 2026-09-13T14:43:49.953Z
+Stopped at: Phase 01 complete, ready to plan Phase 2
 Resume file: None

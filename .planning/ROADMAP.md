@@ -33,7 +33,7 @@ efx-next is an event-driven state mirror: both views render a filesystem that gi
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Headless Foundation** - Git seam, bounded-window data model and event-driven watcher, exposed as a scriptable `efx-next log`
+- [x] **Phase 1: Headless Foundation** - Git seam, bounded-window data model and event-driven watcher, exposed as a scriptable `efx-next log` (completed 2026-09-13)
 - [ ] **Phase 2: Live Log View** - Keyboard-driven, narrow-pane commit log that keeps itself current without relaunching
 - [ ] **Phase 3: GSD Parser (Headless)** - Deterministic, tolerant parser for `.planning/` artifacts, exposed as `efx-next recap --json`
 - [ ] **Phase 4: Recap Dashboard & Derived KPIs** - Waves → phases → plans drill-down, live `.planning/` refresh, progress and error KPIs from artifacts
@@ -151,7 +151,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Headless Foundation | 5/5 | In Progress|  |
+| 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
 | 2. Live Log View | 0/TBD | Not started | - |
 | 3. GSD Parser (Headless) | 0/TBD | Not started | - |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |

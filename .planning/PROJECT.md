@@ -14,11 +14,15 @@ The project's state — live commits and GSD progress — is always visible and 
 
 ### Validated
 
-(None yet — ship to validate)
+- ✓ Scriptable `efx-next log` subcommand: bounded window over the commit graph with `--limit`/`--skip` paging, text and JSON output usable outside a TTY, frozen two-valued exit contract, and a colour contract (`--color=never` byte-identical to SGR-stripped `--color=always`) — Phase 1
+- ✓ Zero-polling liveness: commit, checkout, branch/tag create-move-delete (flat, namespaced, and remote-tracking) each trigger exactly one refresh within ~1 s; working-tree saves trigger none; idle CPU ~0; `git gc`/packed refs and detached/unborn HEAD never kill the watcher — Phase 1
+- ✓ Single self-contained static binary (`CGO_ENABLED=0`) with no runtime dependency beyond the system `git`; works in any terminal — Phase 1
+- ✓ Strictly read-only toward the repository and `.planning/` — no lock files, no index/HEAD movement, recursive `.planning/` digest byte-identical after every run path — Phase 1
+- ✓ Untrusted commit subjects and branch names cannot inject terminal escapes in either presenter — Phase 1
 
 ### Active
 
-- [ ] User can open efx-next in any git repo pane and see a live git log that refreshes on new commits/checkouts (watch `.git` internals, zero polling, near-zero idle CPU)
+- [ ] User can open efx-next in any git repo pane and see a live git log that refreshes on new commits/checkouts (the watch/refresh contract is proven headlessly in Phase 1; the interactive view lands in Phase 2)
 - [ ] User can scroll vertically through commit history (older/newer commits beyond the initial window)
 - [ ] User can scroll horizontally to read long commit lines in a narrow pane (no truncation)
 - [ ] User can select a commit with the keyboard and see it highlighted
@@ -26,8 +30,8 @@ The project's state — live commits and GSD progress — is always visible and 
 - [ ] User can see a KPI dashboard: progress (phases/plans complete), lines of code, error counts
 - [ ] Error KPIs: GSD verification failures (KO/blocked/human checkpoints) and git state refresh automatically; build/test errors compute on explicit key press via a per-project configurable command
 - [ ] Recap refreshes automatically when `.planning/` files change on disk (e.g. while Claude Code is executing a phase)
-- [ ] User can run scriptable subcommands (e.g. `efx-next log`, `efx-next recap`) in addition to the interactive TUI
-- [ ] Tool works standalone in any terminal emulator (no hard dependency on herdr)
+- [ ] User can run the scriptable `efx-next recap` subcommand (the `efx-next log` half shipped in Phase 1)
+- [ ] Log follower works inside a linked worktree — refs written to the shared git common dir refresh, with the two-root layout (`.git` + common dir) and its containment rules — emerged in Phase 1
 
 ### Out of Scope
 
@@ -72,6 +76,13 @@ The project's state — live commits and GSD progress — is always visible and 
 | fsnotify watch on `.git` + `.planning/` | Proven by gitlglive: event-driven liveness at zero polling cost | — Pending |
 | Build/test error KPI computed on demand only | Auto-refresh would run heavy project commands (e.g. `cargo check`) repeatedly | — Pending |
 | glamour rather than glow for markdown | `glow` is an application, not a library; `glamour` is the rendering library underneath it | — Pending |
+| Two-valued exit contract: 0 success (including unborn HEAD), 1 for every rejection and runtime failure | A script branches on one condition; the rejected-flag paths are proven to spawn no `git` process at all | ✓ Phase 1 |
+| The parse boundary is the single sanitize site | `encoding/json` escapes C0 but leaves DEL raw, so a presenter-level strip would remove our own SGR styling and hide parse-boundary regressions | ✓ Phase 1 |
+| Liveness gate is a gc-invariant fingerprint: sha256(HEAD contents + 0x00 + `for-each-ref`) | `git gc`/`pack-refs` rewrite the refs directory without changing observable state; gating on the fingerprint makes those non-events instead of spurious refreshes | ✓ Phase 1 |
+| Read-only is proven on state, not intent | Asserting absence of intent is unfalsifiable; lock-file walks, index/HEAD before-after, and a recursive `.planning/` digest are checkable | ✓ Phase 1 |
+| Watch the git common dir as a second root for linked worktrees | Git writes a worktree's refs into the shared common dir, so a single-root watch silently misses them — discovered by code review in Phase 1 | ✓ Phase 1 |
+| A failed watch-set extension is watcher death, never a silently narrowed set | Degrading quietly would make the tool look live while it had stopped observing; the failure is loud instead | ✓ Phase 1 |
+| Watch coverage is repository-derived and bounded (`refs/`/`logs/` walked under `maxNamespaceDepth=8`) | Build-time-only coverage missed namespaces created at runtime; bounded breadth keeps the fd budget finite | ✓ Phase 1 |
 
 ## Evolution
 
@@ -91,4 +102,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-12 after initialization*
+*Last updated: 2026-09-13 after Phase 01*
