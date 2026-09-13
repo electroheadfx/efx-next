@@ -98,6 +98,7 @@ Register authored at plan time (all five plans carry a `<threat_model>` block), 
 | Audit Date | Threats Total | Closed | Open | Run By |
 |------------|---------------|--------|------|--------|
 | 2026-09-13 | 33 | 33 | 0 | Claude (orchestrator, ASVS L1 control-presence audit; behavioural evidence cross-checked against `01-VERIFICATION.md`) |
+| 2026-09-13 (re-verification) | 33 | 33 | 0 | Claude (orchestrator, ASVS L1 re-audit at grep depth; register re-derived from all five PLAN `<threat_model>` blocks, controls and pinning tests re-confirmed in the implementation; no implementation delta since the prior audit — HEAD `ec61957`) |
 
 ---
 
