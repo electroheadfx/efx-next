@@ -23,3 +23,14 @@ here; each is recorded for the plan that owns it.
   not a data race: `go test ./internal/follow/ -race -count=1` reports 0 races
   and `./test/` is green on re-run. Still pre-existing, not yet reproduced on
   demand.
+
+## From plan 02-04
+
+- `internal/tui/view.go` — the below-floor guard frame is not width-clamped:
+  `guard-10x2.golden` renders `current 10x2` (12 cells) into a 10-cell pane, so
+  the terminal wraps the guard's second row. Found while scoping plan 02-04's
+  frame-totality test, which therefore covers the five log fixtures and excludes
+  the guard fixtures. The guard branch returns before any tier or footer code
+  (02-03's), and the UI-SPEC fixes both literals verbatim, so neither the fix
+  (cutting the size row) nor the spec change belongs to 02-04. No log-level frame
+  is affected: `TestFooterFits` asserts every log fixture's row count and width.

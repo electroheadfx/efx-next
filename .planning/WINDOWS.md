@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 2
+open_count: 3
 waived_count: 0
 fixed_count: 0
-total_count: 2
-last_updated: 2026-09-13T17:52:02.854Z
+total_count: 3
+last_updated: 2026-09-13T18:13:51.672Z
 ---
 
 # Broken Windows Ledger
@@ -17,6 +17,7 @@ last_updated: 2026-09-13T17:52:02.854Z
 |----|-------|------|------|------|-------------|--------|--------|-------------|-------------|
 | 1 | 01 | deviation | internal/git/discover.go |  | Rule 2: added HeadSHAIn(ctx, dir) so the follower resolves HEAD in the git directory it was handed rather than the process cwd (HeadSHA delegates with "") | open |  | 2026-09-12T17:24:15.235Z |  |
 | 2 | 02 | deviation | internal/tui/layout.go |  | Rule 2: added needsFillRequest(rootReached, loading, attempts) so the cursor-at-the-bottom auto-load shares the liveness and attempt-cap gate with needsFilling; the plan's literal !rootReached && needsFilling cannot fire on a full pane | open |  | 2026-09-13T17:52:02.854Z |  |
+| 3 | 02 | unrun-verify | .planning/phases/02-live-log-view/02-04-PLAN.md |  | Task 3 human-check not run: manual readability pass in a real herdr pane at ~80/45/30/24x4 columns (02-VALIDATION.md manual-only item) | open |  | 2026-09-13T18:13:51.672Z |  |
 
 ````json
 [
@@ -42,6 +43,18 @@ last_updated: 2026-09-13T17:52:02.854Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-13T17:52:02.854Z",
+    "resolved_at": null
+  },
+  {
+    "id": 3,
+    "kind": "unrun-verify",
+    "phase": "02",
+    "file": ".planning/phases/02-live-log-view/02-04-PLAN.md",
+    "line": null,
+    "description": "Task 3 human-check not run: manual readability pass in a real herdr pane at ~80/45/30/24x4 columns (02-VALIDATION.md manual-only item)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-13T18:13:51.672Z",
     "resolved_at": null
   }
 ]

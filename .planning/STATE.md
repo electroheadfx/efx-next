@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 02
 current_phase_name: Live Log View
 status: executing
-stopped_at: Completed 02-03-PLAN.md
-last_updated: "2026-09-13T17:52:20.747Z"
+stopped_at: Completed 02-04-PLAN.md
+last_updated: "2026-09-13T18:14:01.901Z"
 last_activity: 2026-09-13
 last_activity_desc: Phase 02 execution started
-state_head: 734ed99c4658ba3db12aaa623f2579ffe574bd9e
+state_head: 92969168e287fab2315d935c80f869bdf4992c1e
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 11
-  completed_plans: 8
+  completed_plans: 9
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-13)
 ## Current Position
 
 Phase: 02 (Live Log View) — EXECUTING
-Plan: 4 of 6
+Plan: 5 of 6
 Status: Ready to execute
 Last activity: 2026-09-13 — Phase 02 execution started
 
@@ -66,6 +66,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 02 P01 | 19 | 3 tasks | 14 files |
 | Phase 02 P02 | 9 | 3 tasks | 6 files |
 | Phase 02 P03 | 12min | 3 tasks | 10 files |
+| Phase 02 P04 | 19 | 3 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -106,6 +107,12 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 02]: needsFillRequest is the shared gate for every load request (history continues, no load in flight, cap has room); needsFilling adds the underfill question on top, so the cursor-at-the-bottom auto-load and the resize refill cannot disagree
 - [Phase 02]: rootReached is evaluated on the arriving window before the prepend growth; the extraction budget that actually ran (m.limit, mu-guarded) is what window length is compared against, so r cannot shrink the region (D-09)
 - [Phase 02]: The spinner tick chain starts only in requestLoad and is dropped without re-arming when loading is false; the spinner frame is baked into the status line by syncBody at transition time, so render() stays a pure function of the model
+- [Phase 02]: 02-04: the counter's N is right-aligned to M's digit count so the footer field's width is a function of M alone — the UI-SPEC field never jitters as the offset crosses into two digits
+- [Phase 02]: 02-04: m.maxXOffset is written only by syncBody, from the same padded lines handed to the viewport, so the counter's M is by construction the offset the pan actually reaches
+- [Phase 02]: 02-04: the tier is a buildRows parameter revisited on setWindow and WindowSizeMsg, gated on an actual change so an unchanged window still renders byte-identical frames
+- [Phase 02]: 02-04: fix B implemented as pad-to-pin — every content line padded by exactly the gutter width, making maxXOffset = (L+g) - W = L - bodyWidth the true body overflow
+- [Phase 02]: 02-04: footer zones drop hint groups as binding sets before ShortHelpView renders them, because a post-hoc cut can sever an escape sequence at exactly the width the ladder exists for
+- [Phase 02]: 02-04: tier fixtures use a short-field window (tierWindow) because goldenWindow's ~113-cell rows cannot show a label or author inside a 45-cell pane, making the boundary a width decision
 
 ### Pending Todos
 
@@ -128,6 +135,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-13T17:52:20.728Z
-Stopped at: Completed 02-03-PLAN.md
+Last session: 2026-09-13T18:14:01.882Z
+Stopped at: Completed 02-04-PLAN.md
 Resume file: None
