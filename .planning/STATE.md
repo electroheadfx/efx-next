@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 02
 current_phase_name: Live Log View
 status: executing
-stopped_at: Phase 2 UI-SPEC approved
-last_updated: "2026-09-13T16:57:46.413Z"
+stopped_at: Completed 02-01-PLAN.md
+last_updated: "2026-09-13T17:21:39.968Z"
 last_activity: 2026-09-13
-last_activity_desc: Phase 01 complete, transitioned to Phase 2
-state_head: 82aaf5731b035e807867a0ee60ac9bf98b189e0a
+last_activity_desc: Phase 02 execution started
+state_head: 1f8e0ae345cce52e64774a2db4b2d3b236505727
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 11
-  completed_plans: 5
+  completed_plans: 6
 ---
 
 # Project State
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-13)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Phase 2 — Live Log View
+**Current focus:** Phase 02 — Live Log View
 
 ## Current Position
 
-Phase: 02 (Live Log View) — READY TO EXECUTE
-Plan: Not started
+Phase: 02 (Live Log View) — EXECUTING
+Plan: 2 of 6
 Status: Ready to execute
-Last activity: 2026-09-13 — Phase 01 complete, transitioned to Phase 2
+Last activity: 2026-09-13 — Phase 02 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -63,6 +63,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 01 P03 | 12min | 3 tasks | 8 files |
 | Phase 01 P04 | 9min | 3 tasks | 7 files |
 | Phase 01 P05 | 22min | 2 tasks | 9 files |
+| Phase 02 P01 | 19 | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -94,6 +95,9 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 01]: watch.Roots{GitDir, CommonDir}: every root is validated before anything is derived from it, so an unusable root is a typed *watch.Error naming it — there is no code path that narrows the watch set to the root that works (D-12)
 - [Phase 01]: Watch-set ref trees are asymmetric: <common>/refs and <common>/refs/heads are required, a distinct per-worktree root's ref trees are optional and silent, because git writes the worktree's refs into the common dir
 - [Phase 01]: Only the two declared roots are exempt from the forbidden-directory rule: <common>/worktrees/<name> is watched because it is a root, while a sibling worktree stays unwatched
+- [Phase 02]: The help overlay's two macro-columns are the frame's decision (mid = len(groups)/2, navigation left, actions right): the bubbles component lays the groups it is handed side by side and never stacks them
+- [Phase 02]: PTY tests use /usr/bin/script only, with the child PID written to a pidfile before exec so the SIGINT case is race-free; no creack/pty dependency enters go.mod
+- [Phase 02]: Colour and terminal-ness stay independent: --color=never on a TTY still repaints, --color=always into a pipe still refuses
 
 ### Pending Todos
 
@@ -116,6 +120,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-13T15:59:21.408Z
-Stopped at: Phase 2 UI-SPEC approved
-Resume file: /Users/lmarques/Dev/efx-next/.planning/phases/02-live-log-view/02-UI-SPEC.md
+Last session: 2026-09-13T17:21:39.950Z
+Stopped at: Completed 02-01-PLAN.md
+Resume file: None
