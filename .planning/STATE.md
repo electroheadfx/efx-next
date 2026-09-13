@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 02
 current_phase_name: Live Log View
 status: executing
-stopped_at: Completed 02-02-PLAN.md
-last_updated: "2026-09-13T17:33:07.180Z"
+stopped_at: Completed 02-03-PLAN.md
+last_updated: "2026-09-13T17:52:20.747Z"
 last_activity: 2026-09-13
 last_activity_desc: Phase 02 execution started
-state_head: d2c452508baa33a8b2ba71babe49c035bbae276c
+state_head: 734ed99c4658ba3db12aaa623f2579ffe574bd9e
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 11
-  completed_plans: 7
+  completed_plans: 8
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-13)
 ## Current Position
 
 Phase: 02 (Live Log View) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-09-13 — Phase 02 execution started
 
@@ -65,6 +65,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 01 P05 | 22min | 2 tasks | 9 files |
 | Phase 02 P01 | 19 | 3 tasks | 14 files |
 | Phase 02 P02 | 9 | 3 tasks | 6 files |
+| Phase 02 P03 | 12min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -102,6 +103,9 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 02]: SearchArgs delegates the budget to LogArgs so the unfiltered traversal stays byte-identical to Phase 1's (the --follow regression net)
 - [Phase 02]: ForceRefresh is a TryLock no-op while a debounced refresh is in flight; SetLimit clamps n<1 to 1
 - [Phase 02]: Options.Query is *git.SearchSpec with nil = unfiltered; the graph alphabet was widened to git's own drawing set, never a general text filter
+- [Phase 02]: needsFillRequest is the shared gate for every load request (history continues, no load in flight, cap has room); needsFilling adds the underfill question on top, so the cursor-at-the-bottom auto-load and the resize refill cannot disagree
+- [Phase 02]: rootReached is evaluated on the arriving window before the prepend growth; the extraction budget that actually ran (m.limit, mu-guarded) is what window length is compared against, so r cannot shrink the region (D-09)
+- [Phase 02]: The spinner tick chain starts only in requestLoad and is dropped without re-arming when loading is false; the spinner frame is baked into the status line by syncBody at transition time, so render() stays a pure function of the model
 
 ### Pending Todos
 
@@ -124,6 +128,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-13T17:33:07.162Z
-Stopped at: Completed 02-02-PLAN.md
+Last session: 2026-09-13T17:52:20.728Z
+Stopped at: Completed 02-03-PLAN.md
 Resume file: None

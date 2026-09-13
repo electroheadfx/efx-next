@@ -17,8 +17,8 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 - [x] **LOG-01**: Log view renders the repository's commit graph on launch from a bounded first window (never loads full history)
 - [x] **LOG-02**: Log refreshes automatically within ~1 s of a new commit, checkout, or branch change — zero polling, exactly one redraw per change, ~0 idle CPU
-- [ ] **LOG-03**: User can scroll back through the full history beyond the initial window (incremental paging)
-- [ ] **LOG-04**: User can navigate with a cursor: single steps, page/half-page jumps, `g`/`G`, and return-to-HEAD
+- [x] **LOG-03**: User can scroll back through the full history beyond the initial window (incremental paging)
+- [x] **LOG-04**: User can navigate with a cursor: single steps, page/half-page jumps, `g`/`G`, and return-to-HEAD
 - [ ] **LOG-05**: User can scroll horizontally to read long commit lines; the commit graph and selection indicator stay pinned while only the line body pans
 - [ ] **LOG-06**: Truncation is explicit: edge markers show hidden content left/right and a position counter shows the horizontal offset
 - [ ] **LOG-07**: Layout stays usable in narrow panes (tiers: 45–80 default herdr, compact <45) with a hard floor of 24×4 and a guard message below it
@@ -101,8 +101,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CLI-03 | Phase 1 | Complete |
 | LOG-01 | Phase 1 | Complete |
 | LOG-02 | Phase 1 | Complete |
-| LOG-03 | Phase 2 | Pending |
-| LOG-04 | Phase 2 | Pending |
+| LOG-03 | Phase 2 | Complete |
+| LOG-04 | Phase 2 | Complete |
 | LOG-05 | Phase 2 | Pending |
 | LOG-06 | Phase 2 | Pending |
 | LOG-07 | Phase 2 | Pending |
