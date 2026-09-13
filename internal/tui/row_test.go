@@ -296,11 +296,12 @@ func TestTierRows(t *testing.T) {
 	})
 
 	t.Run("a compact row still starts with its short hash", func(t *testing.T) {
-		for i, r := range compact.rows {
+		win := raccordWindow()
+		for _, r := range compact.rows {
 			if r.kind != rowCommit {
 				continue
 			}
-			if !strings.HasPrefix(r.text, raccordWindow().Commits[i].ShortHash) {
+			if !strings.HasPrefix(r.text, win.Commits[r.commitIdx].ShortHash) {
 				t.Fatalf("compact row %d does not start with its short hash: %q", r.commitIdx, r.text)
 			}
 		}
