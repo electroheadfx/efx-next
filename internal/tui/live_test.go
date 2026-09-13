@@ -394,9 +394,9 @@ func degradedModel(t *testing.T) (*model, error) {
 // because both are decided by the same function.
 func TestBannerWidth(t *testing.T) {
 	cases := []struct {
-		width        int
-		death        string
-		coverage     string
+		width    int
+		death    string
+		coverage string
 	}{
 		{minWidth, bannerShort, coverageShort},
 		{34, bannerShort, coverageShort},
