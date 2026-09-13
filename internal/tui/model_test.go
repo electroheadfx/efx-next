@@ -503,6 +503,61 @@ func TestMode(t *testing.T) {
 	})
 }
 
+// TestMarkerFollowsCursor is CR-01's regression net. The selection marker is a
+// property of the *rendered frame*, and the cursor tests around it assert only
+// the index: a movement lands without re-syncing the body (land updates the
+// cursor and the offset; syncBody owns the gutter closure), so a gutter that
+// captured the cursor's row at sync time kept the marker on the commit selected
+// when the frame was last synced while `y` would copy the commit under the
+// cursor. The invariant asserted here is the UI-SPEC's: exactly one row carries
+// the marker, and it is the cursor's row.
+func TestMarkerFollowsCursor(t *testing.T) {
+	// markerRows are the frame's rows whose first cell is the marker. Nothing
+	// else in the frame starts with it: the counter zone opens with `[` and the
+	// gutter's blank cells and graphs are ` `/`*`/`|`.
+	markerRows := func(frame string) []int {
+		var marked []int
+		for i, line := range strings.Split(frame, "\n") {
+			if strings.HasPrefix(line, gutterMarker) {
+				marked = append(marked, i)
+			}
+		}
+		return marked
+	}
+	assertMarkerAt := func(t *testing.T, m *model, wantRow int) {
+		t.Helper()
+		got := markerRows(m.render())
+		if len(got) != 1 || got[0] != wantRow {
+			t.Fatalf("the marker is on rows %v, want exactly [%d]", got, wantRow)
+		}
+	}
+
+	m := newTestModel(render.Profile{})
+	m.width, m.height = 80, 24
+	m.setWindow(goldenWindow())
+	assertMarkerAt(t, m, 0)
+
+	// One step is one commit, not one row: goldenWindow's first commit carries a
+	// raccord row, so the second commit is drawn two rows down.
+	pressKey(m, keyMsg('j'))
+	if want := m.rows.rowForCommit(m.cursor); want != 2 {
+		t.Fatalf("the fixture moved the cursor to row %d, want 2", want)
+	}
+	// The movement must not have gone through a body re-sync: a load request
+	// calls syncBody, and a test that let one happen would pass even with the
+	// bug (the gutter would be rebuilt with the new row for an unrelated
+	// reason).
+	if m.loading {
+		t.Fatal("the movement started a load, so the marker assertion no longer proves the gutter reads the cursor")
+	}
+	assertMarkerAt(t, m, 2)
+
+	// Every mutation of the cursor moves it back: the invariant holds for the
+	// jump to the top as much as for the step.
+	pressKey(m, keyMsg('g'))
+	assertMarkerAt(t, m, 0)
+}
+
 // TestRefresh pins D-13's `r`: a fire-and-forget command whose work runs off
 // the update goroutine, with the cursor anchor preserved across it.
 func TestRefresh(t *testing.T) {

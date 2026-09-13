@@ -697,7 +697,10 @@ func (m *model) syncBody() {
 	}
 
 	gw := gutterWidth(m.vp.Width(), graphTextWidth(m.rows.rows))
-	m.vp.LeftGutterFunc = makeGutter(m.rows.rows, m.rows.rowForCommit(m.cursor), gw, m.profile)
+	// The gutter is rebuilt on every sync, but it reads the cursor row through
+	// m.cursorRow rather than capturing it: a movement lands without a sync (see
+	// land), and the marker must follow it on the very next frame.
+	m.vp.LeftGutterFunc = makeGutter(m.rows.rows, m.cursorRow, gw, m.profile)
 	padded := padContent(lines, gw)
 	m.vp.SetContentLines(padded)
 
@@ -710,6 +713,18 @@ func (m *model) syncBody() {
 		m.vp.SetXOffset(m.maxXOffset)
 	}
 }
+
+// cursorRow is the gutter's cursor-row accessor: the row the selection marker
+// belongs to, resolved from the current cursor every time the viewport draws a
+// line rather than captured when the body was last synced (CR-01).
+//
+// It exists because the two halves of a movement happen at different times:
+// land() owns the cursor and the vertical offset, syncBody() owns the gutter
+// closure, and no movement key calls syncBody — rebuilding the padded content on
+// every keypress would buy nothing the offset does not already provide. Reading
+// the row here is what keeps the invariant on every frame, for every path that
+// moves the cursor, including jumpToHead's fallback branch.
+func (m *model) cursorRow() int { return m.rows.rowForCommit(m.cursor) }
 
 // statusRow is the trailing status row's copy: the accent label plus the
 // spinner frame while a load is in flight, the dim end-of-history literal once

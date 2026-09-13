@@ -78,11 +78,19 @@ func gutterWidth(w, maxGraphWidth int) int {
 // graph text padded — or cut on the right, when it exceeds the cap — to
 // `width-1` cells.
 //
+// cursorRow is an accessor, not a captured row index: the viewport calls the
+// gutter once per visible line, at View() time, while the movement keys update
+// the cursor and re-apply the viewport's offset without rebuilding its content.
+// A row captured when the frame was last synced would therefore freeze the
+// marker on the commit selected then, however far the cursor has since moved.
+// Reading the row through the accessor restores the UI-SPEC's invariant on every
+// frame: exactly one row carries the marker, and it is the cursor's row.
+//
 // The closure is total: the viewport calls it once with a zero GutterContext to
 // measure the gutter (maxWidth), and may call it for an index outside the region
 // while the content and the geometry settle. Both cases render the constant
 // width, because a measurement mismatch silently resizes the body.
-func makeGutter(rows []row, cursorRow, width int, profile render.Profile) viewport.GutterFunc {
+func makeGutter(rows []row, cursorRow func() int, width int, profile render.Profile) viewport.GutterFunc {
 	if width < 1 {
 		width = 1
 	}
@@ -92,7 +100,7 @@ func makeGutter(rows []row, cursorRow, width int, profile render.Profile) viewpo
 		cell := " "
 		graph := ""
 		if ctx.Index >= 0 && ctx.Index < len(rows) {
-			if ctx.Index == cursorRow {
+			if ctx.Index == cursorRow() {
 				cell = marker
 			}
 			graph = rows[ctx.Index].graph

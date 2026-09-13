@@ -9,6 +9,11 @@ import (
 	"github.com/lmarques/efx-next/internal/render"
 )
 
+// cursorRowAt pins a gutter's cursor row for a test: the production closure
+// reads the row at call time (makeGutter's accessor), so a test that is not
+// about movement fixes it with a closure over a constant.
+func cursorRowAt(i int) func() int { return func() int { return i } }
+
 // markerOf returns the gutter's first cell — the selection marker — with any
 // styling stripped, so the assertion is about the token the UI-SPEC pins rather
 // than about the SGR bytes a colour profile adds.
@@ -62,7 +67,7 @@ func TestGutterWidth(t *testing.T) {
 
 	t.Run("every index and the zero context measure the same", func(t *testing.T) {
 		gw := gutterWidth(24, graphTextWidth(rs.rows))
-		gutter := makeGutter(rs.rows, 1, gw, render.Profile{})
+		gutter := makeGutter(rs.rows, cursorRowAt(1), gw, render.Profile{})
 		for i := -2; i <= len(rs.rows)+2; i++ {
 			got := ansi.StringWidth(gutter(viewport.GutterContext{Index: i, TotalLines: len(rs.rows)}))
 			if got != gw {
@@ -82,7 +87,7 @@ func TestGutterWidth(t *testing.T) {
 			{kind: rowRaccord, commitIdx: -1, graph: "|\\"},
 		}
 		gw := gutterWidth(24, graphTextWidth(rows))
-		gutter := makeGutter(rows, 0, gw, render.Profile{})
+		gutter := makeGutter(rows, cursorRowAt(0), gw, render.Profile{})
 		got := gutter(viewport.GutterContext{Index: 0, TotalLines: len(rows)})
 		if w := ansi.StringWidth(got); w != gw {
 			t.Fatalf("a past-cap graph rendered %d cells, want %d", w, gw)
@@ -97,7 +102,7 @@ func TestGutterWidth(t *testing.T) {
 	})
 
 	t.Run("the marker cell appears on exactly one row", func(t *testing.T) {
-		gutter := makeGutter(rs.rows, 2, 6, render.Profile{})
+		gutter := makeGutter(rs.rows, cursorRowAt(2), 6, render.Profile{})
 		var marked []int
 		for i := range rs.rows {
 			if markerOf(gutter, i) == gutterMarker {
@@ -119,8 +124,8 @@ func TestGutterWidth(t *testing.T) {
 	})
 
 	t.Run("the marker carries the accent when colour is on", func(t *testing.T) {
-		flat := makeGutter(rs.rows, 0, 6, render.Profile{})
-		coloured := makeGutter(rs.rows, 0, 6, render.Profile{Enabled: true})
+		flat := makeGutter(rs.rows, cursorRowAt(0), 6, render.Profile{})
+		coloured := makeGutter(rs.rows, cursorRowAt(0), 6, render.Profile{Enabled: true})
 		if strings.ContainsRune(flat(viewport.GutterContext{}), '\x1b') {
 			t.Fatal("colour is disabled but the gutter carries an ESC byte")
 		}
@@ -134,7 +139,7 @@ func TestGutterWidth(t *testing.T) {
 	})
 
 	t.Run("an empty region still renders the constant width", func(t *testing.T) {
-		gutter := makeGutter(nil, 0, 3, render.Profile{})
+		gutter := makeGutter(nil, cursorRowAt(0), 3, render.Profile{})
 		for _, ctx := range []viewport.GutterContext{{}, {Index: 0}, {Index: 7, TotalLines: 7}} {
 			if got := ansi.StringWidth(gutter(ctx)); got != 3 {
 				t.Fatalf("an empty region's gutter measured %d cells, want 3", got)
