@@ -318,9 +318,13 @@ func TestHelpOverlayColumns(t *testing.T) {
 			pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
 
 			body := m.helpBody()
+			// The navigation groups share the left column and the action
+			// groups the right one (the UI-SPEC's declared order), so the two
+			// columns are only side by side when a single line carries a
+			// binding from each: Move's first row and Search's row.
 			sameLine := false
 			for _, line := range strings.Split(body, "\n") {
-				if strings.Contains(line, "move up") && strings.Contains(line, "pan left") {
+				if strings.Contains(line, "move up") && strings.Contains(line, "/ search") {
 					sameLine = true
 				}
 			}
