@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-13)
 Phase: 02 (Live Log View) — EXECUTING
 Plan: 6 of 6
 Status: Phase complete — ready for verification
-Last activity: 2026-09-13 — Phase 02 execution started
+Last activity: 2026-09-13 - Completed quick task 260913-u1i: Fix LOG-08 freeze gap in Phase 2: a commit arriving while the user reads older history must not move the visible band.
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -133,6 +133,12 @@ None yet.
 - Phase 5: on-demand build/test command config location unresolved — `.planning/config.json` is off-limits (read-only invariant); use a separate read-only project file.
 - Toolchain: Go 1.27.1 is now installed (the Phase 1 blocker — local 1.25.6 vs glamour's >= 1.25.8 — is resolved). `charm.land/*/v2` modules are still not in the local module cache, so Phase 2's first `go get` needs network.
 - Phase 3: real-world `VERIFICATION` status/`score` shapes and UAT vocabularies must be sampled before locking parse rules.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 260913-u1i | Fix LOG-08 freeze gap in Phase 2: a commit arriving while the user reads older history must not move the visible band (compensate the frozen YOffset by the prepended rows in `setWindow`) | 2026-09-13 | 1785547 | [260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi](./quick/260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi/) |
 
 ## Deferred Items
 
