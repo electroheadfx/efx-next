@@ -110,7 +110,14 @@ func (w *Watcher) Register() error {
 		w.expected = append(w.expected, p)
 	}
 	for _, p := range w.set.Namespaces {
-		if _, err := os.Lstat(p); err != nil {
+		// IsDir, not just "Lstat succeeded": the namespace list is derived by
+		// a ReadDir walk in Build and consumed here, and a path swapped for a
+		// regular file or a symlink in that window must be skipped. fsnotify
+		// follows a symlink on a user Add, which would extend the watch set
+		// outside the git directory, and a file watch is a registration the
+		// directory-only invariant never sanctioned (WR-02, T-04-01).
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.IsDir() {
 			continue
 		}
 		if err := w.raw.Add(p); err != nil {

@@ -595,6 +595,52 @@ func TestWatchListContainsOnlyDirectories(t *testing.T) {
 	}
 }
 
+// TestRegisterSkipsNamespacePathsThatAreNoLongerDirectories is the WR-02
+// regression proof. The namespace list is derived by Build's ReadDir walk and
+// consumed by Register later in New; a path swapped for a regular file or a
+// symlink inside that window must be skipped rather than Add-ed. fsnotify's
+// kqueue backend follows a symlink on a user Add, so registering one would
+// extend the watch set to a target outside the git directory, and a file watch
+// is a registration the directory-only invariant never sanctioned.
+func TestRegisterSkipsNamespacePathsThatAreNoLongerDirectories(t *testing.T) {
+	gitDir := initRepo(t)
+	heads := filepath.Join(gitDir, relRefsHeads)
+
+	link := filepath.Join(heads, "linked")
+	if err := os.Symlink(filepath.Join(gitDir, relRefsTags), link); err != nil {
+		t.Skipf("os.Symlink is unavailable on this platform: %v", err)
+	}
+	writeFiles(t, heads, "file")
+
+	w, err := New(Roots{GitDir: gitDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	// The swap happens between the ReadDir walk (inside New) and Register:
+	// forge the declared list the walk would have produced.
+	w.set.Namespaces = append(w.set.Namespaces, link, filepath.Join(heads, "file"))
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	list := w.WatchList()
+	if len(list) == 0 {
+		t.Fatal("WatchList is empty after Register")
+	}
+	for _, p := range list {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			t.Errorf("registered path %s does not exist: %v", p, err)
+			continue
+		}
+		if !fi.IsDir() {
+			t.Errorf("registered path %s is not a real directory (%s): "+
+				"a file or symlink must never enter the watch set", p, fi.Mode().Type())
+		}
+	}
+}
+
 func TestRegisterTypedErrorNamesThePath(t *testing.T) {
 	gitDir := initRepo(t)
 	heads := filepath.Join(gitDir, relRefsHeads)
