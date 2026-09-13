@@ -126,19 +126,43 @@ func TestFollowTop(t *testing.T) {
 }
 
 // TestFrozen pins D-02's frozen half and D-03's accumulation rule: once the
-// user has scrolled away, an arrival changes neither the offset nor the
-// anchor, and every commit the region gains is counted exactly once.
+// user has scrolled away, an arrival changes nothing the reader can see — the
+// rendered band stays byte-identical, the anchor and the cursor keep their
+// commit — and every commit the region gains is counted exactly once.
+//
+// The offset is asserted too, but it is not the promise: it legitimately
+// advances by the rows the prepended commits added, so the same rows stay on
+// screen. Only the band can tell a compensated view from a shifted one.
 func TestFrozen(t *testing.T) {
-	t.Run("a prepend at a non-zero offset counts but does not move", func(t *testing.T) {
-		m := frozenWithNew(t)
-		if got := m.vp.YOffset(); got != 3 {
-			t.Fatalf("the offset moved to %d, want the frozen 3", got)
+	t.Run("a frozen arrival leaves the band byte-identical", func(t *testing.T) {
+		m := frozenModel(t)
+		before := m.body()
+		if len(before) == 0 || !strings.Contains(before[0], "h0003") {
+			t.Fatalf("the fixture's band does not start on the cursor's commit: %q", before)
+		}
+
+		// Applied inline rather than through frozenWithNew: the band must be
+		// captured before the arrival.
+		m.Update(windowMsg{gen: 0, win: leadWindow(frozenWindow(), "new", 2)})
+
+		if m.newCount != 2 {
+			t.Fatalf("the arrival set the counter to %d, want 2", m.newCount)
+		}
+		// The frozen offset legitimately advances: the two prepended rows moved
+		// the old head from row 0 to row 2, so 3 + 2 keeps rows 3-7
+		// (h0003..h0007) on screen.
+		if got, want := m.vp.YOffset(), 5; got != want {
+			t.Fatalf("the compensated offset = %d, want %d (3 + the two prepended rows)", got, want)
 		}
 		if m.anchor != "h0003" {
 			t.Fatalf("the anchor moved to %q, want the frozen h0003", m.anchor)
 		}
 		if got, want := m.hashAt(m.cursor), "h0003"; got != want {
 			t.Fatalf("the cursor left its commit: %q, want %q", got, want)
+		}
+		if after := m.body(); !slices.Equal(before, after) {
+			t.Fatalf("the frozen arrival moved the band:\nbefore:\n%s\nafter:\n%s",
+				strings.Join(before, "\n"), strings.Join(after, "\n"))
 		}
 		if !strings.Contains(m.render(), "+2 new") {
 			t.Fatalf("the frame does not carry the counter:\n%s", m.render())
@@ -152,22 +176,50 @@ func TestFrozen(t *testing.T) {
 		if got, want := m.newCount, 3; got != want {
 			t.Fatalf("counter after a second arrival = %d, want %d", got, want)
 		}
-		if got := m.vp.YOffset(); got != 3 {
-			t.Fatalf("the second arrival moved the offset to %d", got)
+		if got, want := m.vp.YOffset(), 6; got != want {
+			t.Fatalf("after a second prepended commit the offset = %d, want %d (5 + 1)", got, want)
 		}
 	})
 
 	t.Run("a pure ref change adds nothing", func(t *testing.T) {
 		m := frozenWithNew(t)
 		// The same commits, one of them now carrying a ref: no leading commit
-		// is new, so the counter must not move even though the rows rebuild.
+		// is new, so neither the counter nor the offset may move even though
+		// the rows rebuild.
 		withRef := leadWindow(frozenWindow(), "new", 2)
 		withRef.Commits = append([]log.Commit(nil), withRef.Commits...)
 		withRef.Commits[0].Refs = []string{"origin/main"}
 		before := m.newCount
+		offsetBefore := m.vp.YOffset()
 		m.Update(windowMsg{gen: 0, win: withRef})
 		if got := m.newCount; got != before {
 			t.Fatalf("a pure ref change moved the counter from %d to %d", before, got)
+		}
+		if got := m.vp.YOffset(); got != offsetBefore {
+			t.Fatalf("a ref-only arrival moved the offset from %d to %d", offsetBefore, got)
+		}
+	})
+
+	t.Run("a prepend carrying a raccord row is compensated by rows", func(t *testing.T) {
+		m := frozenModel(t)
+		before := m.body()
+		if len(before) == 0 || !strings.Contains(before[0], "h0003") {
+			t.Fatalf("the fixture's band does not start on the cursor's commit: %q", before)
+		}
+
+		// A merge commit at HEAD renders one commit row plus its `|\` line, so
+		// the band sits three rows lower: a compensation counting commits
+		// instead of rows would leave the reader one row off.
+		win := leadWindow(frozenWindow(), "new", 2)
+		win.Commits[0].Raccord = []string{"|\\"}
+		m.Update(windowMsg{gen: 0, win: win})
+
+		if got, want := m.vp.YOffset(), 6; got != want {
+			t.Fatalf("the offset = %d, want %d (3 + the merge commit's row + its raccord row + the second commit)", got, want)
+		}
+		if after := m.body(); !slices.Equal(before, after) {
+			t.Fatalf("the raccord-carrying prepend moved the band:\nbefore:\n%s\nafter:\n%s",
+				strings.Join(before, "\n"), strings.Join(after, "\n"))
 		}
 	})
 }
