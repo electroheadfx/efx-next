@@ -305,6 +305,107 @@ func TestBuildRecordsBothRoots(t *testing.T) {
 	}
 }
 
+// TestBuildRefusesNonDirectoryCommonDir is the falsifiability proof for the
+// no-degraded-mode rule (D-12, T-05-03): a second root that is a regular file or
+// does not exist must produce a typed *Error naming that exact root, never a nil
+// error with a shrunken set. A silent fall back to the git dir would restore
+// precisely the permanent staleness the two-root change exists to remove, and
+// nothing else in the suite would notice.
+func TestBuildRefusesNonDirectoryCommonDir(t *testing.T) {
+	gitDir := initRepo(t)
+	base := canonicalPath(t, t.TempDir())
+
+	// A regular file, and a path that does not exist: os.Stat succeeds for one
+	// and fails for the other, so both branches of the validation are covered.
+	regular := filepath.Join(base, "not-a-directory")
+	if err := os.WriteFile(regular, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write %s: %v", regular, err)
+	}
+	absent := filepath.Join(base, "absent")
+
+	for _, bad := range []string{regular, absent} {
+		set, err := Build(Roots{GitDir: gitDir, CommonDir: bad})
+		if err == nil {
+			t.Fatalf("Build(CommonDir=%s) returned a set with Required=%v, want a typed error: an unusable root must never be skipped",
+				bad, set.Required)
+		}
+		var werr *Error
+		if !errors.As(err, &werr) {
+			t.Fatalf("Build(CommonDir=%s) error is %T (%v), want *watch.Error", bad, err, err)
+		}
+		if werr.Path != bad {
+			t.Errorf("Build(CommonDir=%s) error names %q, want the offending root %q", bad, werr.Path, bad)
+		}
+		if werr.Op != "build" {
+			t.Errorf("Build(CommonDir=%s) error Op = %q, want %q", bad, werr.Op, "build")
+		}
+	}
+}
+
+// TestBuildRootsDedupeAfterSymlinkResolution pins the merge half of the
+// two-root contract (ROBUST-04 adjacency): a root reached by a symlinked
+// spelling and by its realpath is ONE directory, so it must cost exactly one
+// registration and leave no second spelling anywhere in the set. Without the
+// canonicalisation step kqueue would take two descriptors for one directory and
+// every event would fire twice.
+func TestBuildRootsDedupeAfterSymlinkResolution(t *testing.T) {
+	real := initRepo(t) // already the realpath: helpers canonicalise t.TempDir()
+	link := filepath.Join(canonicalPath(t, t.TempDir()), "linked")
+	if err := os.Symlink(filepath.Dir(real), link); err != nil {
+		t.Skipf("os.Symlink is unavailable on this platform: %v", err)
+	}
+	linkedGitDir := filepath.Join(link, ".git")
+
+	set, err := Build(Roots{GitDir: linkedGitDir, CommonDir: real})
+	if err != nil {
+		t.Fatalf("Build over one directory reached by two spellings: %v", err)
+	}
+	if set.Roots.GitDir != real {
+		t.Errorf("Roots.GitDir = %q, want the canonical %q: the symlinked spelling must not survive", set.Roots.GitDir, real)
+	}
+	if set.Roots.CommonDir != "" {
+		t.Errorf("Roots.CommonDir = %q, want empty: the two spellings name one directory and must fold",
+			set.Roots.CommonDir)
+	}
+
+	for _, list := range []struct {
+		name  string
+		paths []string
+	}{
+		{name: "Required", paths: set.Required},
+		{name: "Optional", paths: set.Optional},
+		{name: "Namespaces", paths: set.Namespaces},
+	} {
+		counts := make(map[string]int, len(list.paths))
+		for _, p := range list.paths {
+			counts[p]++
+			if strings.HasPrefix(p, link+string(os.PathSeparator)) {
+				t.Errorf("%s contains %s: a pre-canonicalisation spelling survived", list.name, p)
+			}
+		}
+		for p, n := range counts {
+			if n != 1 {
+				t.Errorf("%s contains %s %d times: one directory must be watched once", list.name, p, n)
+			}
+		}
+	}
+	if n := requiredCount(set.Required, real); n != 1 {
+		t.Errorf("Required contains the canonical root %s %d times, want exactly 1: %v", real, n, set.Required)
+	}
+}
+
+// requiredCount counts one exact path in a list, so the folded root is asserted
+// to be registered once rather than merely at most once.
+func requiredCount(paths []string, want string) int {
+	n := 0
+	for _, p := range paths {
+		if p == want {
+			n++
+		}
+	}
+	return n
+}
+
 func TestBuildNeverReturnsForbiddenOrOutsidePaths(t *testing.T) {
 	gitDir := initRepo(t)
 	// Populate the directories that must never enter the set, plus the
@@ -605,6 +706,62 @@ func TestUnsafeWatchPathRejectsForbiddenAndOutsidePaths(t *testing.T) {
 	}
 }
 
+// TestUnsafeWatchPathRejectsForbiddenAndOutsidePathsUnderNestedRoots extends
+// the guard's table to the shape the two-root change introduces: the
+// per-worktree root is a DESCENDANT of the common root, and it lives inside the
+// common root's forbidden worktrees/ directory. Nested roots must be admitted —
+// the per-worktree root itself, its own logs/ tree — while the forbidden
+// directories stay forbidden relative to EACH root, so a path that escapes one
+// root's forbidden tree through the other's is still refused.
+//
+// Refusal strings are asserted exactly: a guard that refused everything would
+// pass a bare "is it non-empty" assertion, and a guard loosened to drop the
+// forbidden-directory check must fail here rather than pass silently.
+func TestUnsafeWatchPathRejectsForbiddenAndOutsidePathsUnderNestedRoots(t *testing.T) {
+	const (
+		common = "/repo/.git"
+		wt     = "/repo/.git/worktrees/wt"
+	)
+	roots := Roots{GitDir: common, CommonDir: wt}
+
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		// The two declared roots are authoritative and are admitted outright.
+		{common, ""},
+		{wt, ""},
+		// The per-worktree root's own trees: not forbidden under their own root,
+		// even though every one of them is under <common>/worktrees/.
+		{filepath.Join(wt, "logs"), ""},
+		// Deep inside the common root's forbidden worktrees/ tree, but admitted
+		// through the per-worktree root that contains it.
+		{filepath.Join(wt, "refs", "bisect"), ""},
+		{filepath.Join(common, "refs", "heads", "feature"), ""},
+
+		{filepath.Join(common, "objects", "ab"), "under objects/"},
+		// Both roots refuse this one; the outer root sorts first in dirs(), so
+		// its label is the one reported.
+		{filepath.Join(wt, "objects", "ab"), "under worktrees/"},
+		// An escape spelling is not cleaned by the caller: filepath.Rel cleans
+		// both sides, and the result lands outside every root.
+		{wt + "/../../../objects/ab", "outside the git directory"},
+		{filepath.Join(common, "hooks"), "under hooks/"},
+		{filepath.Join(common, "info"), "under info/"},
+		// The root's own parent: the root is exempt, the forbidden directory is
+		// not (T-05-01).
+		{filepath.Join(common, "worktrees"), "under worktrees/"},
+		// A SIBLING worktree is neither declared root, so nothing admits it.
+		{filepath.Join(common, "worktrees", "other", "refs"), "under worktrees/"},
+		{"/repo/.gitignore", "outside the git directory"},
+		{"/etc", "outside the git directory"},
+	} {
+		if got := unsafeWatchPath(roots, tc.path); got != tc.want {
+			t.Errorf("unsafeWatchPath(%q) = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
+
 // TestNamespaceDirGuard pins the single structural guard on repository-derived
 // watch paths (T-04-01): only a real directory beneath refs/ or logs/ inside
 // the git directory may be handed to WatchDir. The guard deliberately does not
@@ -641,6 +798,63 @@ func TestNamespaceDirGuard(t *testing.T) {
 	} {
 		if got := set.NamespaceDir(tc.path); got != tc.want {
 			t.Errorf("NamespaceDir(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
+
+// TestNamespaceDirGuardUnderTwoRoots extends the runtime guard to a linked
+// worktree's real roots (T-05-01). The per-worktree root sits INSIDE the common
+// root's forbidden worktrees/ tree, so a guard that evaluated containment
+// against one root only — or that flattened the two roots into one — would
+// either refuse a legitimate namespace directory or admit a forbidden one.
+// Every refused path is materialised on disk first, so the test cannot pass
+// merely because os.Lstat failed on a path that does not exist.
+func TestNamespaceDirGuardUnderTwoRoots(t *testing.T) {
+	common, wtGitDir := initWorktreeRepo(t)
+
+	accepted := []string{
+		filepath.Join(common, relRefsHeads, "feature"),
+		filepath.Join(wtGitDir, relRefs, "bisect"),
+		filepath.Join(wtGitDir, "logs", relRefs, "heads", "x"),
+	}
+	writeFiles(t, accepted[0], "one")
+	writeFiles(t, accepted[1], "two")
+	mkdirAll(t, accepted[2])
+
+	// Every refused path exists on disk, so Lstat is never what refuses them.
+	writeFiles(t, wtGitDir, "index")
+	mkdirAll(t, filepath.Join(common, "objects", "ab"))
+	mkdirAll(t, filepath.Join(wtGitDir, "objects", "ab"))
+
+	set, err := Build(Roots{GitDir: wtGitDir, CommonDir: common})
+	if err != nil {
+		t.Fatalf("Build over a linked worktree: %v", err)
+	}
+	for _, p := range accepted {
+		if !set.NamespaceDir(p) {
+			t.Errorf("NamespaceDir(%q) = false, want true", p)
+		}
+	}
+
+	// The escape spelling is built by concatenation on purpose: filepath.Join
+	// would Clean the `..` away and test the cleaned path instead.
+	escape := wtGitDir + "/refs/../objects/ab"
+	if _, err := os.Lstat(escape); err != nil {
+		t.Fatalf("fixture assumption broken: the escape spelling must reach a real directory: %v", err)
+	}
+
+	for _, tc := range []struct {
+		path string
+		why  string
+	}{
+		{filepath.Join(common, "worktrees", "wt"), "the per-worktree root itself: admitted as a declared root, never as a namespace directory"},
+		{filepath.Join(common, "objects", "ab"), "under objects/"},
+		{filepath.Join(wtGitDir, "index"), "a regular file, not a directory"},
+		{escape, "a `..` component, refused before any stat"},
+		{"", "not an absolute path"},
+	} {
+		if set.NamespaceDir(tc.path) {
+			t.Errorf("NamespaceDir(%q) = true, want false (%s)", tc.path, tc.why)
 		}
 	}
 }

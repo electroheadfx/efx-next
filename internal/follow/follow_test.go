@@ -125,6 +125,38 @@ func newFollower(t *testing.T, gitDir string) (*Follower, *recorder) {
 	return f, rec
 }
 
+// newWorktreeFollower creates a repository with a real linked worktree and
+// returns a follower built on the two roots a process started inside that
+// worktree resolves — the per-worktree git dir, and the shared common dir where
+// the worktree's refs are actually written — together with its recorder and the
+// worktree's working directory.
+func newWorktreeFollower(t *testing.T) (*Follower, *recorder, string) {
+	t.Helper()
+	dir := canonical(t, t.TempDir())
+	gitAt(t, dir, "init", "-q", "-b", "main")
+	gitAt(t, dir, "config", "user.email", "follow@example.com")
+	gitAt(t, dir, "config", "user.name", "Follower")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	gitAt(t, dir, "add", "README.md")
+	gitAt(t, dir, "commit", "-q", "-m", "initial")
+
+	wt := filepath.Join(canonical(t, t.TempDir()), "wt")
+	gitAt(t, dir, "worktree", "add", "-q", "-b", "wtbranch", wt)
+
+	wtGitDir := canonical(t, strings.TrimSpace(gitAt(t, wt, "rev-parse", "--absolute-git-dir")))
+	common := canonical(t, strings.TrimSpace(gitAt(t, wt, "rev-parse", "--git-common-dir")))
+
+	rec := &recorder{}
+	f, err := New(watch.Roots{GitDir: wtGitDir, CommonDir: common}, Options{Limit: 20}, rec.emit)
+	if err != nil {
+		t.Fatalf("New over a linked worktree: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f, rec, wt
+}
+
 // timerArmed reports whether the debounce timer is currently running, then
 // leaves it stopped and drained: Reset arms the timer as a side effect, so the
 // probe restores the state it found.
@@ -571,4 +603,66 @@ func TestHealthOnRemoveUnrestorableDirectoryIsWatcherDeath(t *testing.T) {
 	if !errors.Is(err, ErrWatcherDeath) {
 		t.Errorf("onEvent error does not carry ErrWatcherDeath: %v", err)
 	}
+}
+
+// TestFollowerOverWorktreeEmitsOnSharedRefChange is the unit-level twin of the
+// end-to-end worktree integration test: a branch created from inside the
+// worktree is written into the SHARED ref store, so a follower watching only
+// the worktree's own empty refs/ would sit silent forever (LOG-02).
+//
+// It pins the other half of D-12 too: the legitimate worktree layout must
+// produce no diagnostic at all, because the worktree's absent refs/heads is a
+// normal shape rather than the exotic ref backend the diagnostic exists for
+// (T-05-04).
+func TestFollowerOverWorktreeEmitsOnSharedRefChange(t *testing.T) {
+	f, rec, wt := newWorktreeFollower(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- f.Run(ctx) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Run returned %v, want nil after cancellation", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("Run did not return after its context was cancelled")
+		}
+	}()
+
+	rec.waitCount(t, 1, 10*time.Second)
+
+	gitAt(t, wt, "branch", "shared/x")
+	rec.waitCount(t, 2, 10*time.Second)
+
+	// Exactly one more window, not a stream: a branch creation is one burst, and
+	// the fingerprint gate must collapse it into one refresh.
+	time.Sleep(3 * debounceWindow)
+	if got := rec.count(); got != 2 {
+		t.Errorf("a branch creation emitted %d windows in total, want 2", got)
+	}
+
+	if !windowCarriesRef(rec.window(1), "shared/x") {
+		t.Errorf("the refresh after `git branch shared/x` carries no commit decorated with that ref: %+v",
+			rec.window(1).Commits)
+	}
+	if d := f.Diagnostics(); len(d) != 0 {
+		t.Errorf("a legitimate linked-worktree layout produced %d diagnostics, want none: %v", len(d), d)
+	}
+}
+
+// windowCarriesRef reports whether any commit in the window is decorated with
+// ref exactly. It compares whole ref names, so a prefix such as "shared" cannot
+// satisfy the assertion.
+func windowCarriesRef(win log.Window, ref string) bool {
+	for _, c := range win.Commits {
+		for _, r := range c.Refs {
+			if r == ref {
+				return true
+			}
+		}
+	}
+	return false
 }
