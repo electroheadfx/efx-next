@@ -113,3 +113,35 @@ func TestFitMarker(t *testing.T) {
 		})
 	}
 }
+
+// TestPromptLiteralTraversal closes T-02-28's prompt-to-argv half: the grammar's
+// product is a spec whose patterns reach git through `--grep=` with
+// `--fixed-strings`, so a typed `.` is a period and a typed `*` is an asterisk,
+// never a wildcard. The other half — that a fixed-string pattern really does
+// match one commit rather than the whole history — is asserted end to end in
+// internal/git's SearchRun test, which is the only place a repository is read;
+// internal/git cannot import this package, so the two halves cannot live in one
+// test.
+func TestPromptLiteralTraversal(t *testing.T) {
+	for _, in := range []string{".", "*", "fix.*", "café"} {
+		spec := ParseQuery(in)
+		if spec.Grep != in {
+			t.Fatalf("ParseQuery(%q).Grep = %q, want the text verbatim", in, spec.Grep)
+		}
+		args := git.SearchArgs("tok", 50, spec)
+		var fixed, grep bool
+		for _, a := range args {
+			switch a {
+			case "--fixed-strings":
+				fixed = true
+			case "--grep=" + in:
+				grep = true
+			case in:
+				t.Fatalf("the query reached argv as a bare positional: %q", in)
+			}
+		}
+		if !fixed || !grep {
+			t.Fatalf("SearchArgs(%q) = %v, want --fixed-strings and --grep=%s", in, args, in)
+		}
+	}
+}
