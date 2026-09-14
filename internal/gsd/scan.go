@@ -3,7 +3,6 @@ package gsd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,19 +10,6 @@ import (
 
 	"github.com/lmarques/efx-next/internal/log"
 )
-
-// frontmatterReadCap bounds the frontmatter region read, the same 64 KB cap
-// gsd-core's plan scanner uses. It is a DoS guard, not a parse failure, and it
-// bounds the frontmatter region only: a body larger than the cap is unaffected
-// because the body is read whole.
-const frontmatterReadCap = 64 * 1024
-
-// ErrFrontmatterUnclosed reports a frontmatter region that opened but did not
-// close inside frontmatterReadCap bytes. It is damage, and 03-04 owns turning
-// it into a `malformed-frontmatter` problem at high severity; this phase
-// surfaces no problem of its own for it and never silently publishes an empty
-// decode as if the file had no frontmatter.
-var ErrFrontmatterUnclosed = errors.New("frontmatter region did not close within the read cap")
 
 // errNotRegular reports an artifact path that exists but is not a regular file
 // — a symlink, FIFO, socket or device node. Opening one is the /dev/zero DoS
@@ -248,42 +234,6 @@ func milestoneLabel(name string) string {
 		return stem[:i]
 	}
 	return stem
-}
-
-// readFrontmatter reads at most frontmatterReadCap bytes of an artifact and
-// returns its frontmatter region.
-//
-// A region that does not close inside the cap returns ErrFrontmatterUnclosed:
-// the caller learns the read was truncated rather than receiving a silently
-// empty region. An artifact with no frontmatter at all returns a nil region and
-// a nil error, which is a state, not damage — and a zero-byte artifact is
-// exactly that state: a readable file with nothing in it owes no problem, so
-// the EOF a read of it reports is folded into "no region" rather than being
-// published as an unreadable artifact.
-func readFrontmatter(file string) ([]byte, error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	head := make([]byte, frontmatterReadCap)
-	n, err := f.Read(head)
-	if err != nil {
-		if n == 0 && errors.Is(err, io.EOF) {
-			return nil, nil
-		}
-		if n == 0 {
-			return nil, err
-		}
-	}
-	raw, _, ok := SplitFrontmatter(head[:n])
-	if !ok {
-		if n == frontmatterReadCap {
-			return nil, ErrFrontmatterUnclosed
-		}
-		return nil, nil
-	}
-	return raw, nil
 }
 
 // readArtifact reads an artifact whole, refusing anything that is not a regular

@@ -9,7 +9,6 @@
 package gsd
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -42,10 +41,6 @@ const (
 	// verification stay two facts, so Phase.Complete never consults it.
 	phaseStatusVerified = "verified"
 )
-
-// frontmatterProbeCap bounds the probe that distinguishes "no frontmatter" from
-// "a fence that never closed". It only ever needs one line.
-const frontmatterProbeCap = 4 * 1024
 
 var (
 	// planOutlineRe, planPreBounceRe and planReviewRe are the producer's three
@@ -530,13 +525,16 @@ func decodePlanFile(path, entry string) (Plan, []Problem) {
 		},
 	}
 
-	raw, unclosed, err := artifactFrontmatter(path)
+	raw, problem, err := artifactFrontmatter(path)
 	switch {
 	case err != nil:
 		rel := planningRel(path)
 		return plan, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
-	case unclosed:
-		return plan, []Problem{malformedFrontmatterProblem(path)}
+	case problem != nil:
+		// A truncated or undecodable region costs the plan its fields and
+		// nothing else: its ID, its File and its place in the phase were set
+		// above, which is RECAP-04 at artifact granularity.
+		return plan, []Problem{*problem}
 	case raw == nil:
 		// An artifact with no frontmatter at all is a state, not damage.
 		return plan, nil
@@ -584,14 +582,14 @@ func decodeSummaryFile(path, entry string) (Summary, []Problem) {
 	}
 	problems := make([]Problem, 0, 1)
 
-	raw, unclosed, err := artifactFrontmatter(path)
+	raw, problem, err := artifactFrontmatter(path)
 	switch {
 	case err != nil:
 		rel := planningRel(path)
 		return summary, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
-	case unclosed:
+	case problem != nil:
 		summary.Unread = true
-		return summary, []Problem{malformedFrontmatterProblem(path)}
+		return summary, []Problem{*problem}
 	case raw == nil:
 		return summary, problems
 	}
@@ -902,58 +900,55 @@ func decodeSummaryVerification(v any) []SummaryVerification {
 	return out
 }
 
-// malformedFrontmatterProblem is the exactly-one problem a frontmatter that
-// opens but does not decode produces, at high severity, naming the file. The
-// message is fixed rather than the YAML error's: a decoder error can quote the
-// offending line, and artifact text belongs in fields, sanitized, not in a
-// diagnostic string.
-func malformedFrontmatterProblem(path string) Problem {
-	rel := planningRel(path)
-	return newProblem(rel, KindMalformedFrontmatter, SeverityHigh,
-		"%s: frontmatter did not decode; the file's fields are unavailable", rel)
-}
-
-// artifactFrontmatter reads an artifact's bounded frontmatter region, reporting
-// a fence that opened without closing.
+// artifactFrontmatter reads an artifact's bounded frontmatter region and
+// translates the read's state into the exactly-one problem each damage class
+// produces.
 //
-// SplitFrontmatter cannot make that distinction on its own — an unterminated
-// fence is not a region at all — and the difference is exactly one problem
-// entry: a document that simply has no frontmatter is a state, while a region
-// that never closed is damage. The read is bounded to the same 64 KB cap the
-// producer applies, and the caller has already proven the path is a regular
-// file.
-func artifactFrontmatter(path string) (raw []byte, unclosed bool, err error) {
-	raw, err = readFrontmatter(path)
-	switch {
-	case errors.Is(err, ErrFrontmatterUnclosed):
-		return nil, true, nil
-	case err != nil:
-		return nil, false, err
-	case raw != nil:
-		return raw, false, nil
+// The state comes from classifyFrontmatterHead (frontmatter.go), which can make
+// the distinction SplitFrontmatter cannot: a document that simply has no
+// frontmatter is a state and owes nothing, while a fence that opened without
+// closing — inside the file (unterminated) or inside the cap (truncated) — is
+// damage and produces one problem. An error is a read that produced no bytes at
+// all; the caller turns it into an `unreadable` problem, and the callers here
+// never see a raw read error from a context where the file was already proven
+// regular.
+func artifactFrontmatter(path string) (raw []byte, problem *Problem, err error) {
+	raw, state, err := readFrontmatter(path)
+	if err != nil {
+		return nil, nil, err
 	}
-	return nil, opensFenceWithoutClose(path), nil
+	switch state {
+	case fmRegion:
+		return raw, nil, nil
+	case fmTruncated:
+		p := truncatedFrontmatterProblem(path)
+		return nil, &p, nil
+	case fmUnterminated:
+		p := malformedFrontmatterProblem(path)
+		return nil, &p, nil
+	}
+	return nil, nil, nil
 }
 
 // classifyFrontmatterRegion reads an artifact's bounded frontmatter region for a
 // reader that does not decode fields through it — ROADMAP.md and STATE.md, the
 // two documents whose frontmatter is classified but never interpreted — and
 // returns the region plus the exactly-one problem for each damage class: a fence
-// that opened without closing, a region that does not decode as YAML, and a read
-// that failed.
+// that opened without closing, a region that does not decode as YAML, a region
+// that outran the read cap, and a read that failed.
 //
 // A nil region with no problems is a state, never damage: a document with no
 // frontmatter at all and an empty file both answer the same way (03-01's LOCK).
 // The region is returned so a caller that re-reads its scalars from raw text can
 // do so.
 func classifyFrontmatterRegion(path string) (raw []byte, problems []Problem) {
-	raw, unclosed, err := artifactFrontmatter(path)
+	raw, problem, err := artifactFrontmatter(path)
 	switch {
 	case err != nil:
 		rel := planningRel(path)
 		return nil, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
-	case unclosed:
-		return nil, []Problem{malformedFrontmatterProblem(path)}
+	case problem != nil:
+		return nil, []Problem{*problem}
 	case raw == nil:
 		return nil, nil
 	}
@@ -961,25 +956,6 @@ func classifyFrontmatterRegion(path string) (raw []byte, problems []Problem) {
 		return nil, []Problem{malformedFrontmatterProblem(path)}
 	}
 	return raw, nil
-}
-
-// opensFenceWithoutClose reports whether an artifact's first line is a
-// frontmatter fence — the case SplitFrontmatter folds into "no frontmatter"
-// when the closing fence is missing.
-func opensFenceWithoutClose(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	head := make([]byte, frontmatterProbeCap)
-	n, _ := f.Read(head)
-	data := head[:n]
-	if bytes.HasPrefix(data, bom) {
-		data = data[len(bom):]
-	}
-	line, _, found := nextLine(data, 0)
-	return found && isFence(line)
 }
 
 // planningRel renders a path relative to the `.planning` directory it lives

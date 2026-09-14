@@ -147,13 +147,15 @@ func decodeUAT(path string) (UAT, []Problem) {
 	}
 	problems := make([]Problem, 0, 1)
 
-	raw, unclosed, err := artifactFrontmatter(path)
+	raw, problem, err := artifactFrontmatter(path)
 	switch {
 	case err != nil:
 		rel := planningRel(path)
 		return uat, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
-	case unclosed:
-		problems = append(problems, malformedFrontmatterProblem(path))
+	case problem != nil:
+		// The damaged region costs the UAT its frontmatter scalars; the body
+		// below still decodes, because the items live outside the region.
+		problems = append(problems, *problem)
 	case raw != nil:
 		fields, derr := decodeFrontmatter(raw)
 		if derr != nil {

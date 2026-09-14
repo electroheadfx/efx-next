@@ -112,14 +112,14 @@ func decodeVerification(path string) (Verification, []Problem) {
 	}
 	problems := make([]Problem, 0, 1)
 
-	raw, unclosed, err := artifactFrontmatter(path)
+	raw, problem, err := artifactFrontmatter(path)
 	switch {
 	case err != nil:
 		rel := planningRel(path)
 		return verification, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
-	case unclosed:
+	case problem != nil:
 		verification.Unread = true
-		problems = append(problems, malformedFrontmatterProblem(path))
+		problems = append(problems, *problem)
 	case raw != nil:
 		fields, derr := decodeFrontmatter(raw)
 		if derr != nil {

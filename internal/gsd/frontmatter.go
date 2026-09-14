@@ -2,7 +2,10 @@ package gsd
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 
@@ -11,6 +14,39 @@ import (
 
 // bom is the UTF-8 byte-order mark, tolerated before the opening fence.
 var bom = []byte{0xef, 0xbb, 0xbf}
+
+// frontmatterReadCap bounds the frontmatter region read, the same 64 KB cap
+// gsd-core's plan scanner uses. It is a DoS guard, not a parse failure, and it
+// bounds the frontmatter region only: a body larger than the cap is unaffected
+// because the body is read whole, so a document with a 100 KB body and a
+// 20-line frontmatter decodes completely.
+//
+// The cap alone does not bound every decode cost — a small document can carry
+// an alias-expansion bomb (A7) — so the decoder's own rejection remains the
+// backstop for that class, and this constant's job is only to keep a hostile
+// frontmatter region from being read whole.
+const frontmatterReadCap = 64 * 1024
+
+// frontmatterState is the boundary contract of a bounded frontmatter read: what
+// the head of a document proved about its frontmatter region.
+type frontmatterState int
+
+const (
+	// fmNoRegion: no fence opens the document. The whole file is body, which is
+	// a state and owes no problem.
+	fmNoRegion frontmatterState = iota
+	// fmRegion: the fence closed inside the budget and raw holds the region.
+	fmRegion
+	// fmUnterminated: a fence opened and the whole file was read without a
+	// closing fence. The region never closed — damage.
+	fmUnterminated
+	// fmTruncated: a fence opened and the read filled the budget without a
+	// closing fence. The region is longer than the cap — damage, and the caller
+	// must report it rather than publishing an empty frontmatter, because a
+	// silently empty region would strip an artifact of its identity and its
+	// status while leaving it in the inventory (RECAP-04).
+	fmTruncated
+)
 
 // SplitFrontmatter splits a markdown artifact into its leading YAML frontmatter
 // region and its body.
@@ -73,6 +109,96 @@ func nextLine(data []byte, from int) (line []byte, next int, found bool) {
 // exactly three hyphens.
 func isFence(line []byte) bool {
 	return bytes.Equal(bytes.TrimSpace(line), []byte("---"))
+}
+
+// classifyFrontmatterHead classifies the bounded head of an artifact — the
+// first frontmatterReadCap bytes, or the whole file when it is shorter — into
+// its frontmatter region and the state the read proved.
+//
+// It is pure: no file is opened here, and the caller supplies both the bytes
+// and the one fact it has and these bytes do not — full, whether the head is
+// the whole file (false) or a prefix of it (true). The distinction only matters
+// for a fence that opened without closing: inside the whole file that region
+// never closed (fmUnterminated), inside a prefix it may close past the budget
+// (fmTruncated). SplitFrontmatter cannot make the distinction on its own — an
+// unterminated fence is not a region at all — which is why the first line is
+// re-read here: a region that never opened answers fmNoRegion whatever full
+// says, so a document that merely starts with a horizontal rule is never
+// damage.
+func classifyFrontmatterHead(head []byte, full bool) (raw []byte, state frontmatterState) {
+	if raw, _, ok := SplitFrontmatter(head); ok {
+		return raw, fmRegion
+	}
+	data := head
+	if bytes.HasPrefix(data, bom) {
+		data = data[len(bom):]
+	}
+	line, _, found := nextLine(data, 0)
+	if !found || !isFence(line) {
+		return nil, fmNoRegion
+	}
+	if full {
+		return nil, fmTruncated
+	}
+	return nil, fmUnterminated
+}
+
+// readFrontmatter reads at most frontmatterReadCap bytes of an artifact and
+// returns its frontmatter region and the state the read proved.
+//
+// A region that does not close inside the cap is fmTruncated: the caller learns
+// the read was cut short rather than receiving a silently empty region. An
+// artifact with no frontmatter at all is fmNoRegion and a nil error, which is a
+// state, not damage — and a zero-byte artifact is exactly that state: a
+// readable file with nothing in it owes no problem, so the EOF a read of it
+// reports is folded into "no region" rather than being published as an
+// unreadable artifact. Only a read that produced no bytes at all for any other
+// reason is an error.
+func readFrontmatter(file string) (raw []byte, state frontmatterState, err error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, fmNoRegion, err
+	}
+	defer f.Close()
+	head := make([]byte, frontmatterReadCap)
+	n, err := io.ReadFull(f, head)
+	if n == 0 {
+		if errors.Is(err, io.EOF) {
+			return nil, fmNoRegion, nil
+		}
+		return nil, fmNoRegion, err
+	}
+	// A short read (io.EOF or io.ErrUnexpectedEOF) is the whole file: what is
+	// in hand is all there is, and the fence scan over it is exact.
+	raw, state = classifyFrontmatterHead(head[:n], n == frontmatterReadCap)
+	return raw, state, nil
+}
+
+// malformedFrontmatterProblem is the exactly-one problem a frontmatter that
+// opens but does not decode produces, at high severity, naming the file. The
+// message is fixed rather than the YAML error's: a decoder error can quote the
+// offending line, and artifact text belongs in fields, sanitized, not in a
+// diagnostic string.
+func malformedFrontmatterProblem(path string) Problem {
+	rel := planningRel(path)
+	return newProblem(rel, KindMalformedFrontmatter, SeverityHigh,
+		"%s: frontmatter did not decode; the file's fields are unavailable", rel)
+}
+
+// truncatedFrontmatterProblem is the exactly-one problem a frontmatter region
+// longer than the read cap produces, at the same high severity, naming the file
+// and the cap that was exceeded.
+//
+// The message deliberately differs from the decode failure's: the two are
+// different damage classes — one says the document is too large to read, the
+// other that its bytes are not valid YAML — and a reader that had to guess
+// which happened could not tell a truncated region from a broken one. It names
+// no artifact text, only the cap this package owns.
+func truncatedFrontmatterProblem(path string) Problem {
+	rel := planningRel(path)
+	return newProblem(rel, KindMalformedFrontmatter, SeverityHigh,
+		"%s: frontmatter region exceeds the %d KB read cap; the file's fields are unavailable",
+		rel, frontmatterReadCap/1024)
 }
 
 // decodeFrontmatter decodes a frontmatter region permissively into a map.
