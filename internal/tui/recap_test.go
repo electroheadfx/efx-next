@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -1251,12 +1252,6 @@ func TestRecapKPIAnnotation(t *testing.T) {
 		}
 	})
 
-	// The coverage line's two spellings cannot drift apart: the root renders the
-	// mirror's own (render.RecapPositionLines), and the phase level renders this
-	// package's (recapCoverageLine) from the same published figure.
-	if got, want := recapCoverageLine(parsed.Totals.Coverage), render.RecapCoverageLine(parsed); got != want {
-		t.Errorf("the coverage line's spellings have drifted: %q vs the mirror's %q", got, want)
-	}
 }
 
 // TestRecapKPILevels is D-09's level rule: a divergence is annotated at the
@@ -1374,6 +1369,191 @@ func TestRecapKPILevels(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestRecapKPIRules holds the three flagged rules this plan committed to as
+// tests rather than paragraphs: one phase can be counted in all three figures
+// at once, every figure prints its zero, and the figures hold their fixed
+// order. The units are the model's own — a phase's verification, the plans that
+// declared `autonomous: false` and the blocked UAT items — and a verification
+// failure attaches to a phase and never to a plan (flags.go), so no assertion
+// here is phrased as a plan carrying one. It also holds the frames the rules
+// live in: the narrow-tier phase golden and the digest table of every golden
+// this plan did not move.
+func TestRecapKPIRules(t *testing.T) {
+	t.Run("adjacency: one phase is counted in all three figures at once", func(t *testing.T) {
+		m, parsed := recapFixtureModel(t)
+		flags := parsed.Phases[1].Flags
+		if flags.VerificationFailures == 0 || flags.HumanCheckpoints == 0 || flags.BlockedUAT == 0 {
+			t.Fatalf("the fixture's phase 2 does not carry all three facts at once: %+v", flags)
+		}
+
+		// The same entity, on its own page: the phase's line carries all three
+		// figures, so the adjacency is visible at the level where a single entity
+		// holding all three can be told from three separate phases.
+		enterFixturePhase(t, m, "2")
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+		for _, want := range []string{
+			fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints",
+				render.RecapIndent, flags.VerificationFailures, flags.HumanCheckpoints),
+			fmt.Sprintf("%s- blocked UAT: %d", render.RecapIndent, flags.BlockedUAT),
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the phase's line lacks %q:\n%s", want, body)
+			}
+		}
+	})
+
+	t.Run("empty: every figure prints its zero", func(t *testing.T) {
+		// Asserted on a frame, not on the model: the guarantee is about what a
+		// reader meets, and a line that vanished at zero would be
+		// indistinguishable from a computation that never ran. The fixture's
+		// phase 1 carries no facts at all.
+		m, parsed := recapFixtureModel(t)
+		if flags := parsed.Phases[0].Flags; flags != (gsd.Flags{}) {
+			t.Fatalf("the fixture's phase 1 no longer carries zero facts: %+v", flags)
+		}
+		enterFixturePhase(t, m, "1")
+		frame := renderRecapFrame(t, m, 80, 24)
+		for _, want := range []string{
+			"- verification: 0 gaps, 0 human checkpoints",
+			"- blocked UAT: 0",
+		} {
+			if !strings.Contains(frame, want) {
+				t.Errorf("the zero frame lacks %q:\n%s", want, frame)
+			}
+		}
+	})
+
+	t.Run("ordering: the figures hold their fixed order on every frame", func(t *testing.T) {
+		// By position in the body, not by the line's exact bytes, so a future
+		// re-spacing cannot move a figure out from under the reader's "the third
+		// number is checkpoints" knowledge.
+		ordered := func(t *testing.T, name, body string) {
+			t.Helper()
+			verification := strings.Index(body, "verification:")
+			checkpoints := strings.Index(body, "human checkpoints")
+			blocked := strings.Index(body, "blocked UAT:")
+			if verification < 0 || checkpoints < 0 || blocked < 0 {
+				t.Fatalf("%s: not all three figures are present:\n%s", name, body)
+			}
+			if !(verification < checkpoints && checkpoints < blocked) {
+				t.Errorf("%s: the figures are out of order (verification %d, checkpoints %d, blocked UAT %d):\n%s",
+					name, verification, checkpoints, blocked, body)
+			}
+		}
+
+		root, _ := recapFixtureModel(t)
+		ordered(t, "the project frame", strings.Join(rowTexts(root.recapBody()), "\n"))
+
+		phase, _ := recapFixtureModel(t)
+		enterFixturePhase(t, phase, "2")
+		ordered(t, "the phase frame", strings.Join(rowTexts(phase.recapBody()), "\n"))
+
+		zero, _ := recapFixtureModel(t)
+		enterFixturePhase(t, zero, "1")
+		ordered(t, "the zero frame", strings.Join(rowTexts(zero.recapBody()), "\n"))
+	})
+
+	t.Run("one grammar, two surfaces: the recap reads the mirror's own lines", func(t *testing.T) {
+		m, parsed := recapFixtureModel(t)
+		if got, want := strings.Join(m.recapAttentionBody(parsed), "\n"), strings.Join(render.RecapAttentionLines(parsed), "\n"); got != want {
+			t.Errorf("the recap's attention body has drifted from the mirror's:\n got: %q\nwant: %q", got, want)
+		}
+		// The coverage line has two spellings — the root renders the mirror's
+		// (render.RecapPositionLines), the phase renders this package's — and one
+		// source of truth.
+		if got, want := recapCoverageLine(parsed.Totals.Coverage), render.RecapCoverageLine(parsed); got != want {
+			t.Errorf("the coverage line's spellings have drifted: %q vs the mirror's %q", got, want)
+		}
+	})
+
+	t.Run("the narrow-tier phase frame is frozen at 45x24", func(t *testing.T) {
+		m, parsed := recapFixtureModel(t)
+		enterFixturePhase(t, m, "2")
+
+		got := renderRecapFrame(t, m, 45, 24)
+		goldenBytes(t, "golden-recap-kpi-phase-45x24", got, render.Profile{})
+
+		// The width a herdr pane actually is, and the figures are all readable in
+		// it: nothing was cut to fit (T-04-25).
+		flags := parsed.Phases[1].Flags
+		for _, want := range []string{
+			"coverage 0% (0/1 plans)",
+			fmt.Sprintf("- verification: %d gaps, %d human checkpoints", flags.VerificationFailures, flags.HumanCheckpoints),
+			fmt.Sprintf("- blocked UAT: %d", flags.BlockedUAT),
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the 45-cell phase frame lacks %q:\n%s", want, got)
+			}
+		}
+		if strings.ContainsRune(got, '\x1b') {
+			t.Errorf("the frozen 45-cell frame carries an ESC byte under the monochrome profile:\n%s", got)
+		}
+	})
+
+	t.Run("every KPI frame fits its pane at all three tiers, with no ESC byte", func(t *testing.T) {
+		root, parsed := recapFixtureModel(t)
+		assertKPIFrameFits(t, root)
+
+		phase, _ := recapFixtureModel(t)
+		enterFixturePhase(t, phase, "2")
+		assertKPIFrameFits(t, phase)
+
+		plan, _ := recapFixtureModel(t)
+		enterFixturePlan(t, plan, "2", "02-01")
+		assertKPIFrameFits(t, plan)
+
+		// The no-annotation frame is a KPI frame too: its absence of annotation is
+		// a visibility fact, not an absence of figures.
+		clear := renderRecapModel(t, clearDivergences(parsed))
+		assertKPIFrameFits(t, clear)
+	})
+
+	t.Run("the frames this plan did not move are byte-identical", func(t *testing.T) {
+		// The log view's frames are the phase's regression net, and 04-06's empty
+		// state renders no KPI line: each is asserted against its pre-plan digest
+		// rather than regenerated, so a stray byte anywhere in this plan's reach
+		// fails here. The plan page's frame is on the list too — its added line
+		// lives below the 80x24 band, so the frozen head must not have moved
+		// either.
+		frozen := map[string]string{
+			"compact-30x10.golden":            "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
+			"compact-44x20.golden":            "ed53473c6fb28f27addd12f7628e5cf17d8abbb92747faa24ec437b4c067425b",
+			"full-45x24.golden":               "627da40c7d4559f4fc881c84efcf06851ae3bbbc861ee8b506bd4641a8b0c85c",
+			"guard-10x2.golden":               "89f9bbad27230982251287585a96e5bcf90e63fccd5e82b537a60f66063f038e",
+			"guard-20x3.golden":               "eb22deec2e85fd4c9ba20eb47c9f3972c931c6909991714b020b5c977e0c8dda",
+			"live-log-24x4.golden":            "a7da2368456fdcc81b073ad9217b493bf4e93a37450b85453479eab5300650af",
+			"live-log-80x24.golden":           "fa7e68509d05e4deee5d003eb3e455ba60fa11f55dd9af1503179d8e76e83850",
+			"search-zero-matches.golden":      "d26677402ee0449896783f25eb1b5b680aa2cfb59874f0b723b3e4c09cde6683",
+			"golden-recap-empty-80x24.golden": "f8e6c8e170fe795b185ae494fdc0e323343bd9f9791802fac601845218093352",
+			"golden-recap-plan-80x24.golden":  "8209c7cc23aa343f5cb0f4591cd1853d0430b14512294438953a4b10b00d4fce",
+		}
+		for name, want := range frozen {
+			raw, err := os.ReadFile(filepath.Join("testdata", name))
+			if err != nil {
+				t.Fatalf("read %s: %v", name, err)
+			}
+			if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != want {
+				t.Errorf("%s moved: digest %s, want the pre-plan %s", name, got, want)
+			}
+		}
+	})
+}
+
+// assertKPIFrameFits is the KPI frames' shared contract: each frame fits its
+// pane exactly at every tier this phase's frames are held at, and none carries
+// an ESC byte under the monochrome profile. The frame is rendered at the tier
+// being asserted rather than rendered once and measured against three sizes.
+func assertKPIFrameFits(t *testing.T, m *model) {
+	t.Helper()
+	for _, size := range []struct{ w, h int }{{80, 24}, {45, 24}, {30, 10}} {
+		frame := renderRecapFrame(t, m, size.w, size.h)
+		assertFrameFits(t, frame, size.w, size.h)
+		if strings.ContainsRune(frame, '\x1b') {
+			t.Errorf("%dx%d: the KPI frame carries an ESC byte under the monochrome profile:\n%s", size.w, size.h, frame)
+		}
+	}
 }
 
 // enterMsg and escMsg are the presses a terminal sends for the two keys the
@@ -1854,12 +2034,12 @@ func planPageFixture() gsd.Model {
 		Phases: []gsd.Phase{{
 			ID: "1", Num: "01", Name: "Page", PlanCount: 1,
 			Plans: []gsd.Plan{{
-				ID:          "01-01",
-				File:        "01-01-PLAN.md",
-				Wave:        &wave,
-				Autonomous:  &autonomous,
-				DependsOn:   []string{"internal/tui/recap.go", "internal/very/long/and/quite/deep/path/to/a/package/file.go"},
-				Status:      "complete",
+				ID:         "01-01",
+				File:       "01-01-PLAN.md",
+				Wave:       &wave,
+				Autonomous: &autonomous,
+				DependsOn:  []string{"internal/tui/recap.go", "internal/very/long/and/quite/deep/path/to/a/package/file.go"},
+				Status:     "complete",
 				MustHaves: gsd.MustHaves{
 					Truths: []string{"the page renders every published field"},
 					Artifacts: []gsd.MustHaveItem{
