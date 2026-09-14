@@ -228,6 +228,16 @@ type model struct {
 	// keeps it from sticking: only a live source's announcement may set it, and
 	// every publication that source makes — clean, torn or failed — clears it.
 	recapUpdating bool
+	// planningDegraded records that the planning source could not register its
+	// watch set: the recap's watcher is not watching, and the frame says so in
+	// the banner band (D-14, T-04-18). It is raised by planningWatchErrMsg and
+	// cleared only by one carrying no error — a registration that covered the
+	// set again — never by a key press alone and never by a timer.
+	planningDegraded bool
+	// planningErr is the last registration failure, retained so it reaches
+	// stderr after exit exactly as followErr does: the frame carries fixed
+	// literals and never an error's text (T-02-04, T-02-23).
+	planningErr error
 	// newPlanningSource builds one planning source. It is a field so the
 	// view-switch lifetime and the refresh path are testable without a kernel
 	// watcher; its production value is newPlanningSource, and it is written only
@@ -441,6 +451,14 @@ func Run(ctx context.Context, roots watch.Roots, opts follow.Options, options Op
 	if followErr := m.followErr; followErr != nil {
 		fmt.Fprintf(os.Stderr, "efx-next: %v\n", followErr)
 	}
+	// The planning source's registration failure gets the same treatment: the
+	// banner said `.planning/` is not being watched, and the error value — whose
+	// path is the actionable half — reaches stderr only now that the terminal is
+	// restored. The read is safe for the follower's reason: planningErr is
+	// written only on the event loop, which has stopped.
+	if planningErr := m.planningErr; planningErr != nil {
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", planningErr)
+	}
 	return err
 }
 
@@ -597,6 +615,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.recap.valid = true
 			m.recap.failed = false
 			m.recapStale = msg.model.Project.Torn
+			// D-17's re-anchor rides the publication: the place is preserved by
+			// identity while its entity exists, and a subject the new model no
+			// longer carries ascends to its nearest existing parent with the
+			// ascent announced (recapReanchor). A discarded parse changed nothing
+			// on screen, so the branches above deliberately do not reach here.
+			m.recapReanchor()
 		}
 		m.syncBody()
 		return m, nil
@@ -610,6 +634,32 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.recapUpdating = true
+		return m, nil
+
+	case planningWatchErrMsg:
+		// The source's own health, never a parse result: a registration failure
+		// owns the banner band (T-04-18), and a nil error is the successful
+		// registration that is the only thing allowed to clear it. The epoch
+		// guard is every planning message's first line: a retired source's
+		// failure is not this view's state, and its success must not clear a
+		// banner a live source raised.
+		if !m.planningCurrent(msg.gen) {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.planningErr = msg.err
+			m.planningDegraded = true
+		} else {
+			// A registration that covered the set is also what retires the
+			// failure value: the error describes the state at exit, and the
+			// state is watching again.
+			m.planningErr = nil
+			m.planningDegraded = false
+		}
+		// The banner row appears or leaves, which moves the body band: the
+		// frame's own row arithmetic is re-run here rather than left to the
+		// next event.
+		m.syncBody()
 		return m, nil
 
 	case tea.PasteMsg:
@@ -1041,6 +1091,11 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// keypress is handled: the `y` that sets it is handled after this line, so
 	// the confirmation survives its own key rather than its own key clearing it.
 	m.clearCopy()
+	// The recap's ascent announcement (D-17) follows the same convention: it
+	// states what the last refresh did, so the user's next keypress retires it.
+	// It is cleared here rather than in recapKey so a Tab — which the view
+	// cycle handles above the recap's table — retires it too.
+	m.recap.vanished = false
 	if keyMatches(msg, m.keys.Interrupt) {
 		return m, tea.Quit
 	}
@@ -1555,6 +1610,16 @@ func (m *model) startPlanningSource() tea.Cmd {
 	gen := m.planningGen
 	m.mu.Unlock()
 
+	// Entry — and the rebuild a failed registration's `r` asks for — resets the
+	// recap's transient flags: a freshness badge carried over from a previous
+	// visit would describe a parse that no longer exists (D-15, D-16), and an
+	// ascent announcement describes a refresh that has already been replaced.
+	// The banner flag is deliberately not reset here: it clears on the
+	// successful registration the constructor itself proves below, never on the
+	// key press that asked for the rebuild.
+	m.recapStale, m.recapUpdating = false, false
+	m.recap.vanished = false
+
 	root, parse, emit := m.projectRoot, m.recapParse, m.send
 	return func() tea.Msg {
 		src, err := m.newPlanningSource(root, parse, gen, emit)
@@ -1575,7 +1640,11 @@ func (m *model) startPlanningSource() tea.Cmd {
 			return nil
 		}
 		go src.Run()
-		return nil
+		// A registration that covered the watch set is the evidence the banner
+		// waits for; a nil error on this message is the only thing that clears
+		// it. The source's own loop announces the same fact when a later
+		// re-registration recovers a degraded stretch.
+		return planningWatchErrMsg{gen: gen}
 	}
 }
 

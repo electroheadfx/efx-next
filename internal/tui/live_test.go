@@ -494,6 +494,133 @@ func TestBannerWidth(t *testing.T) {
 	})
 }
 
+// TestPlanningBanner pins D-14's loud registration failure: the planning source
+// has its own width-keyed literal pair, it is red because a watcher that never
+// registered is an error and not a narrowing, it is shown only where the source
+// it describes exists to fail — the recap view — and a frame whose follower is
+// degraded too composes both facts into one row rather than letting one clause
+// overwrite the other.
+func TestPlanningBanner(t *testing.T) {
+	t.Run("the pair is width-keyed, red, and fits the guard floor", func(t *testing.T) {
+		wide := lipgloss.Width(planningDegradedLabel[0])
+		if got := lipgloss.Width(planningDegradedLabel[1]); got > minWidth {
+			t.Fatalf("the short planning form is %d cells, wider than the %d-cell floor", got, minWidth)
+		}
+		for _, tc := range []struct {
+			width int
+			want  string
+		}{
+			{minWidth, planningDegradedLabel[1]},
+			{wide - 1, planningDegradedLabel[1]},
+			{wide, planningDegradedLabel[0]},
+			{80, planningDegradedLabel[0]},
+		} {
+			m := newTestModel(render.Profile{})
+			m.view, m.width = viewRecap, tc.width
+			m.planningDegraded = true
+			text, red := m.banner()
+			if text != tc.want || !red {
+				t.Fatalf("a failed registration at %d = %q (red %v), want %q red",
+					tc.width, text, red, tc.want)
+			}
+			if !m.bannerVisible() {
+				t.Fatalf("a failed registration at %d owns no banner row", tc.width)
+			}
+		}
+	})
+
+	t.Run("the clause is drawn only while the recap is", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.setWindow(seqWindow(3, 0))
+		m.view = viewRecap
+		m.planningDegraded = true
+
+		frame := renderRecapFrame(t, m, 80, 24)
+		if first := strings.Split(frame, "\n")[0]; !strings.Contains(first, planningDegradedLabel[0]) {
+			t.Fatalf("the recap frame's banner row is %q, want the planning literal", first)
+		}
+
+		// The log view owns no planning source, so a banner naming one would be
+		// a lie about a watcher that is not running — and `r` there rebuilds the
+		// follower, never the planning source.
+		m.view = viewLog
+		if text, _ := m.banner(); text != "" {
+			t.Fatalf("the log view drew the planning clause %q", text)
+		}
+		if m.bannerVisible() {
+			t.Fatal("the log view reserved a banner row for a source it does not own")
+		}
+		frame = renderRecapFrame(t, m, 80, 24)
+		if strings.Contains(frame, planningDegradedLabel[0]) || strings.Contains(frame, planningDegradedLabel[1]) {
+			t.Fatalf("the planning literal leaked onto the log frame:\n%s", frame)
+		}
+		// The flag is not cleared by the view change: it is a fact about the
+		// last registration, and re-entry's fresh registration publishes its own
+		// outcome.
+		if !m.planningDegraded {
+			t.Fatal("the view switch cleared the registration verdict")
+		}
+	})
+
+	t.Run("both watchers degraded compose one row, neither fact dropped", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			death   bool
+			width   int
+			wantAll []string
+		}{
+			{"death and planning, wide", true, 80, []string{bannerLong, planningDegradedLabel[0]}},
+			{"death and planning, medium", true, 60, []string{bannerShort, planningDegradedLabel[1]}},
+			{"coverage and planning, wide", false, 80, []string{coverageLong, planningDegradedLabel[1]}},
+			{"coverage and planning, floor", false, minWidth, []string{bothWatchersLabel}},
+			{"death and planning, floor", true, minWidth, []string{bothWatchersLabel}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				m := newTestModel(render.Profile{})
+				m.setWindow(seqWindow(3, 0))
+				m.view = viewRecap
+				m.degraded, m.reducedCoverage, m.planningDegraded = tc.death, !tc.death, true
+
+				text, red := m.banner()
+				if !red {
+					t.Fatalf("the composed row %q is not red", text)
+				}
+				if tc.width == minWidth && text != bothWatchersLabel {
+					t.Fatalf("the floor row is %q, want %q", text, bothWatchersLabel)
+				}
+				if got := lipgloss.Width(bothWatchersLabel); got > minWidth {
+					t.Fatalf("the floor literal is %d cells, wider than the %d-cell floor", got, minWidth)
+				}
+
+				// The frame is the assertion's subject: at the case's own width
+				// its banner row carries every clause the two watchers owe, and
+				// the band the banner takes is the body's, not the pane's.
+				frame := renderRecapFrame(t, m, tc.width, 24)
+				first := strings.Split(frame, "\n")[0]
+				for _, want := range tc.wantAll {
+					if !strings.Contains(first, want) {
+						t.Fatalf("the banner row %q does not carry %q", first, want)
+					}
+				}
+			})
+		}
+
+		t.Run("a narrowed follower is never dressed as a death", func(t *testing.T) {
+			m := newTestModel(render.Profile{})
+			m.width, m.height = 80, 24
+			m.view = viewRecap
+			m.reducedCoverage, m.planningDegraded = true, true
+			text, red := m.banner()
+			if red && strings.Contains(text, bannerLong) {
+				t.Fatalf("the coverage clause was red and read as a death: %q (red %v)", text, red)
+			}
+			if strings.Contains(text, "live updates stopped") {
+				t.Fatalf("the composed row claims the watcher died while it is only narrowed: %q", text)
+			}
+		})
+	})
+}
+
 // TestDegraded pins D-12's watcher-death state: the banner row appears, the
 // loaded history stays readable and navigable, the error value itself never
 // reaches the frame, and the state clears on the one kind of evidence that

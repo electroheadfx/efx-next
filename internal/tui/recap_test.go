@@ -2356,3 +2356,449 @@ func TestRecapCursorFollow(t *testing.T) {
 		}
 	})
 }
+
+// TestRecapLifetime is D-14's proof at the model level: the planning source is
+// created when the recap becomes visible and closed when it stops being so; a
+// message a retired source had already posted — a parse, a busy announcement or
+// a registration verdict — lands nowhere; the log view constructs no source and
+// performs no planning parse; re-entry reads the tree afresh; and a
+// registration failure is loud in the banner band, kept by a retry that fails
+// again, cleared only by one that registers.
+//
+// The first two legs drive the constructor seam with the in-process stub, so
+// lifetime is asserted without a kernel watcher; the third drives the
+// production source over a real fixture tree, so "a fresh parse" is the real
+// gsd.Parse running, never a message the test fed itself.
+func TestRecapLifetime(t *testing.T) {
+	t.Run("the source lives exactly as long as the view and a retired epoch lands nowhere", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		stub := &stubPlanningSource{}
+		built := 0
+		m.newPlanningSource = func(root string, parse func() (gsd.Model, error), gen int, emit func(tea.Msg)) (planningSource, error) {
+			built++
+			stub.parse, stub.gen, stub.emit = parse, gen, emit
+			return stub, nil
+		}
+
+		// The log view pays nothing: a frame is composed, a key is handled, and
+		// still no source has been constructed.
+		strings.TrimSuffix(m.render(), "\n")
+		pressKey(m, keyMsg('j'))
+		if built != 0 {
+			t.Fatalf("the log view built %d planning sources, want none", built)
+		}
+
+		enterRecapView(t, m)
+		if built != 1 {
+			t.Fatalf("the first entry built %d planning sources, want 1", built)
+		}
+		if runs, _, closes := stub.counts(); runs != 1 || closes != 0 {
+			t.Fatalf("after entry: run %d times, closed %d, want 1 and 0", runs, closes)
+		}
+		if m.planningRunning() == nil {
+			t.Fatal("the recap is on screen but no source is registered")
+		}
+		retired := stub.gen
+
+		pressKey(m, tabMsg())
+		if m.view != viewLog {
+			t.Fatalf("Tab left the model on view %v, want the log", m.view)
+		}
+		if _, _, closes := stub.counts(); closes != 1 {
+			t.Fatalf("leaving the recap closed the source %d times, want 1", closes)
+		}
+		if m.planningRunning() != nil {
+			t.Fatal("the source outlived the view that owned it")
+		}
+
+		// Everything a closed source had already posted is dropped on its epoch
+		// — the parse result, the busy announcement and the registration verdict
+		// alike — so none of them can move the frame the log now shows.
+		before := m.render()
+		m.Update(planningBusyMsg{gen: retired})
+		m.Update(planningMsg{gen: retired, model: tornFixture()})
+		m.Update(planningWatchErrMsg{gen: retired})
+		m.Update(planningWatchErrMsg{gen: retired, err: errors.New("stale registration")})
+		if after := m.render(); after != before {
+			t.Fatalf("a retired source's messages moved the log frame:\n%s", after)
+		}
+		if m.recapStale || m.recapUpdating || m.planningDegraded {
+			t.Fatalf("a retired source moved the model: stale %v updating %v degraded %v",
+				m.recapStale, m.recapUpdating, m.planningDegraded)
+		}
+		if m.recap.model.Phases[0].Name == tornFixture().Phases[0].Name {
+			t.Fatal("the retired parse displaced the model on screen")
+		}
+
+		// Re-entry constructs a fresh source under a fresh epoch.
+		enterRecapView(t, m)
+		if built != 2 {
+			t.Fatalf("re-entry built %d planning sources in all, want 2", built)
+		}
+		if runs, _, closes := stub.counts(); runs != 2 || closes != 1 {
+			t.Fatalf("after re-entry: run %d times, closed %d, want 2 and 1", runs, closes)
+		}
+		if stub.gen == retired {
+			t.Fatal("re-entry reused the retired epoch")
+		}
+	})
+
+	t.Run("the production source parses on entry and afresh on re-entry, never for the log", func(t *testing.T) {
+		root := recapFixtureRoot(t)
+		m := switchTestModel(t, 24)
+		t.Cleanup(m.Close)
+		m.newPlanningSource = newPlanningSource
+
+		msgs := make(chan tea.Msg, 16)
+		var mu sync.Mutex
+		parses := 0
+		m.send = func(msg tea.Msg) { msgs <- msg }
+		m.projectRoot = root
+		m.recapParse = func() (gsd.Model, error) {
+			mu.Lock()
+			parses++
+			mu.Unlock()
+			return gsd.Parse(root)
+		}
+		count := func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return parses
+		}
+
+		if got := count(); got != 0 {
+			t.Fatalf("the log view performed %d planning parses, want none", got)
+		}
+
+		enter := func(leg string) {
+			t.Helper()
+			if cmd := pressKey(m, tabMsg()); cmd == nil {
+				t.Fatalf("[%s] entering the recap returned no source command", leg)
+			} else if msg := cmd(); msg != nil {
+				m.Update(msg)
+			}
+			// The opening parse is the first thing the entry promises: wait for
+			// it on the source's own emit seam and land it as the loop would.
+			_, pm := awaitParse(t, msgs, 5*time.Second)
+			if pm.gen != m.planningGen {
+				t.Fatalf("[%s] the opening parse carries gen %d, want the live %d", leg, pm.gen, m.planningGen)
+			}
+			if pm.err != nil {
+				t.Fatalf("[%s] the opening parse failed: %v", leg, pm.err)
+			}
+			m.Update(pm)
+			if !m.recap.valid {
+				t.Fatalf("[%s] the opening parse did not populate the recap", leg)
+			}
+		}
+
+		enter("first entry")
+		if got := count(); got != 1 {
+			t.Fatalf("the first entry performed %d parses, want 1", got)
+		}
+
+		// Leaving closes the source: the log view reads nothing, and the tree it
+		// is no longer watching says nothing.
+		pressKey(m, tabMsg())
+		if m.view != viewLog {
+			t.Fatalf("Tab left the model on view %v, want the log", m.view)
+		}
+		if m.planningRunning() != nil {
+			t.Fatal("the planning source outlived the view that owned it")
+		}
+		assertSilent(t, msgs, 150*time.Millisecond)
+		if got := count(); got != 1 {
+			t.Fatalf("the log view performed %d planning parses after leaving, want 1 in all", got)
+		}
+
+		enter("re-entry")
+		if got := count(); got != 2 {
+			t.Fatalf("re-entry performed %d parses in all, want 2: the model is re-read, never cached", got)
+		}
+	})
+
+	t.Run("a registration failure is loud, kept by a failed retry and cleared by a real one", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		hostile := errors.New("permission denied: /Users/secret/.planning")
+		failing := func(root string, parse func() (gsd.Model, error), gen int, emit func(tea.Msg)) (planningSource, error) {
+			return nil, &planningWatchError{Op: "register", Path: filepath.Join(root, ".planning"), Err: hostile}
+		}
+		m.newPlanningSource = failing
+
+		if cmd := pressKey(m, tabMsg()); cmd == nil {
+			t.Fatal("entering the recap returned no source command")
+		} else if msg := cmd(); msg == nil {
+			t.Fatal("a failed registration returned no message")
+		} else {
+			m.Update(msg)
+		}
+		if !m.planningDegraded || m.planningErr == nil {
+			t.Fatalf("the failed registration left degraded=%v err=%v, want the banner up with the error kept",
+				m.planningDegraded, m.planningErr)
+		}
+
+		frame := renderRecapFrame(t, m, 80, 24)
+		if first := strings.Split(frame, "\n")[0]; !strings.Contains(first, planningDegradedLabel[0]) {
+			t.Fatalf("the recap's banner row is %q, want %q", first, planningDegradedLabel[0])
+		}
+		if strings.Contains(frame, "permission denied") || strings.Contains(frame, "secret") {
+			t.Fatalf("the registration error's text reached the frame:\n%s", frame)
+		}
+
+		// A retry that fails again keeps the banner up: the verdict is the
+		// registration's, never the key's.
+		if cmd := pressKey(m, keyMsg('r')); cmd == nil {
+			t.Fatal("the retry returned no source command")
+		} else if msg := cmd(); msg != nil {
+			m.Update(msg)
+		}
+		if !m.planningDegraded {
+			t.Fatal("a failed retry cleared the banner")
+		}
+		frame = renderRecapFrame(t, m, 80, 24)
+		if !strings.Contains(frame, planningDegradedLabel[0]) {
+			t.Fatalf("the banner left the frame after a failed retry:\n%s", frame)
+		}
+
+		// The verdict survives the view switch — it is a fact about the last
+		// registration — while the log frame, which owns no planning source,
+		// draws no planning banner at all.
+		pressKey(m, tabMsg())
+		if !m.planningDegraded {
+			t.Fatal("the view switch cleared the registration verdict")
+		}
+		logFrame := strings.TrimSuffix(m.render(), "\n")
+		assertFrameFits(t, logFrame, 80, 24)
+		if strings.Contains(logFrame, "not watched") {
+			t.Fatalf("the planning banner followed the user onto the log:\n%s", logFrame)
+		}
+
+		// Re-entry attempts registration again — still failing, still loud — and
+		// then a retry that actually registers is what clears the banner. The
+		// key press itself clears nothing.
+		if cmd := pressKey(m, tabMsg()); cmd == nil {
+			t.Fatal("re-entry returned no source command")
+		} else if msg := cmd(); msg != nil {
+			m.Update(msg)
+		}
+		if !m.planningDegraded {
+			t.Fatal("the second failed registration did not raise the banner")
+		}
+
+		stub := &stubPlanningSource{}
+		m.newPlanningSource = func(root string, parse func() (gsd.Model, error), gen int, emit func(tea.Msg)) (planningSource, error) {
+			stub.parse, stub.gen, stub.emit = parse, gen, emit
+			return stub, nil
+		}
+		cmd := pressKey(m, keyMsg('r'))
+		if !m.planningDegraded {
+			t.Fatal("the retry key alone cleared the banner")
+		}
+		if cmd == nil {
+			t.Fatal("the retry returned no source command")
+		} else if msg := cmd(); msg != nil {
+			m.Update(msg)
+		}
+		if m.planningDegraded {
+			t.Fatal("a registration that succeeded did not clear the banner")
+		}
+		if m.planningErr != nil {
+			t.Fatalf("the retired failure is still kept for stderr: %v", m.planningErr)
+		}
+		frame = renderRecapFrame(t, m, 80, 24)
+		if strings.Contains(frame, "not watched") {
+			t.Fatalf("the cleared banner is still on the frame:\n%s", frame)
+		}
+	})
+}
+
+// reanchorFixture builds a minimal project from the given phases: the first
+// phase is the current one (the root cursor's default), and the totals are the
+// ones the rendered progress line reads. It is assembled by hand so a change to
+// the repository's own `.planning/` can never move an expectation.
+func reanchorFixture(phases ...gsd.Phase) gsd.Model {
+	mdl := gsd.Model{
+		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true},
+		State:   gsd.State{Status: "executing"},
+		Phases:  phases,
+	}
+	if len(mdl.Phases) > 0 {
+		mdl.Project.Current = &mdl.Phases[0]
+	}
+	mdl.RecomputeTotals()
+	return mdl
+}
+
+// reanchorPlanFixture is the single-phase project whose page overflows the
+// band: one phase carrying one plan per id, in the order given.
+func reanchorPlanFixture(ids ...string) gsd.Model {
+	plans := make([]gsd.Plan, 0, len(ids))
+	for _, id := range ids {
+		plans = append(plans, gsd.Plan{ID: id, File: id + "-PLAN.md", Status: "complete"})
+	}
+	return reanchorFixture(gsd.Phase{ID: "1", Num: "01", Name: "Alpha", PlanCount: len(plans), Plans: plans})
+}
+
+// reanchorModel drives an in-process model onto the given fixture's recap,
+// through the entry the program performs.
+func reanchorModel(t *testing.T, fixture gsd.Model) *model {
+	t.Helper()
+	m := switchTestModel(t, 24)
+	m.recapParse = func() (gsd.Model, error) { return fixture, nil }
+	enterRecapView(t, m)
+	return m
+}
+
+// publish lands one refresh the way a source would, on the live epoch.
+func publish(t *testing.T, m *model, next gsd.Model) {
+	t.Helper()
+	m.Update(planningMsg{gen: m.planningGen, model: next})
+}
+
+// TestRecapReanchor is D-17's proof: a refresh preserves the level, the
+// selected entity's identity and the scroll as long as the entity still exists
+// — matched by identity, never by index — and a level whose subject the new
+// model no longer carries ascends to its nearest existing parent and says so
+// in the footer, a statement that clears on the next key press and not on a
+// timer.
+func TestRecapReanchor(t *testing.T) {
+	t.Run("a kept entity keeps its identity across a re-indexing refresh", func(t *testing.T) {
+		m := reanchorModel(t, reanchorFixture(
+			gsd.Phase{ID: "1", Num: "01", Name: "Alpha"},
+			gsd.Phase{ID: "2", Num: "02", Name: "Bravo"},
+			gsd.Phase{ID: "3", Num: "03", Name: "Charlie"},
+		))
+		stepTo(t, m, "3")
+		at := recapRowIndex(m.recapBody(), "3")
+
+		// The refresh inserts a phase above the selection: every row below it
+		// moves down one index, which is exactly the re-index a positional
+		// cursor would follow into the wrong entity.
+		inserted := append([]gsd.Phase{{ID: "0", Num: "00", Name: "Zero"}},
+			reanchorFixture(
+				gsd.Phase{ID: "1", Num: "01", Name: "Alpha"},
+				gsd.Phase{ID: "2", Num: "02", Name: "Bravo"},
+				gsd.Phase{ID: "3", Num: "03", Name: "Charlie"},
+			).Phases...)
+		publish(t, m, reanchorFixture(inserted...))
+
+		if m.recap.selectedID != "3" {
+			t.Fatalf("the refresh moved the selection to %q, want the phase it was on", m.recap.selectedID)
+		}
+		if row, ok := m.recapSelectedRow(); !ok || row.id != "3" {
+			t.Fatalf("the cursor resolved to %+v, want phase 3's row", row)
+		}
+		if after := recapRowIndex(m.recapBody(), "3"); after != at+1 {
+			t.Fatalf("the fixture did not re-index the selection: was row %d, now %d", at, after)
+		}
+		if m.recap.vanished {
+			t.Fatal("a kept entity announced an ascent")
+		}
+		frame := renderRecapFrame(t, m, 80, 24)
+		if strings.Contains(footerRow(frame), vanishedLabel) {
+			t.Fatalf("a kept entity's refresh announced an ascent:\n%s", frame)
+		}
+	})
+
+	t.Run("a kept entity keeps its scroll offset", func(t *testing.T) {
+		ids := make([]string, 0, 24)
+		for i := 1; i <= 24; i++ {
+			ids = append(ids, fmt.Sprintf("01-%02d", i))
+		}
+		m := reanchorModel(t, reanchorPlanFixture(ids...))
+		enterFixturePhase(t, m, "1")
+		stepTo(t, m, ids[len(ids)-1])
+		offset := m.recap.vp.YOffset()
+		if offset <= 0 {
+			t.Fatalf("the fixture does not overflow the band (offset %d), so the preservation assertion has no teeth", offset)
+		}
+
+		// The refresh appends one plan below the selection: every row above it
+		// keeps its place, so a preserved offset is the very number the level
+		// was left at — a recompute would reset it.
+		next := reanchorPlanFixture(append(ids, "01-25")...)
+		publish(t, m, next)
+
+		if m.recap.selectedID != ids[len(ids)-1] {
+			t.Fatalf("the refresh moved the selection to %q, want %q", m.recap.selectedID, ids[len(ids)-1])
+		}
+		if got := m.recap.vp.YOffset(); got != offset {
+			t.Fatalf("the kept level's scroll moved from %d to %d", offset, got)
+		}
+		assertSelectedVisible(t, m, "after an appending refresh")
+	})
+
+	t.Run("a vanished plan ascends to its phase and announces it", func(t *testing.T) {
+		m := reanchorModel(t, reanchorPlanFixture("01-01", "01-02"))
+		enterFixturePlan(t, m, "1", "01-02")
+
+		publish(t, m, reanchorPlanFixture("01-01"))
+
+		if m.recap.level != recapLevelPhase || m.recap.phaseID != "1" || m.recap.planID != "" {
+			t.Fatalf("the refresh left the recap at level %v phase %q plan %q, want the phase page",
+				m.recap.level, m.recap.phaseID, m.recap.planID)
+		}
+		if !m.recap.vanished {
+			t.Fatal("the ascent was silent")
+		}
+		frame := renderRecapFrame(t, m, 80, 24)
+		if !strings.Contains(footerRow(frame), vanishedLabel) {
+			t.Fatalf("the footer does not state the ascent:\n%s", frame)
+		}
+
+		// The statement is a state literal: the passage of time never retires
+		// it, the user's next key press does.
+		m.Update(labelTickMsg(m.now()))
+		if !m.recap.vanished {
+			t.Fatal("a label tick cleared the ascent statement")
+		}
+		pressKey(m, keyMsg('j'))
+		if m.recap.vanished {
+			t.Fatal("the next key press did not clear the ascent statement")
+		}
+		frame = renderRecapFrame(t, m, 80, 24)
+		if strings.Contains(footerRow(frame), vanishedLabel) {
+			t.Fatalf("the cleared statement is still on the footer:\n%s", frame)
+		}
+	})
+
+	t.Run("a vanished phase ascends to the root and announces it", func(t *testing.T) {
+		m := reanchorModel(t, reanchorFixture(
+			gsd.Phase{ID: "1", Num: "01", Name: "Alpha", PlanCount: 1,
+				Plans: []gsd.Plan{{ID: "01-01", File: "01-01-PLAN.md", Status: "complete"}}},
+			gsd.Phase{ID: "2", Num: "02", Name: "Bravo"},
+		))
+		enterFixturePhase(t, m, "1")
+
+		publish(t, m, reanchorFixture(gsd.Phase{ID: "2", Num: "02", Name: "Bravo"}))
+
+		if m.recap.level != recapLevelRoot || m.recap.phaseID != "" {
+			t.Fatalf("the refresh left the recap at level %v phase %q, want the root", m.recap.level, m.recap.phaseID)
+		}
+		if !m.recap.vanished {
+			t.Fatal("the ascent was silent")
+		}
+		frame := renderRecapFrame(t, m, 80, 24)
+		if !strings.Contains(footerRow(frame), vanishedLabel) {
+			t.Fatalf("the footer does not state the ascent:\n%s", frame)
+		}
+	})
+
+	t.Run("a plan whose phase vanished too ascends straight to the root", func(t *testing.T) {
+		m := reanchorModel(t, reanchorFixture(
+			gsd.Phase{ID: "1", Num: "01", Name: "Alpha", PlanCount: 1,
+				Plans: []gsd.Plan{{ID: "01-01", File: "01-01-PLAN.md", Status: "complete"}}},
+			gsd.Phase{ID: "2", Num: "02", Name: "Bravo"},
+		))
+		enterFixturePlan(t, m, "1", "01-01")
+
+		publish(t, m, reanchorFixture(gsd.Phase{ID: "2", Num: "02", Name: "Bravo"}))
+
+		if m.recap.level != recapLevelRoot {
+			t.Fatalf("the refresh left the recap at level %v, want the root: a phase page for an absent phase would draw the root under the phase's breadcrumb", m.recap.level)
+		}
+		if !m.recap.vanished {
+			t.Fatal("the ascent was silent")
+		}
+	})
+}

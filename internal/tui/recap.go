@@ -72,6 +72,14 @@ const (
 	recapNone   = "none"
 )
 
+// vanishedLabel is D-17's announcement: the refresh found the level's subject
+// gone and moved the view up to its nearest existing parent. It is a state
+// literal, not an error — nothing is broken, the tree simply changed — and it
+// clears on the next key press like every other state literal, never on a
+// timer. The silent alternative would leave the user reading the root while
+// believing they were still on the plan page they left.
+const vanishedLabel = "selection removed - moved up"
+
 // The wave header's fold glyphs: expanded and collapsed. They sit in the column
 // the mirror's phase glyphs occupy, so the two levels read as one vertical
 // grammar.
@@ -193,6 +201,12 @@ type recapState struct {
 	// remembered for the session (the flagged assumption: collapsing is an
 	// opt-in gesture, never a hidden default that makes a phase look empty).
 	collapsed map[string]bool
+	// vanished is D-17's announcement flag: the last published model no longer
+	// carried the level's subject, so the view ascended and said so. It is set
+	// only by recapReanchor beside a publication — a refresh that kept its
+	// entity sets nothing — and cleared by the next key press (updateKey), the
+	// state literals' clearing convention, never by a timer.
+	vanished bool
 }
 
 // newRecapState builds the recap's zero state and its viewport.
@@ -660,6 +674,48 @@ func (m *model) recapPlanIndex() int {
 		}
 	}
 	return -1
+}
+
+// recapReanchor is D-17 applied to a freshly published model: the level, the
+// selected entity's identity and the scroll offset are preserved while the
+// entity still exists — which the publish path already does by identity, never
+// by index (recapResolved resolves the stored selection against the new rows
+// and recapStore restores the level's own offset) — and a level whose subject
+// the new model no longer carries ascends to its nearest existing parent and
+// says so.
+//
+// The ascent is deliberately loud. A vanished plan falls to its phase and a
+// vanished phase to the root; a plan whose phase vanished too falls straight to
+// the root, because a phase page for an absent phase would render the root's
+// rows under the phase's breadcrumb. Silence would be worse than the move: the
+// user would read a page they did not ask for while believing they were still
+// where they left.
+//
+// It is called only beside a publication. A parse the keep-last-good policy
+// discarded changed nothing on screen, so it ascends nowhere and announces
+// nothing; an entity absent from the model on screen is still there as far as
+// the user can see.
+func (m *model) recapReanchor() {
+	switch m.recap.level {
+	case recapLevelPlan:
+		if m.recapPlanIndex() >= 0 {
+			return
+		}
+		// The plan is gone. Its own phase is the nearest existing parent —
+		// unless that vanished in the same refresh, in which case the root is.
+		level, phaseID := recapLevelPhase, m.recap.phaseID
+		if m.recapPhaseIndex() < 0 {
+			level, phaseID = recapLevelRoot, ""
+		}
+		m.recapEnter(level, phaseID, "")
+		m.recap.vanished = true
+	case recapLevelPhase:
+		if m.recapPhaseIndex() >= 0 {
+			return
+		}
+		m.recapEnter(recapLevelRoot, "", "")
+		m.recap.vanished = true
+	}
 }
 
 // recapEmptyState is D-07's outside-a-project frame: the log's empty-state

@@ -13,6 +13,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -145,15 +146,24 @@ const (
 // inside an escape sequence.
 func (m *model) footerState() string {
 	if m.view == viewRecap {
-		// The recap's own state zone: the freshness pair, one at a time, and
-		// nothing else. The pair is gated on the view as well as on the flags so
-		// a badge left set by a source the user has just left can never follow
-		// them onto the log's footer.
+		// The recap's own state zone: the freshness pair, one at a time, then
+		// the ascent announcement, and nothing else. The pair is gated on the
+		// view as well as on the flags so a badge left set by a source the user
+		// has just left can never follow them onto the log's footer. The pair
+		// outranks the announcement for the reason it outranks everything else:
+		// it describes the whole frame's currentness, and a transient
+		// announcement must not be able to hide that the picture is behind.
 		switch {
 		case m.recapUpdating:
 			return render.Style(updatingLabel, render.SGRBoldRed, m.profile.Enabled)
 		case m.recapStale:
 			return render.Style(staleLabel, render.SGRDim, m.profile.Enabled)
+		case m.recap.vanished:
+			// D-17's ascent statement, in the loud accent the other transient
+			// states carry. It clears on the next key press (updateKey), never
+			// on a timer: it reports what the last refresh did, and only the
+			// reader can say when that has been read.
+			return m.stateStyle(vanishedLabel)
 		}
 		return ""
 	}
@@ -180,30 +190,132 @@ func (m *model) stateStyle(s string) string {
 	return render.Style(s, render.SGRBoldYellow, m.profile.Enabled)
 }
 
-// banner is the D-12 degradation state's single precedence list: death
-// outranks reduced coverage — a stopped watcher is a bigger lie than a
-// narrowed one — and a healthy view has no banner at all. Both literals are
-// fixed and width-keyed; no error text can reach this row, which is why the
-// error itself is stored and written to stderr after exit (T-02-04, T-02-23).
+// planningDegradedLabel is D-14's banner pair for a source that could not
+// register its watch set: the wide form names the directory that is not being
+// watched and the key that retries, and the narrow form still names the fact.
+// It follows the banner literals' width-keyed convention (bannerLong and
+// bannerShort), the boundary being the wide form's own width, and it is a
+// fixed literal pair for the follower banner's reason: the registration error
+// carries a path and a syscall code that reach stderr after exit, never this
+// row (T-02-04, T-02-23).
+var planningDegradedLabel = [2]string{
+	"! .planning/ not watched - r to retry",
+	"! no .planning watch - r",
+}
+
+// bothWatchersLabel is the band row for the frame whose follower and planning
+// source are both degraded, when the pane is too narrow for a two-clause row.
+// Neither fact may be dropped for width (D-12, T-04-18) — a frame showing one
+// failure lets the other read as healthy — so the composition floors at one
+// literal that names both watchers and the single retry key: `r` is the retry
+// in both views, so one clause can honestly carry both remedies. It fits the
+// UI-SPEC's 24-cell guard floor.
+const bothWatchersLabel = "! watchers degraded - r"
+
+// banner is the degradation band's single precedence list: the follower's
+// clause (D-12) and the planning source's clause (D-14), composed so that when
+// both watchers are degraded the row shows both facts rather than one
+// overwriting the other. A healthy frame has no banner at all, and no error
+// text can reach this row whichever clause it comes from.
 //
 // The red flag tells the frame which styling family to use: death is bold red,
-// reduced coverage is dim (UI-SPEC: "dim error styling, not red").
+// reduced coverage is dim (UI-SPEC: "dim error styling, not red"). A clause
+// composed with the planning source's is red — its registration failed, which
+// is an error and not a narrowing — and that is the register the whole row
+// takes, because the frame styles the band row whole.
 func (m *model) banner() (text string, red bool) {
-	if m.degraded {
-		if m.width >= lipgloss.Width(bannerLong) {
-			return bannerLong, true
-		}
-		return bannerShort, true
-	}
-	if m.reducedCoverage {
-		if m.width >= lipgloss.Width(coverageLong) {
-			return coverageLong, false
-		}
-		return coverageShort, false
+	pair, followerRed, followerOK := m.followerPair()
+	planning, planningOK := m.planningBanner()
+	switch {
+	case followerOK && planningOK:
+		return m.bothBanners(pair)
+	case followerOK:
+		// The D-12 clause: death outranks reduced coverage — a stopped watcher
+		// is a bigger lie than a narrowed one — and a healthy view has none.
+		return pickWidth(m.width, pair), followerRed
+	case planningOK:
+		return planning, true
 	}
 	return "", false
 }
 
+// followerPair is the follower's width-keyed literal pair and its register:
+// death is bold red, reduced coverage is dim (UI-SPEC: "dim error styling, not
+// red").
+func (m *model) followerPair() (pair [2]string, red bool, ok bool) {
+	if m.degraded {
+		return [2]string{bannerLong, bannerShort}, true, true
+	}
+	if m.reducedCoverage {
+		return [2]string{coverageLong, coverageShort}, false, true
+	}
+	return [2]string{}, false, false
+}
+
+// planningBanner is the D-14 clause: a registration failure is loud, and it is
+// loud only where the source exists to fail — the recap view. Outside it there
+// is no planning watcher, so a banner naming one would describe something that
+// is not running and that no key on the visible view could retry; the flag is
+// kept rather than cleared so that re-entry, whose fresh registration publishes
+// its own outcome, still tells the truth either way.
+func (m *model) planningBanner() (text string, ok bool) {
+	if !m.planningBannerVisible() {
+		return "", false
+	}
+	return pickWidth(m.width, planningDegradedLabel), true
+}
+
+// planningBannerVisible reports whether the planning clause owns a row of the
+// frame: the flag is up and the recap is the view being drawn.
+func (m *model) planningBannerVisible() bool {
+	return m.view == viewRecap && m.planningDegraded
+}
+
+// bothBanners composes one row from the two degraded watchers, widest form
+// first: the follower's clause joined by the separator to the planning clause,
+// tried at every form the two pairs declare and, when none fits, at the single
+// floor literal that names both. The follower's own form is re-decided here and
+// not read from the lone clause: a follower long form that fits the pane alone
+// (35 cells) may not fit beside any planning clause, so the composition must be
+// free to fall back to the follower's short form rather than to the floor.
+//
+// The candidates are ordered by their measured width rather than by the order
+// they are built, so the widest-first policy holds whatever the literals are
+// edited to say. The register is the planning clause's red for the reason
+// banner() records.
+func (m *model) bothBanners(follower [2]string) (string, bool) {
+	separator := " · "
+	candidates := make([]string, 0, 4)
+	for _, form := range follower {
+		for _, planning := range planningDegradedLabel {
+			candidates = append(candidates, form+separator+planning)
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return lipgloss.Width(candidates[i]) > lipgloss.Width(candidates[j])
+	})
+	for _, candidate := range candidates {
+		if lipgloss.Width(candidate) <= m.width {
+			return candidate, true
+		}
+	}
+	return bothWatchersLabel, true
+}
+
+// pickWidth selects a literal pair's form for a frame width: the wide form when
+// it fits the pane whole, the narrow one otherwise.
+func pickWidth(width int, pair [2]string) string {
+	if width >= lipgloss.Width(pair[0]) {
+		return pair[0]
+	}
+	return pair[1]
+}
+
 // bannerVisible reports whether the banner row owns a row of the frame: the
-// body band is then one row shorter (UI-SPEC Layout grid).
-func (m *model) bannerVisible() bool { return m.degraded || m.reducedCoverage }
+// body band is then one row shorter (UI-SPEC Layout grid). The follower's pair
+// decides its half; the planning source's decides its half only while the
+// recap is drawn, exactly as planningBanner does.
+func (m *model) bannerVisible() bool {
+	_, _, followerOK := m.followerPair()
+	return followerOK || m.planningBannerVisible()
+}
