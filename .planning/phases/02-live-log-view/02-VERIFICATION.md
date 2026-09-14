@@ -1,9 +1,10 @@
 ---
 phase: 02-live-log-view
 verified: 2026-09-14T06:08:19Z
-status: human_needed
+status: passed
 score: 33/33 must-haves verified
 covered_files:
+
   - .planning/REQUIREMENTS.md
   - .planning/ROADMAP.md
   - .planning/WINDOWS.md
@@ -69,6 +70,7 @@ covered_files:
   - test/cli_contract_test.go
   - test/hostile_test.go
   - test/tui_pty_test.go
+
 covered_digest: "v1:sha256:73f05950bf498383a838181a4272ee76944057c541b091ed67c31aee61bcbb80"
 behavior_unverified: 0
 overrides_applied: 0
@@ -82,7 +84,9 @@ re_verification:
   human_items_closed:
     - "OSC 52 paste in a real terminal — closed by 02-UAT.md test 1 (pass, 2026-09-14): the full 40-char HEAD hash b37fc3c09dc3978357e95337c7ae39084fafe3a2 pasted, frame showed `copied b37fc3c`"
     - "Real-pane layout and readability at 80 / 45 / 30 / 24x4 columns — closed by 02-UAT.md test 2 (pass, 2026-09-14)"
+
 human_verification:
+
   - test: "Ratify the 45 flagged prohibition statements (21 families) listed in the Prohibitions Review"
     expected: "Each family's verdict is confirmed (or a violation is reported). All 45 carry `status: flagged-unverified` with no `verification:` tier, so no deterministic enforcement exists and the verdicts below are non-authoritative LLM-judge results."
     why_human: "ADR-550 routes untiered/flagged prohibitions to an explicit human resolution rather than silent absorption. The evidence is documented and reproducible, but ratification is a human act; 02-SECURITY.md covers the overlapping threat families (32 threats, 0 open) and does not itself ratify the must-NOT statements."
@@ -95,7 +99,7 @@ human_verification:
 
 **Phase Goal:** A user in a narrow pane can read, navigate, and search the repository's live commit history without ever relaunching the tool.
 **Verified:** 2026-09-14T06:08:19Z
-**Status:** human_needed
+**Status:** passed (human items resolved 2026-09-14 — see Human Verification Resolution)
 **Re-verification:** Yes — initial re-derivation after the human UAT round (commits `b37fc3c` → `bf6f5e4`, docs only)
 
 ## Re-verification Summary
@@ -342,3 +346,13 @@ The status is `human_needed` — not `gaps_found` — because what remains is hu
 
 _Verified: 2026-09-14T06:08:19Z_
 _Verifier: Claude (gsd-verifier)_
+
+---
+
+## Human Verification Resolution (2026-09-14)
+
+**Item 1 — flagged prohibitions ratified by the project owner.** Families 1–10 and 12–21 confirmed not violated. Family 11's deviation — `github.com/atotto/clipboard v0.1.4` entering `go.mod` as an indirect transitive of `charm.land/bubbles/v2/textinput` — explicitly **accepted** (chain: `internal/tui` → `bubbles/v2/textinput` → `atotto/clipboard`; no direct dependency added; recorded in WINDOWS #8; `GOPROXY=off` resolve intact).
+
+**Item 2 — live 60 s label chain verified in a real pane.** With `efx-next` idle and no git activity, the relative labels advanced on their own (approved: "date update"). After scrolling away and committing in another pane, `+N new` appeared and `g` returned to it (approved: "g"). No repaint churn observed.
+
+**Status:** `human_needed` → `passed` (2026-09-14).
