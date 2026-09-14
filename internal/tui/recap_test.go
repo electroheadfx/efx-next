@@ -1510,6 +1510,34 @@ func TestRecapKPIRules(t *testing.T) {
 		assertKPIFrameFits(t, clear)
 	})
 
+	t.Run("the reserved measured position renders no text at all", func(t *testing.T) {
+		// T-04-22: a zero or a placeholder standing where Phase 5's measured KPIs
+		// will land would read as a measurement. The position exists in the
+		// report's grammar and its renderer produces no rows, and the frame
+		// carries no copy about a value that is not computed.
+		if rows := recapMeasuredPosition(); len(rows) != 0 {
+			t.Errorf("the reserved measured position renders %d rows, want none:\n%q", len(rows), rowTexts(rows))
+		}
+		m, _ := recapFixtureModel(t)
+		frame := renderRecapFrame(t, m, 80, 24)
+		for _, absent := range []string{"Measured", "measured", "lines of code", "loc: "} {
+			if strings.Contains(frame, absent) {
+				t.Errorf("the root frame promises a measured KPI with %q:\n%s", absent, frame)
+			}
+		}
+		// The last non-blank body row is the Attention section's own last line:
+		// the reserved position grew no band after it.
+		last := ""
+		for _, text := range rowTexts(m.recapBody()) {
+			if strings.TrimSpace(text) != "" {
+				last = text
+			}
+		}
+		if !strings.Contains(last, "- parse problems: ") {
+			t.Errorf("the root body's last line is %q, want the parse-problems line: the reserved position grew a band", last)
+		}
+	})
+
 	t.Run("the frames this plan did not move are byte-identical", func(t *testing.T) {
 		// The log view's frames are the phase's regression net, and 04-06's empty
 		// state renders no KPI line: each is asserted against its pre-plan digest
