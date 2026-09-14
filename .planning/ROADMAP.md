@@ -168,7 +168,14 @@ Plans:
   4. The dashboard shows project progress (phases/plans) under one documented precedence rule, and divergences between sources surface as diagnostics.
   5. Verification failures, human checkpoints (`autonomous: false`) and blocked UAT items are counted and refresh automatically with the recap.
 
-**Plans**: TBD
+**Plans**: 5 plans
+Plans:
+- [ ] 04-01-PLAN.md — Tracer: Tab reaches a recap rendered from the parsed project root, the Wave 0 live-tree repair, the empty state and the per-view ladders
+- [ ] 04-02-PLAN.md — Drill-down: the phase level with collapsible wave groups, the complete plan page, wrapped-line cursor-follow and per-level state
+- [ ] 04-03-PLAN.md — The model publishes coverage and divergences once, with the JSON envelope and the text mirror growing additively
+- [ ] 04-04-PLAN.md — The planning source: a debounced, poll-free `.planning/` watcher, keep-last-good on torn writes, the freshness literals and identity-preserving refresh
+- [ ] 04-05-PLAN.md — The KPI lines on every recap level: progress with inline divergence annotations, coverage, the three attention roll-ups and the reserved measured position
+
 **UI hint**: yes
 
 ### Phase 5: Measured KPIs & Hardening
