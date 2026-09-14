@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 11
+open_count: 13
 waived_count: 0
 fixed_count: 0
-total_count: 11
-last_updated: 2026-09-13T18:59:10.629Z
+total_count: 13
+last_updated: 2026-09-14T10:18:41.592Z
 ---
 
 # Broken Windows Ledger
@@ -26,6 +26,8 @@ last_updated: 2026-09-13T18:59:10.629Z
 | 9 | 02 | deviation | internal/tui/live_test.go |  | Rule 3: Task 2 also touched live_test.go (fakeFollower gains SetQuery/lastQuery and the 'hold' gate on ForceRefresh) outside the plan's files_modified list; the package's test build does not compile otherwise | open |  | 2026-09-13T18:56:59.452Z |  |
 | 10 | 02 | deviation | internal/tui/live.go |  | Deferred: the +N new counter is not wrapped in the UI-SPEC accent (SGRBoldYellow reserved for the loud states, counter named among them); 02-06 styled the three literals it introduced but not 02-05's counter (scope boundary) — see deferred-items.md 'From plan 02-06' | open |  | 2026-09-13T18:56:59.571Z |  |
 | 11 | 02 | deviation | internal/tui/filter_test.go |  | Rule 2: added TestPromptLiteralTraversal after the task commits — the threat register's T-02-28 mitigation names this plan asserting the prompt path's literal behaviour ("." reaching a traversal under --fixed-strings); the earlier commits asserted only the grammar side | open |  | 2026-09-13T18:59:10.629Z |  |
+| 12 | 03 | stub | cmd/efx-next/main.go |  | writeRecapList prints a one-line-per-phase placeholder instead of the designed text mirror; 03-05 replaces it with render.WriteRecapText | open |  | 2026-09-14T10:18:37.605Z |  |
+| 13 | 03 | deviation | internal/gsd/gsd.go |  | Rule 3: Task 3 also touched internal/gsd/gsd.go (readRoadmap owns the root+milestone ROADMAP merge) outside its declared file list; the merge has no other call site | open |  | 2026-09-14T10:18:41.592Z |  |
 
 ````json
 [
@@ -160,6 +162,32 @@ last_updated: 2026-09-13T18:59:10.629Z
     "reason": "",
     "recorded_at": "2026-09-13T18:59:10.629Z",
     "resolved_at": null
+  },
+  {
+    "id": 12,
+    "kind": "stub",
+    "phase": "03",
+    "file": "cmd/efx-next/main.go",
+    "line": null,
+    "description": "writeRecapList prints a one-line-per-phase placeholder instead of the designed text mirror; 03-05 replaces it with render.WriteRecapText",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T10:18:37.605Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 13,
+    "kind": "deviation",
+    "phase": "03",
+    "file": "internal/gsd/gsd.go",
+    "line": null,
+    "description": "Rule 3: Task 3 also touched internal/gsd/gsd.go (readRoadmap owns the root+milestone ROADMAP merge) outside its declared file list; the merge has no other call site",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T10:18:41.592Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
   }
 ]
 ````

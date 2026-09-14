@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.0.5
-current_phase: 3
+current_phase: 03
 current_phase_name: GSD Parser (Headless)
 status: executing
-stopped_at: Phase 3 context gathered
-last_updated: "2026-09-14T09:11:00.856Z"
+stopped_at: Completed 03-01-PLAN.md
+last_updated: "2026-09-14T10:18:28.381Z"
 last_activity: 2026-09-14
-last_activity_desc: Phase 02 complete, transitioned to Phase 3
-state_head: 25559232921f50b6268086ba274755ac2b03a09b
+last_activity_desc: Phase 03 execution started
+state_head: 5b2ee9b6e63ce1bdd8b12d92b676d25e893da1a4
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 16
-  completed_plans: 11
+  completed_plans: 12
 ---
 
 # Project State
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-14)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Phase 3 — GSD Parser (Headless)
+**Current focus:** Phase 03 — GSD Parser (Headless)
 
 ## Current Position
 
-Phase: 3 (GSD Parser (Headless)) — READY TO EXECUTE
-Plan: Not started
+Phase: 03 (GSD Parser (Headless)) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-09-14 — Phase 02 complete, transitioned to Phase 3
+Last activity: 2026-09-14 — Phase 03 execution started
 
 Progress: [░░░░░░░░░░░░░░░░░░░░] 11/11 plans
 
@@ -70,6 +70,7 @@ Progress: [░░░░░░░░░░░░░░░░░░░░] 11/11 p
 | Phase 02 P04 | 19 | 3 tasks | 15 files |
 | Phase 02 P05 | 18min | 3 tasks | 8 files |
 | Phase 02 P06 | 24min | 3 tasks | 12 files |
+| Phase 03 P01 | 11min | 3 tasks | 26 files |
 
 ## Accumulated Context
 
@@ -123,6 +124,9 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 02]: Esc has two meanings, one branch each: prompt Esc cancels the edit and keeps the applied filter; log Esc clears the filter, its marker and the follower's lens (the mode precedence prompt > help > filter > quit makes Esc twice from the prompt do exactly what D-06 promises)
 - [Phase 02]: The filter is a lens, not a snapshot: the spec lives on the follower's options so every refresh re-runs it, and the marker is always the reconstructed query (never the raw prompt buffer), fitted to the state zone's real budget with the counter and '? help' never sacrificed
 - [Phase 02]: The copy confirmation asserts 'the sequence was emitted', not 'the clipboard now holds it' (OSC 52 delivery is environment-dependent, Pitfall 3); it clears on the next keypress or state change and never on a timer, and the real-pane paste is the manual UAT row in 02-VALIDATION.md
+- [Phase 03]: Task 1 checkpoint approved as specified: the two-valued exit contract (D-05) and the git-dir-derived discovery rule (D-10) ship as planned.
+- [Phase 03]: The recap publishes its own recapSchemaVersion 1, never derived from render.SchemaVersion, and every collection marshals as [] (never null).
+- [Phase 03]: Phase identity merges on the canonical token (02 == 2) across ROADMAP bullets, detail headings, per-milestone files and phase directories; declared counts stay separate from artifact-derived counts.
 
 ### Pending Todos
 
@@ -151,6 +155,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T07:49:13.332Z
-Stopped at: Phase 3 context gathered
-Resume file: .planning/phases/03-gsd-parser-headless/03-CONTEXT.md
+Last session: 2026-09-14T10:18:28.356Z
+Stopped at: Completed 03-01-PLAN.md
+Resume file: None

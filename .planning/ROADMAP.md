@@ -131,12 +131,12 @@ Plans:
   3. Decimal phases (`02.1`) order between 2 and 3, both plan filename conventions parse, and both `must_haves` shapes decode without failing the plan.
   4. Running the parser against real artifact trees (this repository and the efx-mux predecessor) yields the full phase/plan inventory for each.
 
-**Plans**: 5 plans
+**Plans**: 1/5 plans executed
 Plans:
 
 **Wave 1**
 
-- [ ] 03-01-PLAN.md — Decision gate on the phase's two one-way doors, then `recap --json` end to end: git-root discovery, the bounded read-only walk, the sanitized model, the guarded torn-read fallback, and both ROADMAP layouts (flat and milestone-grouped) in one JSON object (tracer)
+- [x] 03-01-PLAN.md — Decision gate on the phase's two one-way doors, then `recap --json` end to end: git-root discovery, the bounded read-only walk, the sanitized model, the guarded torn-read fallback, and both ROADMAP layouts (flat and milestone-grouped) in one JSON object (tracer)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -197,6 +197,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
-| 3. GSD Parser (Headless) | 0/TBD | Not started | - |
+| 3. GSD Parser (Headless) | 1/5 | In Progress|  |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |

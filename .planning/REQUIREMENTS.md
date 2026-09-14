@@ -29,7 +29,7 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### RECAP
 
-- [ ] **RECAP-01**: Recap view deterministically parses `.planning/` artifacts (ROADMAP.md, STATE.md, phase PLAN/SUMMARY/VERIFICATION/UAT files) — no AI, no network
+- [x] **RECAP-01**: Recap view deterministically parses `.planning/` artifacts (ROADMAP.md, STATE.md, phase PLAN/SUMMARY/VERIFICATION/UAT files) — no AI, no network
 - [ ] **RECAP-02**: User can drill down waves → phases → plans (Enter/Esc), with wave, dependencies and status derived from plan frontmatter (`wave`, `depends_on`, `autonomous`) and artifact existence
 - [ ] **RECAP-03**: Recap refreshes automatically when `.planning/` files change (debounced), e.g. while Claude Code is executing a phase
 - [ ] **RECAP-04**: Parsing is tolerant: torn/partial/malformed artifacts never blank the view (keep last good + subtle stale badge); all ROADMAP sections optional; decimal phase ordering (`02.1`); both plan filename conventions; both `must_haves` shapes
@@ -110,7 +110,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LOG-09 | Phase 2 | Complete |
 | LOG-10 | Phase 2 | Complete |
 | LOG-11 | Phase 2 | Complete |
-| RECAP-01 | Phase 3 | Pending |
+| RECAP-01 | Phase 3 | Complete |
 | RECAP-02 | Phase 4 | Pending |
 | RECAP-03 | Phase 4 | Pending |
 | RECAP-04 | Phase 3 | Pending |
