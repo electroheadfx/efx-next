@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -582,6 +584,335 @@ func TestGoldenRecapEmpty(t *testing.T) {
 	}
 	// The same three pane sizes as every other recap frame: the body wraps.
 	assertRecapFits(t, m)
+}
+
+// footerRow is the frame's trailing row: the one band the freshness literals
+// live on, and the band a badge is asserted against rather than the whole frame
+// (a literal that leaked into the body would be a different defect).
+func footerRow(frame string) string {
+	lines := strings.Split(frame, "\n")
+	return lines[len(lines)-1]
+}
+
+// frameWithoutFooter is the frame minus that row: a freshness badge may change
+// the footer and not one byte above it.
+func frameWithoutFooter(frame string) string {
+	lines := strings.Split(frame, "\n")
+	if len(lines) < 2 {
+		return frame
+	}
+	return strings.Join(lines[:len(lines)-1], "\n")
+}
+
+// tornFixture is a torn read in the shape internal/gsd publishes one: a settled
+// snapshot carrying the Torn flag and the high `torn` problem beside it, with a
+// phase name no other fixture uses — so a frame that displaced a good model
+// would show the displacement in its own words.
+func tornFixture() gsd.Model {
+	m := gsd.Model{
+		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true, Torn: true},
+		Phases:  []gsd.Phase{{ID: "9", Num: "09", Name: "Torn Snapshot", PlanCount: 2}},
+		Problems: []gsd.Problem{{
+			File:     ".planning",
+			Kind:     gsd.KindTorn,
+			Severity: gsd.SeverityHigh,
+			Message:  "the tree never settled",
+		}},
+	}
+	m.RecomputeTotals()
+	return m
+}
+
+// problemFixture is a well-formed parse carrying a structural problem: the
+// vocabulary-drift case D-15 keeps out of the freshness badges, because it rode
+// the ordinary parse and belongs to the Attention section.
+func problemFixture() gsd.Model {
+	m := gsd.Model{
+		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true},
+		Phases:  []gsd.Phase{{ID: "8", Num: "08", Name: "Drifted", PlanCount: 1}},
+		Problems: []gsd.Problem{{
+			File:     ".planning/phases/08-drifted/08-01-PLAN.md",
+			Kind:     gsd.KindVocabulary,
+			Severity: gsd.SeverityLow,
+			Message:  "state outside the known set",
+		}},
+	}
+	m.RecomputeTotals()
+	return m
+}
+
+// TestGoldenRecapStale freezes D-15's held-back frame at 80x24: the same
+// fixture parse the root golden is rendered from, with the badge driven
+// directly through the model-level seam 04-VALIDATION.md prescribes — a real
+// torn read needs a writer racing every fingerprint, which belongs to
+// internal/gsd's own test, not to a frozen frame.
+func TestGoldenRecapStale(t *testing.T) {
+	m, _ := recapFixtureModel(t)
+	m.recapStale = true
+	got := renderRecapFrame(t, m, 80, 24)
+	goldenBytes(t, "golden-recap-stale-80x24", got, render.Profile{})
+
+	if !strings.Contains(footerRow(got), staleLabel) {
+		t.Errorf("the frozen frame does not carry the %q badge:\n%s", staleLabel, got)
+	}
+	if strings.Contains(got, updatingLabel) {
+		t.Errorf("the stale frame carries `updating…` too:\n%s", got)
+	}
+	assertRecapFits(t, m)
+}
+
+// TestGoldenRecapUpdating freezes D-16's in-flight frame at 80x24: the fixture
+// with the burst window open — a write has been observed and no parse has
+// published since. The badge is the loud register, so it is frozen beside the
+// quiet one to make the difference between the two frames a byte-level fact.
+func TestGoldenRecapUpdating(t *testing.T) {
+	m, _ := recapFixtureModel(t)
+	m.recapUpdating = true
+	got := renderRecapFrame(t, m, 80, 24)
+	goldenBytes(t, "golden-recap-updating-80x24", got, render.Profile{})
+
+	if !strings.Contains(footerRow(got), updatingLabel) {
+		t.Errorf("the frozen frame does not carry the `updating…` literal:\n%s", got)
+	}
+	if strings.Contains(footerRow(got), staleLabel) {
+		t.Errorf("the in-flight frame carries the stale badge too:\n%s", got)
+	}
+	assertRecapFits(t, m)
+}
+
+// TestTornKeepsLastGood is D-15's proof at the model level: a torn or failed
+// read never displaces the model on screen, never blanks it and never passes
+// unnoticed — the badge discloses the lag and only a clean publication clears
+// it. The structural-problem leg pins the decision's other half: trouble inside
+// a well-formed parse is the Attention section's business, not the badge's.
+func TestTornKeepsLastGood(t *testing.T) {
+	t.Run("a torn parse keeps the good model's frame and raises the badge", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		enterRecapView(t, m)
+		good := m.render()
+
+		m.Update(planningMsg{gen: m.planningGen, model: tornFixture()})
+
+		after := m.render()
+		if frameWithoutFooter(after) != frameWithoutFooter(good) {
+			t.Errorf("the torn parse moved the body:\n got:\n%s\n want:\n%s",
+				frameWithoutFooter(after), frameWithoutFooter(good))
+		}
+		if strings.Contains(after, "Torn Snapshot") {
+			t.Errorf("the torn snapshot's figures reached the frame:\n%s", after)
+		}
+		if !m.recapStale {
+			t.Error("recapStale = false after a torn parse over a good model")
+		}
+		if !strings.Contains(footerRow(after), staleLabel) {
+			t.Errorf("the footer does not carry %q after a torn parse:\n%s", staleLabel, footerRow(after))
+		}
+
+		// Only a clean publication clears it, and it restores the frame exactly:
+		// the badge was the only byte the torn read added.
+		m.Update(planningMsg{gen: m.planningGen, model: switchFixture()})
+		if m.recapStale {
+			t.Error("recapStale = true after a clean parse")
+		}
+		if again := m.render(); again != good {
+			t.Errorf("a clean parse did not restore the frame byte for byte:\n got:\n%s\n want:\n%s", again, good)
+		}
+	})
+
+	t.Run("a failed parse keeps the last good model too, and discloses it", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		enterRecapView(t, m)
+		good := m.render()
+
+		m.Update(planningMsg{gen: m.planningGen, err: errors.New("the root vanished")})
+
+		after := m.render()
+		if frameWithoutFooter(after) != frameWithoutFooter(good) {
+			t.Errorf("a failed parse moved the body:\n%s", after)
+		}
+		if strings.Contains(after, recapLoadError) {
+			t.Errorf("a failed re-parse rendered the no-model retry line over a good model:\n%s", after)
+		}
+		if !m.recapStale {
+			t.Error("recapStale = false after a failed parse over a good model")
+		}
+		if !strings.Contains(footerRow(after), staleLabel) {
+			t.Errorf("the failed parse is not disclosed in the state zone:\n%s", footerRow(after))
+		}
+	})
+
+	t.Run("a torn first parse publishes with the badge rather than a blank body", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		installStubSource(m)
+		m.recapParse = func() (gsd.Model, error) { return tornFixture(), nil }
+		enterRecapView(t, m)
+
+		frame := m.render()
+		if !m.recap.valid {
+			t.Fatal("the torn first parse published no model at all")
+		}
+		if !strings.Contains(frame, "Torn Snapshot") {
+			t.Errorf("the first torn read left the body blank instead of showing the settled snapshot:\n%s", frame)
+		}
+		if !strings.Contains(footerRow(frame), staleLabel) {
+			t.Errorf("the first torn read carries no %q badge:\n%s", staleLabel, footerRow(frame))
+		}
+	})
+
+	t.Run("a structural problem inside a well-formed parse raises no badge", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		enterRecapView(t, m)
+
+		m.Update(planningMsg{gen: m.planningGen, model: problemFixture()})
+
+		frame := m.render()
+		if m.recapStale || m.recapUpdating {
+			t.Errorf("a vocabulary problem raised a freshness badge (stale=%v, updating=%v)",
+				m.recapStale, m.recapUpdating)
+		}
+		if !strings.Contains(frame, "parse problems: 1 (0 high, 0 medium, 1 low)") {
+			t.Errorf("the structural problem did not render in the attention section:\n%s", frame)
+		}
+	})
+}
+
+// TestRecapFreshness is D-16's proof: at most one freshness literal is ever in
+// the frame and `updating…` outranks `stale`; the two registers differ; nothing
+// but a publication clears either one — not time, not a tick, not a retired
+// source; and a frame with neither flag set carries not one byte the frozen
+// goldens did not already carry.
+func TestRecapFreshness(t *testing.T) {
+	t.Run("one literal at a time, updating first", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		enterRecapView(t, m)
+
+		m.recapStale = true
+		stale := m.render()
+		if !strings.Contains(footerRow(stale), staleLabel) {
+			t.Errorf("the footer lacks %q while the stale flag is set:\n%s", staleLabel, footerRow(stale))
+		}
+		if strings.Contains(footerRow(stale), updatingLabel) {
+			t.Errorf("`updating…` is present while only the stale flag is set:\n%s", footerRow(stale))
+		}
+
+		m.recapUpdating = true
+		both := m.render()
+		if !strings.Contains(footerRow(both), updatingLabel) {
+			t.Errorf("the footer lacks `updating…` while both flags are set:\n%s", footerRow(both))
+		}
+		if strings.Contains(footerRow(both), staleLabel) {
+			t.Errorf("both freshness literals are in one frame:\n%s", footerRow(both))
+		}
+	})
+
+	t.Run("an unflagged frame carries not one byte more than the frozen one", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		plain := renderRecapFrame(t, m, 80, 24)
+
+		m.recapStale = true
+		stale := renderRecapFrame(t, m, 80, 24)
+		if frameWithoutFooter(stale) != frameWithoutFooter(plain) {
+			t.Errorf("the stale badge moved a body byte:\n got:\n%s\n want:\n%s",
+				frameWithoutFooter(stale), frameWithoutFooter(plain))
+		}
+		if want := staleLabel + zoneGap + footerRow(plain); footerRow(stale) != want {
+			t.Errorf("the stale footer is %q, want %q", footerRow(stale), want)
+		}
+
+		// Time passes and the flag stays: both literals clear on a publication
+		// and on nothing else.
+		for range 3 {
+			m.Update(labelTickMsg(time.Now()))
+		}
+		if !m.recapStale || !strings.Contains(footerRow(m.render()), staleLabel) {
+			t.Error("a label tick cleared the stale badge")
+		}
+
+		m.recapUpdating = true
+		updating := renderRecapFrame(t, m, 80, 24)
+		if want := updatingLabel + zoneGap + footerRow(plain); footerRow(updating) != want {
+			t.Errorf("the in-flight footer is %q, want %q", footerRow(updating), want)
+		}
+		if strings.Contains(footerRow(updating), staleLabel) {
+			t.Errorf("the in-flight frame carries the stale badge too:\n%s", footerRow(updating))
+		}
+		for range 3 {
+			m.Update(labelTickMsg(time.Now()))
+		}
+		if !m.recapUpdating || !strings.Contains(footerRow(m.render()), updatingLabel) {
+			t.Error("a label tick cleared the in-flight literal")
+		}
+	})
+
+	t.Run("the registers differ: bold red for updating, dim for stale", func(t *testing.T) {
+		m := newTestModel(render.Profile{Enabled: true})
+		m.width, m.height = 80, 24
+		installStubSource(m)
+		m.recapParse = func() (gsd.Model, error) { return switchFixture(), nil }
+		enterRecapView(t, m)
+
+		m.recapUpdating = true
+		got := m.render()
+		if !strings.Contains(got, render.SGRBoldRed+updatingLabel+render.SGRReset) {
+			t.Error("`updating…` is not rendered in the bold red register")
+		}
+
+		m.recapUpdating, m.recapStale = false, true
+		got = m.render()
+		if !strings.Contains(got, render.SGRDim+staleLabel+render.SGRReset) {
+			t.Error("`stale` is not rendered in the dim register")
+		}
+		if strings.Contains(got, render.SGRBoldRed) {
+			t.Error("a stale frame carries the bold red register")
+		}
+	})
+
+	t.Run("the in-flight flag cannot be set or stuck without a live source", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		enterRecapView(t, m)
+		if m.recapUpdating {
+			t.Fatal("the updating flag is set on a quiet frame")
+		}
+
+		// A retired epoch's announcement is dropped on the guard, so a source the
+		// user has left cannot reopen the window...
+		m.Update(planningBusyMsg{gen: m.planningGen - 1})
+		if m.recapUpdating {
+			t.Error("a retired source's busy announcement set the updating flag")
+		}
+		// ...and the live source's does, until that source publishes.
+		m.Update(planningBusyMsg{gen: m.planningGen})
+		if !m.recapUpdating {
+			t.Fatal("a live busy announcement did not set the updating flag")
+		}
+		m.Update(planningMsg{gen: m.planningGen, err: errors.New("mid-write")})
+		if m.recapUpdating {
+			t.Error("the updating flag survived a publication")
+		}
+
+		// Nothing in the frame's time can set it either: only a source can.
+		for range 3 {
+			m.Update(labelTickMsg(time.Now()))
+		}
+		if m.recapUpdating {
+			t.Error("a label tick set the updating flag")
+		}
+	})
+
+	t.Run("the badge cannot follow the user onto the log's footer", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		enterRecapView(t, m)
+		m.recapUpdating = true
+
+		m.Update(tabMsg())
+		if m.view != viewLog {
+			t.Fatalf("Tab left the model on view %v, want the log", m.view)
+		}
+		if got := m.render(); strings.Contains(got, updatingLabel) || strings.Contains(got, staleLabel) {
+			t.Errorf("a freshness literal reached the log view's frame:\n%s", got)
+		}
+	})
 }
 
 // TestRecapFixtureFacts asserts the fixture's facts from the real parse — never

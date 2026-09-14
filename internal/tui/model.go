@@ -217,6 +217,17 @@ type model struct {
 	// has left — or one a later entry has replaced — must not land on the
 	// model (the followGen pattern). It is guarded by mu.
 	planningGen int
+	// recapStale is D-15's badge state: the last parse reported a torn tree or
+	// failed, and the model on screen is the last good one. It is written only
+	// where a planning message lands and cleared only by a parse that publishes
+	// clean — never by a timer and never by a key press alone.
+	recapStale bool
+	// recapUpdating is D-16's in-flight flag: a write has been observed (or a
+	// parse forced) and no parse has published since. It is what puts the bold
+	// red `updating…` in the recap footer's state zone. The epoch guard is what
+	// keeps it from sticking: only a live source's announcement may set it, and
+	// every publication that source makes — clean, torn or failed — clears it.
+	recapUpdating bool
 	// newPlanningSource builds one planning source. It is a field so the
 	// view-switch lifetime and the refresh path are testable without a kernel
 	// watcher; its production value is newPlanningSource, and it is written only
@@ -560,18 +571,45 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.planningCurrent(msg.gen) {
 			return m, nil
 		}
-		if msg.err != nil {
-			// The failure is a state, not an exit: a model already on screen
-			// stays (a refresh keeps the last good read), and with none the body
-			// carries the fixed retry line instead of a blank band.
-			m.recap.failed = true
-			m.syncBody()
+		// The publication ends the in-flight window whichever way it goes: D-16's
+		// `updating…` describes a parse that is running, and this is the one
+		// message that can prove none is.
+		m.recapUpdating = false
+		switch {
+		case msg.err != nil:
+			// D-15: an error is a state, not an exit. A model already on screen
+			// stays and the badge says the picture is behind; with no last good
+			// model the body carries the fixed retry line instead of a blank band,
+			// and there is no picture for the badge to qualify.
+			m.recap.failed = !m.recap.valid
+			m.recapStale = m.recap.valid
+		case msg.model.Project.Torn && m.recap.valid:
+			// D-15: a torn read is discarded rather than published over a good
+			// model — the tree is mid-write, and half of it describes a state that
+			// never existed.
+			m.recapStale = true
+		default:
+			// A clean model publishes and clears both badges. A torn one with no
+			// model to displace publishes too, with the badge set: the flagged
+			// first-parse edge would rather show the settled snapshot than a blank
+			// band (D-15).
+			m.recap.model = msg.model
+			m.recap.valid = true
+			m.recap.failed = false
+			m.recapStale = msg.model.Project.Torn
+		}
+		m.syncBody()
+		return m, nil
+
+	case planningBusyMsg:
+		// The source has seen a write and is absorbing the burst or parsing it.
+		// Marking the frame is all this does: the body is untouched, and the
+		// clear arrives with the publication — never on a timer, so a frame
+		// cannot go stale-looking on its own.
+		if !m.planningCurrent(msg.gen) {
 			return m, nil
 		}
-		m.recap.model = msg.model
-		m.recap.valid = true
-		m.recap.failed = false
-		m.syncBody()
+		m.recapUpdating = true
 		return m, nil
 
 	case tea.PasteMsg:

@@ -179,10 +179,13 @@ func (m *model) body() []string {
 // can carry an escape byte.
 func (m *model) footer() string {
 	if m.view == viewRecap {
-		// The recap's footer carries its own ladder alone: the log's counter
-		// describes a horizontal offset the recap does not have (D-04), and the
-		// recap's own state literals are its later levels' to land.
-		return footerZones(m.width, "", "", m.keys.hintLadder(viewRecap), m.help)
+		// The recap's footer carries its own ladder alone (the log's counter
+		// describes a horizontal offset the recap does not have, D-04) and its
+		// own state zone: D-16's freshness literals arrive through footerState,
+		// and they pass through the same budget and drop ladder as every other
+		// state literal — a freshness word is the first thing to truncate or
+		// yield, never the counter or `? help`.
+		return footerZones(m.width, "", m.footerState(), m.keys.hintLadder(viewRecap), m.help)
 	}
 	left, state := m.counterZone(), m.stateZone()
 	if m.mode == modePrompt {

@@ -100,24 +100,63 @@ func newCountLabel(n int) string {
 	return fmt.Sprintf("+%d new", n)
 }
 
+// The two freshness literals (D-16), spelled exactly as the decision does:
+// `updating…` carries the single ellipsis character rather than three periods,
+// and neither is ever rendered beside the other. They are the recap's own
+// vocabulary — `stale` is deliberately the dim register and `updating…` the
+// bold red one, so a frame that is merely behind and a frame whose writes are
+// evidently in flight never read alike.
+const (
+	updatingLabel = "updating…"
+	staleLabel    = "stale"
+)
+
 // footerState is the state zone's single precedence list, written down once so
 // no later plan invents a fourth ordering. In order:
 //
-//  1. the copy confirmation — LOG-11, plan 02-06;
-//  2. the in-flight `searching...` literal — LOG-10, plan 02-06;
-//  3. the `filter:` marker — LOG-10, plan 02-06;
-//  4. the `HEAD not loaded - r refreshes` notice — plan 02-05, held in m.state;
-//  5. the `+N new` counter — LOG-08, plan 02-05.
+//  1. the recap's freshness pair — D-16, plan 04-04: `updating…` while a write
+//     has been observed and no parse has published since, `stale` while the
+//     last good model is held after a torn or failed parse. The pair is
+//     one-at-a-time with `updating…` first, and in the recap view it is the
+//     whole list — the entries below describe the log's filter, search, copy and
+//     load states, none of which exists in the recap;
+//  2. the copy confirmation — LOG-11, plan 02-06;
+//  3. the in-flight `searching...` literal — LOG-10, plan 02-06;
+//  4. the `filter:` marker — LOG-10, plan 02-06;
+//  5. the `HEAD not loaded - r refreshes` notice — plan 02-05, held in m.state;
+//  6. the `+N new` counter — LOG-08, plan 02-05.
+//
+// The pair's placement is a deliberate departure from RESEARCH A6, which put the
+// freshness literals below the copy confirmation and the search prompt. D-16
+// leaves the position to discretion and fixes only that `updating…` outranks
+// `stale`; the pair describes the whole frame's currentness, so a transient
+// `copied` or a view-local search state must not be able to hide that the
+// picture is behind. That is the loud register D-16 asked for, and the choice is
+// recorded here so the next reader does not have to rediscover the reasoning.
 //
 // Degradation is not in this list: watcher death and reduced coverage own the
-// banner row above the body, never the footer (D-12).
+// banner row above the body, never the footer (D-12), and a planning source that
+// cannot register is D-14's banner case for the same reason.
 //
 // The marker is the list's only growable string, so it alone is fitted — by
 // filter.go's marker rule, to the room the zone has after the counter and
-// `? help` — and the frozen literals above it are rendered whole. The three
-// loud literals are wrapped in the UI-SPEC's accent after fitting, so no cut
-// ever lands inside an escape sequence.
+// `? help` — and the frozen literals above it are rendered whole. The loud
+// literals are wrapped in their register after fitting, so no cut ever lands
+// inside an escape sequence.
 func (m *model) footerState() string {
+	if m.view == viewRecap {
+		// The recap's own state zone: the freshness pair, one at a time, and
+		// nothing else. The pair is gated on the view as well as on the flags so
+		// a badge left set by a source the user has just left can never follow
+		// them onto the log's footer.
+		switch {
+		case m.recapUpdating:
+			return render.Style(updatingLabel, render.SGRBoldRed, m.profile.Enabled)
+		case m.recapStale:
+			return render.Style(staleLabel, render.SGRDim, m.profile.Enabled)
+		}
+		return ""
+	}
 	switch {
 	case m.copyConfirm != "":
 		return m.stateStyle(copiedPrefix + m.copyConfirm)
