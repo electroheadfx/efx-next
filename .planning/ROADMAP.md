@@ -168,7 +168,7 @@ Plans:
   4. The dashboard shows project progress (phases/plans) under one documented precedence rule, and divergences between sources surface as diagnostics.
   5. Verification failures, human checkpoints (`autonomous: false`) and blocked UAT items are counted and refresh automatically with the recap.
 
-**Plans**: 1/6 plans executed
+**Plans**: 3/6 plans executed
 Plans:
 **Wave 1**
 
@@ -176,11 +176,11 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 04-03-PLAN.md — The model publishes coverage and divergences once, with the JSON envelope and the text mirror growing additively
+- [x] 04-03-PLAN.md — The model publishes coverage and divergences once, with the JSON envelope and the text mirror growing additively
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 04-06-PLAN.md — The test substrate: the real `.planning/` fixture with both divergence sides and all three attention facts, the golden harness, and the root and empty frames
+- [x] 04-06-PLAN.md — The test substrate: the real `.planning/` fixture with both divergence sides and all three attention facts, the golden harness, and the root and empty frames
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -223,5 +223,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
-| 4. Recap Dashboard & Derived KPIs | 1/6 | In Progress|  |
+| 4. Recap Dashboard & Derived KPIs | 3/6 | In Progress|  |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |

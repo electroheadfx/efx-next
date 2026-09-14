@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 04
 current_phase_name: Recap Dashboard & Derived KPIs
 status: executing
-stopped_at: Completed 04-03-PLAN.md
-last_updated: "2026-09-14T16:27:11.271Z"
+stopped_at: Completed 04-06-PLAN.md
+last_updated: "2026-09-14T16:38:35.517Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 04 execution started
-state_head: b8fa1d501fd13d8541da7c1cc4110fdcd52a09cc
+state_head: 449ac320a7e2c12c70f600db52cbf1820e8f5545
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 22
-  completed_plans: 17
+  completed_plans: 19
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-14)
 ## Current Position
 
 Phase: 04 (Recap Dashboard & Derived KPIs) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-09-14 — Phase 04 execution started
 
@@ -78,6 +78,7 @@ Progress: [██████░░░░] 60%
 | Phase 03 P05 | 11 | 3 tasks | 11 files |
 | Phase 04 P04-01 | 39min | 3 tasks | 16 files |
 | Phase 04 P03 | 14min | 3 tasks | 9 files |
+| Phase 04 P06 | 8min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -168,6 +169,9 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 04]: 04-03: parseDeclaredProgress runs exactly once from parseTree — AddProblem does not deduplicate, so a torn-read re-parse would double the declared-progress problem list
 - [Phase 04]: 04-03: the mirror grows by insertion only: the coverage line is third in Position, the blocked-UAT figure is its own line between verification and parse problems (T-04-13 forbids changing any existing line's bytes)
 - [Phase 04]: 04-03: the zero-plan coverage figure is published (100% over 0/0 plans), never divided — presenter and model read one settled value (D-12)
+- [Phase 04]: Phase 2 of the recap fixture declares 0/1 in its Progress row, not the plan's literal 1/0: phaseDivergences returns early when DeclaredPlans <= 0, so 1/0 would leave the phase unclassified rather than agreeing (04-06)
+- [Phase 04]: Recap fixture and outside-a-project temp roots live in a fixed-name efx-next subdirectory because recapBreadcrumb renders filepath.Base(Project.Root) (04-06)
+- [Phase 04]: The recap fixture is copied with os.CopyFS into a temp root before any parse, so no test ever writes the repository's own tree, and goldens are only re-frozen deliberately with -update (04-06)
 
 ### Pending Todos
 
@@ -195,6 +199,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T16:27:11.240Z
-Stopped at: Completed 04-03-PLAN.md
+Last session: 2026-09-14T16:38:35.484Z
+Stopped at: Completed 04-06-PLAN.md
 Resume file: None
