@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 27
+open_count: 29
 waived_count: 0
 fixed_count: 1
-total_count: 28
-last_updated: 2026-09-14T16:38:38.335Z
+total_count: 30
+last_updated: 2026-09-14T17:06:18.723Z
 ---
 
 # Broken Windows Ledger
@@ -43,6 +43,8 @@ last_updated: 2026-09-14T16:38:38.335Z
 | 26 | 04 | deviation | internal/tui/view_test.go |  | Rule 3: Task 3 required extending TestHintLadder by name, and the per-view hintLadder/fullHelp signatures changed its call sites; the extracted assertions pin each ladder's switch entry and its trailing `? help` (file outside the plan's files_modified, committed in 4ffc022) | open |  | 2026-09-14T16:09:28.698Z |  |
 | 27 | 04 | deviation | internal/render/recap_text_test.go |  | Rule 3 (plan-internal contradiction): Task 3's bar 'every existing assertion in recap_text_test.go must pass unmodified' is unsatisfiable for TestRecapTextSectionsAndOrder, whose whole-report byte comparison must admit the two added lines; the expectation was extended by exactly those two lines with every pre-existing line's bytes unchanged, and TestRecapTextGrowsByInsertionOnly proves the frozen pre-task sequence mechanically (T-04-13) | open |  | 2026-09-14T16:25:43.563Z |  |
 | 28 | 04 | deviation | internal/tui/testdata/planning-fixture/ROADMAP.md |  | Phase 2's Progress row written 0/1 instead of the plan's literal 1/0 (phaseDivergences early-returns when DeclaredPlans <= 0) | open |  | 2026-09-14T16:38:38.335Z |  |
+| 29 | 04 | deviation | internal/tui/testdata/golden-recap-root-80x24.golden |  | Root golden re-frozen deliberately for exactly one line: the recap root now marks its selected row with the > gutter (identity re-applied to the root), so '  ▸ 01 Fixture Diverging  0/1 plans' became '> ▸ 01 Fixture Diverging  0/1 plans'; no other body or footer byte moved (04-02) | open |  | 2026-09-14T17:06:18.322Z |  |
+| 30 | 04 | deviation | internal/tui/keys.go |  | 04-02 Task 1 expanded the file set outside PLAN files_modified: keys.go (enterHint/escHint + the recap's Enter/Esc help group, D-08) and test/tui_pty_test.go (mark()/waitForOutputAfter, without which the ascent leg could pass on stale bytes) were required by the plan's own rules | open |  | 2026-09-14T17:06:18.723Z |  |
 
 ````json
 [
@@ -396,6 +398,32 @@ last_updated: 2026-09-14T16:38:38.335Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-14T16:38:38.335Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 29,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/tui/testdata/golden-recap-root-80x24.golden",
+    "line": null,
+    "description": "Root golden re-frozen deliberately for exactly one line: the recap root now marks its selected row with the > gutter (identity re-applied to the root), so '  ▸ 01 Fixture Diverging  0/1 plans' became '> ▸ 01 Fixture Diverging  0/1 plans'; no other body or footer byte moved (04-02)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T17:06:18.322Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 30,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/tui/keys.go",
+    "line": null,
+    "description": "04-02 Task 1 expanded the file set outside PLAN files_modified: keys.go (enterHint/escHint + the recap's Enter/Esc help group, D-08) and test/tui_pty_test.go (mark()/waitForOutputAfter, without which the ascent leg could pass on stale bytes) were required by the plan's own rules",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T17:06:18.723Z",
     "resolved_at": null,
     "milestone": "v2.0.5"
   }

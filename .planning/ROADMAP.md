@@ -168,7 +168,7 @@ Plans:
   4. The dashboard shows project progress (phases/plans) under one documented precedence rule, and divergences between sources surface as diagnostics.
   5. Verification failures, human checkpoints (`autonomous: false`) and blocked UAT items are counted and refresh automatically with the recap.
 
-**Plans**: 3/6 plans executed
+**Plans**: 4/6 plans executed
 Plans:
 **Wave 1**
 
@@ -184,7 +184,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 04-02-PLAN.md — Drill-down: the phase level with collapsible wave groups, the complete plan page, wrapped-line cursor-follow and per-level state
+- [x] 04-02-PLAN.md — Drill-down: the phase level with collapsible wave groups, the complete plan page, wrapped-line cursor-follow and per-level state
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
@@ -223,5 +223,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
-| 4. Recap Dashboard & Derived KPIs | 3/6 | In Progress|  |
+| 4. Recap Dashboard & Derived KPIs | 4/6 | In Progress|  |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |
