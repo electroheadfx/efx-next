@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 03
 current_phase_name: GSD Parser (Headless)
 status: executing
-stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-09-14T10:18:28.381Z"
+stopped_at: Completed 03-02-PLAN.md
+last_updated: "2026-09-14T10:44:00.465Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 03 execution started
-state_head: 5b2ee9b6e63ce1bdd8b12d92b676d25e893da1a4
+state_head: b4f4109ffe6a5aeae3cd6cb463f1f6b12994ee2d
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 16
-  completed_plans: 12
+  completed_plans: 13
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-14)
 ## Current Position
 
 Phase: 03 (GSD Parser (Headless)) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-09-14 — Phase 03 execution started
 
@@ -71,6 +71,7 @@ Progress: [░░░░░░░░░░░░░░░░░░░░] 11/11 p
 | Phase 02 P05 | 18min | 3 tasks | 8 files |
 | Phase 02 P06 | 24min | 3 tasks | 12 files |
 | Phase 03 P01 | 11min | 3 tasks | 26 files |
+| Phase 03 P02 | 18min | 3 tasks | 25 files |
 
 ## Accumulated Context
 
@@ -127,6 +128,11 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 03]: Task 1 checkpoint approved as specified: the two-valued exit contract (D-05) and the git-dir-derived discovery rule (D-10) ship as planned.
 - [Phase 03]: The recap publishes its own recapSchemaVersion 1, never derived from render.SchemaVersion, and every collection marshals as [] (never null).
 - [Phase 03]: Phase identity merges on the canonical token (02 == 2) across ROADMAP bullets, detail headings, per-milestone files and phase directories; declared counts stay separate from artifact-derived counts.
+- [Phase 03]: Completion is gated on the pre-exclusion plan count: a phase whose only plans are superseded reports incomplete, not vacuously complete
+- [Phase 03]: The fixture pins the canonical Phase.ID (1, 2.1, 2A) with the plan's literal source spellings asserted on Phase.Num (01, 02.1, 02A); Compare keeps the ported zero for 02 == 2
+- [Phase 03]: sortPhases is the single []Phase sort call site (gsd.go, called once in parseTree); the old SortPhases call was removed from mergeInventory so one order is published
+- [Phase 03]: The full V9 SUMMARY shape decodes rather than its status alone; wave/autonomous are pointers so absence is null, and every empty list marshals [] never null
+- [Phase 03]: Summary.StatusClass stays empty until 03-03: derivation lives in phase.go and no internal/render code derives a status (D-01)
 
 ### Pending Todos
 
@@ -155,6 +161,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T10:18:28.356Z
-Stopped at: Completed 03-01-PLAN.md
+Last session: 2026-09-14T10:44:00.438Z
+Stopped at: Completed 03-02-PLAN.md
 Resume file: None
