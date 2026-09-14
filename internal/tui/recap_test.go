@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"charm.land/bubbles/v2/key"
@@ -40,9 +41,67 @@ func switchFixture() gsd.Model {
 // tabMsg is the press a terminal sends for the tab byte.
 func tabMsg() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyTab} }
 
-// enterRecapView drives one Tab and runs the parse command it returns: the
-// command's own message is fed back through Update, so the parse lands on the
-// same goroutine the test is on and no channel is involved.
+// stubPlanningSource is the in-process planning source: it registers nothing,
+// parses nothing and posts nothing — Run, Force and Close only record that the
+// model drove them — so a test controls the lifetime's shape and lands every
+// parse message itself. The source's real behaviour is covered against a real
+// tree by TestRecapSource and end to end by TestRecapPTY; the newFollower seam
+// is the precedent for stubbing this one.
+type stubPlanningSource struct {
+	parse func() (gsd.Model, error)
+	gen   int
+	emit  func(tea.Msg)
+
+	mu     sync.Mutex
+	runs   int
+	forces int
+	closes int
+}
+
+func (s *stubPlanningSource) Run() {
+	s.mu.Lock()
+	s.runs++
+	s.mu.Unlock()
+}
+
+func (s *stubPlanningSource) Force() {
+	s.mu.Lock()
+	s.forces++
+	s.mu.Unlock()
+}
+
+func (s *stubPlanningSource) Close() error {
+	s.mu.Lock()
+	s.closes++
+	s.mu.Unlock()
+	return nil
+}
+
+// counts reports the three calls the model has driven the stub through.
+func (s *stubPlanningSource) counts() (runs, forces, closes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.runs, s.forces, s.closes
+}
+
+// installStubSource replaces the model's source constructor with the stub, so
+// entering the recap drives a source that touches no filesystem. The parse seam
+// the model hands it is still the model's own, so landRecapParse lands exactly
+// what the production source would have parsed.
+func installStubSource(m *model) *stubPlanningSource {
+	stub := &stubPlanningSource{}
+	m.newPlanningSource = func(root string, parse func() (gsd.Model, error), gen int, emit func(tea.Msg)) (planningSource, error) {
+		stub.parse, stub.gen, stub.emit = parse, gen, emit
+		return stub, nil
+	}
+	return stub
+}
+
+// enterRecapView drives one Tab and runs the source command it returns, then
+// lands the parse that source's opening read would have produced. Both halves
+// stay on the test's own goroutine — the command's message is fed back through
+// Update and the parse is delivered through the model's own seam — so no
+// channel and no second goroutine is involved.
 func enterRecapView(t *testing.T, m *model) {
 	t.Helper()
 	_, cmd := m.Update(tabMsg())
@@ -50,10 +109,27 @@ func enterRecapView(t *testing.T, m *model) {
 		t.Fatalf("Tab left the model on view %v, want the recap", m.view)
 	}
 	if cmd == nil {
-		t.Fatal("entering the recap returned no parse command")
+		t.Fatal("entering the recap returned no source command")
 	}
-	m.Update(cmd())
-	if !m.recap.valid {
+	if msg := cmd(); msg != nil {
+		// A failed registration returns a planningWatchErrMsg rather than
+		// starting a loop: land it like any other message.
+		m.Update(msg)
+	}
+	landRecapParse(t, m)
+}
+
+// landRecapParse delivers one parse through the model's parse seam — the
+// planningMsg a running source would post when its parse lands, stamped with
+// the current epoch so the epoch guard lets it through.
+func landRecapParse(t *testing.T, m *model) {
+	t.Helper()
+	if m.recapParse == nil {
+		t.Fatal("the model carries no recap parse seam")
+	}
+	fixture, err := m.recapParse()
+	m.Update(planningMsg{gen: m.planningGen, model: fixture, err: err})
+	if !m.recap.valid && err == nil {
 		t.Fatal("the parse landed but the recap holds no model")
 	}
 }
@@ -67,6 +143,7 @@ func switchTestModel(t *testing.T, height int) *model {
 	t.Helper()
 	m := newTestModel(render.Profile{})
 	m.width, m.height = 80, height
+	installStubSource(m)
 	m.recapParse = func() (gsd.Model, error) { return switchFixture(), nil }
 
 	m.setWindow(seqWindow(12, 0))
@@ -378,6 +455,7 @@ func recapFixtureModel(t *testing.T) (*model, gsd.Model) {
 	}
 	m := newTestModel(render.Profile{})
 	m.width, m.height = 80, 24
+	installStubSource(m)
 	m.recapParse = func() (gsd.Model, error) { return parsed, nil }
 	enterRecapView(t, m)
 	return m, parsed
@@ -487,6 +565,7 @@ func TestGoldenRecapEmpty(t *testing.T) {
 	}
 	m := newTestModel(render.Profile{})
 	m.width, m.height = 80, 24
+	installStubSource(m)
 	m.recapParse = func() (gsd.Model, error) { return parsed, nil }
 	enterRecapView(t, m)
 
@@ -1347,6 +1426,7 @@ func TestRecapPlanPage(t *testing.T) {
 		}
 		m := newTestModel(render.Profile{})
 		m.width, m.height = 80, 24
+		installStubSource(m)
 		m.recapParse = func() (gsd.Model, error) { return parsed, nil }
 		enterRecapView(t, m)
 		enterFixturePlan(t, m, parsed.Phases[0].ID, parsed.Phases[0].Plans[0].ID)

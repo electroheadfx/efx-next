@@ -201,11 +201,27 @@ type model struct {
 	// resolved and returns the model the recap renders. It is a field so a test
 	// can drive the recap without a filesystem tree — the follower field's
 	// shape in this file is the precedent — and its production value is
-	// gsd.Parse over Options.ProjectRoot.
+	// gsd.Parse over Options.ProjectRoot. The planning source hands it to every
+	// parse it runs, so this is the one place the recap parses.
 	recapParse func() (gsd.Model, error)
-	// recapGen is the parse epoch: a parse superseded by a retry must not
-	// deliver its result (the followGen pattern).
-	recapGen int
+	// projectRoot is the root the recap's source watches and its parse reads:
+	// the value the CLI resolved, never re-derived here (this package never
+	// calls os.Getwd, D-10).
+	projectRoot string
+	// planning is the running planning source, nil while the recap view is not
+	// visible (D-14): the log view pays nothing for a feature it does not show.
+	// It is guarded by mu, because the entry path constructs it on a command
+	// goroutine while the exit path closes it from the update goroutine.
+	planning planningSource
+	// planningGen is the planning epoch: a parse result from a source the user
+	// has left — or one a later entry has replaced — must not land on the
+	// model (the followGen pattern). It is guarded by mu.
+	planningGen int
+	// newPlanningSource builds one planning source. It is a field so the
+	// view-switch lifetime and the refresh path are testable without a kernel
+	// watcher; its production value is newPlanningSource, and it is written only
+	// by the constructor.
+	newPlanningSource func(root string, parse func() (gsd.Model, error), gen int, emit func(tea.Msg)) (planningSource, error)
 	// loading is true while one extraction is in flight (D-07: at most one).
 	// It is what the trailing status row reports and what makes a second
 	// request a no-op.
@@ -381,10 +397,13 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, optio
 
 	// The recap's own state and its parse seam. The closure captures the root
 	// the CLI resolved rather than re-deriving one: this package never calls
-	// os.Getwd (D-10), and the root is the same value runRecap parses.
+	// os.Getwd (D-10), and the root is the same value runRecap parses. The root
+	// is also kept beside the seam, because the planning source watches it.
 	m.recap = newRecapState()
+	m.projectRoot = options.ProjectRoot
 	root := options.ProjectRoot
 	m.recapParse = func() (gsd.Model, error) { return gsd.Parse(root) }
+	m.newPlanningSource = newPlanningSource
 	return m
 }
 
@@ -431,16 +450,23 @@ func (m *model) Init() tea.Cmd {
 	)
 }
 
-// Close releases the follower on every exit path, including a recovered panic
-// (runTUI defers it). It is idempotent and safe to call from any goroutine.
+// Close releases the follower and the planning source — whichever of them is
+// running — on every exit path, including a recovered panic (runTUI defers it).
+// It is idempotent and safe to call from any goroutine.
 func (m *model) Close() {
 	m.mu.Lock()
 	f := m.follower
 	m.follower = nil
 	m.followGen++ // retire the epoch: the closing follower's error is expected
+	src := m.planning
+	m.planning = nil
+	m.planningGen++ // and the closing source's message is expected too
 	m.mu.Unlock()
 	if f != nil {
 		_ = f.Close()
+	}
+	if src != nil {
+		_ = src.Close()
 	}
 }
 
@@ -527,13 +553,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncBody()
 		return m, cmd
 
-	case recapMsg:
-		// A superseded parse (a retry started before this one landed) is dropped
-		// on its epoch, exactly as a retired follower's window is.
-		if msg.gen != m.recapGen {
+	case planningMsg:
+		// A message from a source the user has left — or from one a later entry
+		// replaced — is dropped on its epoch, exactly as a retired follower's
+		// window is.
+		if !m.planningCurrent(msg.gen) {
 			return m, nil
 		}
-		m.recap.loading = false
 		if msg.err != nil {
 			// The failure is a state, not an exit: a model already on screen
 			// stays (a refresh keeps the last good read), and with none the body
@@ -879,12 +905,16 @@ func (m *model) setView(v viewKind) {
 	m.syncBody()
 }
 
-// cycleView is Tab: the other view becomes active, and entering the recap for
-// the first time starts its parse. The parse is I/O, so it leaves as a command;
-// a recap that already holds a model — or is already parsing — is entered as it
-// stands, never reset to its root (D-06).
+// cycleView is Tab: the other view becomes active, and the recap's planning
+// source lives exactly as long as that visibility (D-14). Leaving the recap
+// retires and closes the source before the log is shown, so the log view
+// registers no planning watch and pays nothing for a feature it does not show;
+// entering it builds one. The source's construction is I/O, so it leaves as a
+// command; a recap that already holds a model is entered as it stands and
+// re-parsed in place, never reset to its root (D-06).
 func (m *model) cycleView() tea.Cmd {
 	if m.view == viewRecap {
+		m.stopPlanningSource()
 		m.setView(viewLog)
 		return nil
 	}
@@ -1468,6 +1498,80 @@ func (m *model) current(gen int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.followGen == gen
+}
+
+// startPlanningSource builds one planning source under a fresh epoch and runs
+// it. The construction happens on the command's own goroutine, never inline:
+// the production constructor walks the tree to build the watch set and
+// registers it, and Update performs no I/O (the follower's Pitfall 2
+// discipline). A source the user has already left — the epoch moved while it was
+// being built — closes itself instead of registering late, so a watcher can
+// never outlive the visibility it was created for.
+//
+// Run is started on its own goroutine for the follower's reason: Run is the
+// source's loop and blocks until Close, and a command's goroutine may not be
+// held. The first parse it performs is the one view entry promises.
+func (m *model) startPlanningSource() tea.Cmd {
+	m.mu.Lock()
+	m.planningGen++
+	gen := m.planningGen
+	m.mu.Unlock()
+
+	root, parse, emit := m.projectRoot, m.recapParse, m.send
+	return func() tea.Msg {
+		src, err := m.newPlanningSource(root, parse, gen, emit)
+		if err != nil {
+			// The failure is loud and carries its path; the banner band is the
+			// loud channel Phase 2 established, and it clears only when a later
+			// registration covers the set again.
+			return planningWatchErrMsg{gen: gen, err: err}
+		}
+		m.mu.Lock()
+		superseded := m.planningGen != gen
+		if !superseded {
+			m.planning = src
+		}
+		m.mu.Unlock()
+		if superseded {
+			_ = src.Close()
+			return nil
+		}
+		go src.Run()
+		return nil
+	}
+}
+
+// stopPlanningSource retires and closes the running source, if any: the view
+// that owned it is going away, so the epoch moves first — a message its loop has
+// already posted is dropped rather than landing on the log view — and the
+// closing source can never raise a false banner through that same epoch.
+func (m *model) stopPlanningSource() {
+	m.mu.Lock()
+	src := m.planning
+	m.planning = nil
+	m.planningGen++
+	m.mu.Unlock()
+	if src != nil {
+		_ = src.Close()
+	}
+}
+
+// planningCurrent reports whether gen is still the live planning epoch. Every
+// planning message's first line asks it, exactly as every follower message asks
+// current.
+func (m *model) planningCurrent(gen int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.planningGen == gen
+}
+
+// planningRunning is the source the recap is driving, nil when none is: the
+// refresh path's handle on it. It takes the lock because the entry path stores
+// the source from a command goroutine.
+func (m *model) planningRunning() planningSource {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.planning
 }
 
 // ExitCode maps Program.Run's error to the binary's two-valued exit contract:

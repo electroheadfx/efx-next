@@ -143,15 +143,6 @@ type recapOffset struct {
 	offset int
 }
 
-// recapMsg carries one parse result onto the update goroutine. gen is the parse
-// epoch that produced it: a result a retry has superseded is dropped rather
-// than published.
-type recapMsg struct {
-	gen   int
-	model gsd.Model
-	err   error
-}
-
 // recapState is the recap view's own state: the parsed model it renders, the
 // load state around that parse, the level the user has walked to and the
 // view's own viewport. It lives on the model rather than being rebuilt on
@@ -166,9 +157,6 @@ type recapState struct {
 	// valid is true once a parse has landed. It is what separates "no model
 	// yet" from a model that carries no phases, which render differently.
 	valid bool
-	// loading is true while one parse is in flight; a second parse is a no-op
-	// while it holds.
-	loading bool
 	// failed is true when a parse returned an error and no model has landed: the
 	// body then carries the fixed retry line rather than a blank band. A failed
 	// re-parse never discards a model already on screen — a refresh keeps the
@@ -218,38 +206,14 @@ func newRecapState() recapState {
 	}
 }
 
-// enterRecap starts the recap's first parse, and is a no-op once a parse has
-// landed or is already in flight: entering the view never discards what it
-// holds (D-06).
+// enterRecap starts the recap's planning source: every entry creates one and
+// runs its first parse immediately, so the frame is populated within
+// milliseconds on a warm tree (D-14). What the view already holds is not
+// discarded — the model on screen stays while the fresh parse runs (D-06) —
+// but it is re-read rather than trusted, because an agent may have written the
+// tree since the last visit.
 func (m *model) enterRecap() tea.Cmd {
-	if m.recap.valid || m.recap.loading {
-		return nil
-	}
-	return m.startRecapParse()
-}
-
-// startRecapParse launches one parse under a fresh epoch. The work leaves the
-// update goroutine as a command — the parse reads the filesystem, and Update
-// performs no I/O — and the epoch guard drops a result a later parse has
-// superseded.
-func (m *model) startRecapParse() tea.Cmd {
-	if m.recapParse == nil {
-		return nil
-	}
-	m.recapGen++
-	m.recap.loading = true
-	m.recap.failed = false
-	return parseRecap(m.recapParse, m.recapGen)
-}
-
-// parseRecap is the parse seam's command half: it runs the seam and returns its
-// result as a recapMsg. It is a package-level function so the message a real
-// parse produces and the message a test produces have one shape.
-func parseRecap(parse func() (gsd.Model, error), gen int) tea.Cmd {
-	return func() tea.Msg {
-		model, err := parse()
-		return recapMsg{gen: gen, model: model, err: err}
-	}
+	return m.startPlanningSource()
 }
 
 // recapKey is the recap view's key table. It runs after the mode ladder and
@@ -277,8 +241,15 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 	case keyMatches(msg, m.keys.Refresh):
 		// `r` re-reads the project root: the retry the failure line advertises,
 		// and an explicit user action rather than a schedule. A model already on
-		// screen stays while the new parse runs.
-		return m.startRecapParse()
+		// screen stays while the new parse runs. The request goes to the running
+		// source — it bypasses the debounce but never the serialization — and a
+		// source that is not running is started instead, which is the recovery
+		// for one that could not register.
+		if src := m.planningRunning(); src != nil {
+			src.Force()
+			return nil
+		}
+		return m.startPlanningSource()
 	case keyMatches(msg, m.keys.Up, m.keys.Down, m.keys.PageDown, m.keys.PageUp,
 		m.keys.HalfDown, m.keys.HalfUp):
 		if m.recapScrollsViewport() {
