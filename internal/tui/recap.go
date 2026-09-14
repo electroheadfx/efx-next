@@ -829,10 +829,10 @@ func (m *model) recapRootRows() []recapRow {
 	mdl := m.recap.model
 	countColumn := render.RecapCountColumn(mdl)
 
-	rows := make([]recapRow, 0, len(mdl.Phases)+len(mdl.State.Blockers)+10)
+	rows := make([]recapRow, 0, len(mdl.Phases)+len(mdl.State.Blockers)+12)
 	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingPosition))...)
 	rows = append(rows, recapTextRows(render.RecapPositionLines(mdl)...)...)
-	rows = append(rows, recapTextRows(recapProgressLine(mdl), "")...)
+	rows = append(rows, recapTextRows(m.recapProgressLine(mdl), "")...)
 
 	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingPhases))...)
 	for i := range mdl.Phases {
@@ -845,7 +845,8 @@ func (m *model) recapRootRows() []recapRow {
 	rows = append(rows, recapTextRows("")...)
 
 	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingAttention))...)
-	rows = append(rows, recapTextRows(render.RecapAttentionLines(mdl)...)...)
+	rows = append(rows, recapTextRows(m.recapAttentionBody(mdl)...)...)
+	rows = append(rows, recapMeasuredPosition()...)
 	rows = append(rows, recapTextRows("")...)
 	return rows
 }
@@ -1154,11 +1155,124 @@ func recapEntries(indent, label string, entries []string) []string {
 }
 
 // recapProgressLine is the Position section's derived progress: the phase and
-// plan counts, read from Totals. STATE.md's own counters are deliberately not
-// an input — the whole point of the line is that a derived figure and a
-// declared one can disagree (D-09), and the derived one is the number the
-// screen shows.
-func recapProgressLine(mdl gsd.Model) string {
-	return fmt.Sprintf("%sphases %d/%d · plans %d/%d", render.RecapIndent,
-		mdl.Totals.CompletePhases, mdl.Totals.Phases, mdl.Totals.Summaries, mdl.Totals.Plans)
+// plan counts, read from Totals, each figure followed by D-09's inline
+// annotation when the model reports a divergence about it. STATE.md's own
+// counters are deliberately not an input — the whole point of the line is that
+// a derived figure and a declared one can disagree (D-09), and the derived one
+// is the number the screen shows.
+//
+// The annotation's visibility is structural: it is attached only when the
+// model's divergence list actually holds an entry for the figure's subject, so
+// there is no tolerance test anywhere in this view and a project whose sources
+// agree renders the bare pairs.
+func (m *model) recapProgressLine(mdl gsd.Model) string {
+	return fmt.Sprintf("%sphases %d/%d%s · plans %d/%d%s", render.RecapIndent,
+		mdl.Totals.CompletePhases, mdl.Totals.Phases, m.recapFigureAnnotations(mdl.Divergences, "phases"),
+		mdl.Totals.Summaries, mdl.Totals.Plans, m.recapFigureAnnotations(mdl.Divergences, "plans"))
 }
+
+// recapFigureAnnotations is one figure's annotation run: every divergence the
+// model published about that figure, in the model's own order — the fixed order
+// projectDivergences writes, phases then plans. A subject no figure names
+// produces nothing here; at this level the model derives the two subjects the
+// line's two figures carry.
+func (m *model) recapFigureAnnotations(divergences []gsd.Divergence, subject string) string {
+	var b strings.Builder
+	for _, d := range divergences {
+		if d.Subject == subject {
+			b.WriteString(m.recapDivergenceAnnotation(d))
+		}
+	}
+	return b.String()
+}
+
+// recapDivergenceAnnotation is one divergence as D-09's inline annotation: the
+// figure the reader has already met stays the number, and the declaring
+// source's pair is named beside it in parentheses, derived first and declared
+// second — the shape D-09 fixes (`phases 3/5 (state: 4/5)`). It is dim on
+// purpose: a diagnostic note beside the figure, never a second figure
+// competing with it.
+func (m *model) recapDivergenceAnnotation(d gsd.Divergence) string {
+	text := fmt.Sprintf(" (%s: %d/%d)", recapDivergenceSource(d.Source), d.DeclaredDone, d.DeclaredTotal)
+	return render.Style(text, render.SGRDim, m.profile.Enabled)
+}
+
+// recapDivergenceSource is the declaring artifact's display name — the one
+// token the annotation spends on saying where the contradicted figure was
+// written. The two paths are the ones internal/gsd publishes as its declaring
+// sources (metrics.go's sourceStateFile and sourceRoadmapFile); anything else
+// falls back to the file's base name so a future source is named rather than
+// dropped.
+func recapDivergenceSource(source string) string {
+	switch source {
+	case ".planning/STATE.md":
+		return "state"
+	case ".planning/ROADMAP.md":
+		return "ROADMAP"
+	}
+	return filepath.Base(source)
+}
+
+// recapAttentionBody is the Attention section's body: one bullet per blocker in
+// model order, the three roll-ups in their fixed order, and the parse-problems
+// line — the same body, over the same model fields, that the headless mirror
+// writes. TestRecapKPIRules asserts the two spellings agree line for line, so
+// the surfaces cannot drift apart (D-10).
+func (m *model) recapAttentionBody(mdl gsd.Model) []string {
+	lines := make([]string, 0, len(mdl.State.Blockers)+3)
+	for _, blocker := range mdl.State.Blockers {
+		lines = append(lines, render.RecapIndent+"- blocker: "+blocker)
+	}
+	lines = append(lines, recapAttentionLine(mdl.Totals.Flags)...)
+	lines = append(lines, render.RecapIndent+"- parse problems: "+recapProblemsLine(mdl))
+	return lines
+}
+
+// recapAttentionLine is the three KPI-03 roll-ups in their fixed order —
+// verification failures, human checkpoints, blocked UAT — each printed at zero
+// when it is zero, so a line that vanishes at zero can never be mistaken for a
+// computation that failed. The order is fixed rather than magnitude-sorted, so
+// the line's shape is stable across refreshes and a reader learns where each
+// figure lives (T-04-24). The phase level renders this same line from the
+// phase's own flags, so one form carries both levels' figures.
+func recapAttentionLine(flags gsd.Flags) []string {
+	return []string{
+		fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints", render.RecapIndent,
+			flags.VerificationFailures, flags.HumanCheckpoints),
+		fmt.Sprintf("%s- blocked UAT: %d", render.RecapIndent, flags.BlockedUAT),
+	}
+}
+
+// recapProblemsLine is the Attention section's parse-problems statement: the
+// count with the severity ladder's detail, and `none` at zero rather than
+// nothing at all — the clause's presence is a guarantee, and an absent line
+// would be indistinguishable from a computation that never ran (D-11).
+func recapProblemsLine(mdl gsd.Model) string {
+	if len(mdl.Problems) == 0 {
+		return "none"
+	}
+	return fmt.Sprintf("%d (%d high, %d medium, %d low)",
+		mdl.Totals.Problems, mdl.Totals.ProblemsHigh, mdl.Totals.ProblemsMedium, mdl.Totals.ProblemsLow)
+}
+
+// recapCoverageLine is the coverage line the phase level reads: the derived
+// percentage leading, the exact fraction behind it in parentheses, so a reader
+// scanning the left edge meets the figure first (D-11). Both numbers arrive on
+// the model's published Coverage — settled once by RecomputeTotals — and this
+// function divides nothing (D-12); a phase with no plans publishes the
+// zero-plan figure by construction rather than being guarded here. The root
+// renders the mirror's own spelling of the same line
+// (render.RecapCoverageLine); TestRecapKPIRules asserts the two agree, so this
+// one cannot drift from it.
+func recapCoverageLine(c gsd.Coverage) string {
+	return fmt.Sprintf("coverage %d%% (%d/%d plans)", c.Percent, c.Summaries, c.Plans)
+}
+
+// recapMeasuredPosition is D-13's reserved slot: the position in the report's
+// grammar where Phase 5's measured KPIs will land, after Attention and in the
+// section shape its neighbours have. It renders no rows this phase — no
+// heading, no placeholder, no zero — because anything rendered here would read
+// as a measured value the model does not derive, and a zero that looks like a
+// measurement is a lie about the artifacts (T-04-22). Phase 5 fills this slot;
+// until then the frame carries nothing at all here.
+func recapMeasuredPosition() []recapRow { return nil }

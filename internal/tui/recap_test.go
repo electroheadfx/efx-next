@@ -455,12 +455,21 @@ func recapFixtureModel(t *testing.T) (*model, gsd.Model) {
 		t.Fatalf("the recap fixture raised %d parse problems; the fixture is wrong and the fixture is what changes: %+v",
 			len(parsed.Problems), parsed.Problems)
 	}
+	return renderRecapModel(t, parsed), parsed
+}
+
+// renderRecapModel is the harness's model over an already-parsed tree: the same
+// wiring recapFixtureModel uses, without the parse, so a test can render a
+// variant of the parse beside it — the model seam through which the annotation
+// pair and the zero-total case are produced.
+func renderRecapModel(t *testing.T, mdl gsd.Model) *model {
+	t.Helper()
 	m := newTestModel(render.Profile{})
 	m.width, m.height = 80, 24
 	installStubSource(m)
-	m.recapParse = func() (gsd.Model, error) { return parsed, nil }
+	m.recapParse = func() (gsd.Model, error) { return mdl, nil }
 	enterRecapView(t, m)
-	return m, parsed
+	return m
 }
 
 // renderRecapFrame is the single seam a recap golden's bytes come through: the
@@ -1057,6 +1066,197 @@ func TestRecapFixtureFacts(t *testing.T) {
 			t.Fatalf("the frozen root frame is not what the fixture parses to:\n%s\n---\n%s", frozen, harness)
 		}
 	})
+}
+
+// clearDivergences is the model seam the annotation's other side is rendered
+// from: 04-06's real fixture parse with the project's and every phase's
+// divergence lists emptied. It is deliberately not a second fixture tree — a
+// tree whose counts agree declares different numbers, so the two frames would
+// differ in the figures themselves — and not a hand-built model, which would
+// break the provenance rule the phase's goldens hold to. The only other fields
+// touched are the derived pointers, re-aliased into the copied inventory so the
+// glyphs resolve against the copy (gsd publishes them as aliases of the
+// inventory's own elements).
+func clearDivergences(parsed gsd.Model) gsd.Model {
+	clear := parsed
+	clear.Divergences = []gsd.Divergence{}
+	clear.Phases = append([]gsd.Phase(nil), parsed.Phases...)
+	for i := range clear.Phases {
+		clear.Phases[i].Divergences = []gsd.Divergence{}
+	}
+	reanchor := func(pointer *gsd.Phase) *gsd.Phase {
+		for i := range parsed.Phases {
+			if &parsed.Phases[i] == pointer {
+				return &clear.Phases[i]
+			}
+		}
+		return pointer
+	}
+	clear.Project.Current = reanchor(parsed.Project.Current)
+	clear.Project.LastComplete = reanchor(parsed.Project.LastComplete)
+	return clear
+}
+
+// TestRecapKPIAnnotation is D-09's visibility proof, both directions of T-04-21:
+// an annotation shown where the sources agree, or hidden where they differ,
+// would invert the phase's central claim about which number to trust. The
+// diverging frame is the fixture's real parse; the agreeing frame is that same
+// parse with its divergence lists emptied (the model seam), and the two are
+// required to differ in exactly the annotation's cells — asserted by removing
+// the annotation bytes from the diverging frame and requiring the agreeing
+// frame back exactly, row by row, which also covers the cells the inline
+// annotation shifts.
+func TestRecapKPIAnnotation(t *testing.T) {
+	m, parsed := recapFixtureModel(t)
+	if len(parsed.Divergences) == 0 {
+		t.Fatal("the fixture publishes no project-level divergence, so the annotation assertion would be vacuous")
+	}
+
+	diverging := renderRecapFrame(t, m, 80, 24)
+
+	// The annotations the model's own helper produces, in the model's order:
+	// the frame must carry each one, so "present where the sources differ" is
+	// asserted rather than left to the frozen bytes.
+	annotations := make([]string, 0, len(parsed.Divergences))
+	for _, d := range parsed.Divergences {
+		annotation := m.recapDivergenceAnnotation(d)
+		if annotation == "" {
+			t.Fatalf("the divergence %+v produced no annotation text", d)
+		}
+		annotations = append(annotations, annotation)
+		if !strings.Contains(diverging, annotation) {
+			t.Errorf("the diverging frame lacks the annotation %q for %+v:\n%s", annotation, d, diverging)
+		}
+	}
+
+	// The figures on the line are the published ones — the derived pair in
+	// front, the declaring source's pair behind, both read from the model and
+	// never recomputed here.
+	bySubject := map[string]gsd.Divergence{}
+	for _, d := range parsed.Divergences {
+		bySubject[d.Subject] = d
+	}
+	phases, plans := bySubject["phases"], bySubject["plans"]
+	wantLine := fmt.Sprintf("%sphases %d/%d (state: %d/%d) · plans %d/%d (state: %d/%d)",
+		render.RecapIndent,
+		parsed.Totals.CompletePhases, parsed.Totals.Phases, phases.DeclaredDone, phases.DeclaredTotal,
+		parsed.Totals.Summaries, parsed.Totals.Plans, plans.DeclaredDone, plans.DeclaredTotal)
+	if !strings.Contains(diverging, wantLine) {
+		t.Errorf("the progress line is not the published pairs in D-09's shape:\n got: %s\nwant: %s", diverging, wantLine)
+	}
+
+	// The other direction: the same parse with its divergence lists emptied.
+	clear := clearDivergences(parsed)
+	if len(clear.Divergences) != 0 {
+		t.Fatalf("the cleared model still publishes %d project divergences", len(clear.Divergences))
+	}
+	agreeing := renderRecapFrame(t, renderRecapModel(t, clear), 80, 24)
+
+	if diverging == agreeing {
+		t.Fatal("the two frames are byte-identical, so the annotation's visibility is unproven")
+	}
+	for _, annotation := range annotations {
+		if strings.Contains(agreeing, annotation) {
+			t.Errorf("the agreeing frame carries the annotation %q:\n%s", annotation, agreeing)
+		}
+	}
+	// The assertion stated as copy, not only as the annotation's own bytes: a
+	// project whose sources agree carries no annotation text at all.
+	for _, absent := range []string{"(state: ", "(ROADMAP: "} {
+		if strings.Contains(agreeing, absent) {
+			t.Errorf("the agreeing frame carries annotation copy %q:\n%s", absent, agreeing)
+		}
+	}
+
+	// Exactly the annotation's cells: on every row, removing the annotation
+	// bytes from the diverging frame must restore the agreeing frame's content.
+	// The comparison drops trailing padding on both sides: the frame pads every
+	// row to the pane width, and the annotation's removal necessarily leaves the
+	// diverging row short by exactly the annotation's own cells — that shortfall
+	// IS the annotation, so trailing spaces are layout, not content.
+	divergingRows := strings.Split(diverging, "\n")
+	agreeingRows := strings.Split(agreeing, "\n")
+	if len(divergingRows) != len(agreeingRows) {
+		t.Fatalf("the frames hold %d and %d rows, want the same", len(divergingRows), len(agreeingRows))
+	}
+	moved := 0
+	for i := range divergingRows {
+		if divergingRows[i] == agreeingRows[i] {
+			continue
+		}
+		moved++
+		restored := divergingRows[i]
+		for _, annotation := range annotations {
+			restored = strings.ReplaceAll(restored, annotation, "")
+		}
+		if restored, want := strings.TrimRight(restored, " "), strings.TrimRight(agreeingRows[i], " "); restored != want {
+			t.Errorf("row %d differs outside the annotation:\n got: %q\nwant: %q", i, restored, want)
+		}
+	}
+	// One row carries both project annotations: the progress line is where the
+	// pair attaches, and nothing else in the frame moved.
+	if moved != 1 {
+		t.Errorf("%d rows differ between the frames, want the one progress line they belong on", moved)
+	}
+
+	t.Run("the annotation is dim and the figure it annotates is not", func(t *testing.T) {
+		coloured := newTestModel(render.Profile{Enabled: true})
+		coloured.width, coloured.height = 80, 24
+		installStubSource(coloured)
+		coloured.recapParse = func() (gsd.Model, error) { return parsed, nil }
+		enterRecapView(t, coloured)
+
+		frame := coloured.render()
+		for _, d := range parsed.Divergences {
+			// The plain spelling from the monochrome model — same production
+			// helper, same divergence, styling off — so the register is asserted
+			// as the wrap around the known plain text rather than as the
+			// helper's own output compared with itself.
+			plain := m.recapDivergenceAnnotation(d)
+			if !strings.Contains(frame, render.SGRDim+plain+render.SGRReset) {
+				t.Errorf("the annotation %q is not in the dim register:\n%q", plain, frame)
+			}
+		}
+		// The derived figure stays the plain, authoritative number: the pair in
+		// front of the annotation carries no styling of its own, and the
+		// annotation's leading space lives inside the dim span — the figure
+		// runs straight into the SGR sequence.
+		if !strings.Contains(frame, "phases 0/2"+render.SGRDim) {
+			t.Errorf("the derived figure is not the plain text before the annotation:\n%q", frame)
+		}
+	})
+
+	t.Run("the no-annotation frame is frozen at 80x24", func(t *testing.T) {
+		got := renderRecapFrame(t, renderRecapModel(t, clearDivergences(parsed)), 80, 24)
+		goldenBytes(t, "golden-recap-kpi-clear-80x24", got, render.Profile{})
+
+		for _, absent := range []string{"(state: ", "(ROADMAP: "} {
+			if strings.Contains(got, absent) {
+				t.Errorf("the frozen frame carries annotation copy %q:\n%s", absent, got)
+			}
+		}
+		// The frame is the report, not a placeholder: the figures are all still
+		// there — the annotation's absence is a visibility fact, never a
+		// missing number.
+		for _, want := range []string{
+			"phases 0/2 · plans 0/2",
+			"coverage 0% (0/2 plans)",
+			"- verification: 1 gaps, 1 human checkpoints",
+			"- blocked UAT: 1",
+			"- parse problems: none",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the frozen no-annotation frame lacks %q:\n%s", want, got)
+			}
+		}
+	})
+
+	// The coverage line's two spellings cannot drift apart: the root renders the
+	// mirror's own (render.RecapPositionLines), and the phase level renders this
+	// package's (recapCoverageLine) from the same published figure.
+	if got, want := recapCoverageLine(parsed.Totals.Coverage), render.RecapCoverageLine(parsed); got != want {
+		t.Errorf("the coverage line's spellings have drifted: %q vs the mirror's %q", got, want)
+	}
 }
 
 // enterMsg and escMsg are the presses a terminal sends for the two keys the
