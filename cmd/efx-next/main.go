@@ -106,8 +106,13 @@ func runTUI(args []string) int {
 
 	// The model receives the same two-root watch set runFollow constructs: it is
 	// what a degraded `r` rebuilds the watcher from, and it must be the roots
-	// the follower was originally built on (D-13).
-	err = tui.Run(ctx, watch.Roots{GitDir: gitDir, CommonDir: commonDir}, follow.Options{Limit: defaultLimit}, profile)
+	// the follower was originally built on (D-13). The project root rides the
+	// options struct, derived here exactly as runRecap derives it (D-10): the
+	// recap parses the root the CLI resolved, and the TUI package never calls
+	// os.Getwd.
+	root := filepath.Dir(gitDir)
+	err = tui.Run(ctx, watch.Roots{GitDir: gitDir, CommonDir: commonDir}, follow.Options{Limit: defaultLimit},
+		tui.Options{Profile: profile, ProjectRoot: root})
 	code := tui.ExitCode(err)
 	if code != exitOK {
 		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)

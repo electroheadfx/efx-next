@@ -47,6 +47,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/git"
+	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 	"github.com/lmarques/efx-next/internal/watch"
@@ -62,6 +63,33 @@ const (
 	modeHelp
 	modePrompt
 )
+
+// viewKind is the frame's view dimension: which view owns the body band. It is
+// deliberately a type of its own, orthogonal to mode — the mode ladder
+// (prompt > help > filter > quit) applies on top of whichever view is active.
+// Keeping the two apart is what lets the help overlay's close branch restore
+// the base mode without touching the view, so the overlay always closes back
+// into the view that opened it.
+type viewKind int
+
+const (
+	// viewLog is the live log, and the default at launch (CLI-01).
+	viewLog viewKind = iota
+	// viewRecap is D-01's recap dashboard.
+	viewRecap
+)
+
+// Options carries the CLI-chosen inputs the TUI runs with. It is a struct
+// rather than another positional parameter so Run's surface stays readable as
+// the phase grows (RESEARCH's recommendation), and it is the only place the
+// project root enters this package: the recap's parse seam reads it, and no
+// code path here calls os.Getwd (D-10).
+type Options struct {
+	Profile render.Profile
+	// ProjectRoot is the repository's working-tree root, derived CLI-side
+	// exactly as runRecap derives it: the discovered git directory's parent.
+	ProjectRoot string
+}
 
 // windowMsg carries one follower window into the update loop. gen is the
 // follower epoch that emitted it: a superseded follower (retired by `r`) must
@@ -160,6 +188,24 @@ type model struct {
 	width  int
 	height int
 	mode   mode
+	// view is the active view. It defaults to viewLog (CLI-01) and is written
+	// only by setView, so every branch that dispatches on it reads a value no
+	// view-specific key path can have changed behind its back.
+	view viewKind
+	// recap is the recap view's own state: its parsed model, the load state
+	// around that parse and its own viewport. It is a field of the model rather
+	// than something rebuilt on entry, which is what makes the Tab cycle
+	// lossless in both directions (D-06).
+	recap recapState
+	// recapParse is the recap's parse seam: it reads the project root the CLI
+	// resolved and returns the model the recap renders. It is a field so a test
+	// can drive the recap without a filesystem tree — the follower field's
+	// shape in this file is the precedent — and its production value is
+	// gsd.Parse over Options.ProjectRoot.
+	recapParse func() (gsd.Model, error)
+	// recapGen is the parse epoch: a parse superseded by a retry must not
+	// deliver its result (the followGen pattern).
+	recapGen int
 	// loading is true while one extraction is in flight (D-07: at most one).
 	// It is what the trailing status row reports and what makes a second
 	// request a no-op.
@@ -275,8 +321,9 @@ type model struct {
 
 // newModel constructs the Log view for one repository. It performs no I/O:
 // the follower is created inside Init's goroutine, from the same watch roots a
-// rebuild would use.
-func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, profile render.Profile) *model {
+// rebuild would use, and the recap's parse is not started until the view is
+// first entered.
+func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, options Options) *model {
 	h := help.New()
 	// The chrome is dim default-foreground, never a palette of its own. The
 	// zero Styles render plain text, so the help component can never introduce
@@ -291,7 +338,7 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, profi
 		ctx:     ctx,
 		roots:   roots,
 		opts:    opts,
-		profile: profile,
+		profile: options.Profile,
 		win:     log.Window{Commits: []log.Commit{}},
 		// The pane is never blank at launch: the first frame carries the
 		// loading row until the follower's initial emission lands, and Init
@@ -331,6 +378,13 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, profi
 	m.helpVp.SetHorizontalStep(panStep)
 	m.launchLoad = m.launchFollowLoad
 	m.newFollower = defaultNewFollower
+
+	// The recap's own state and its parse seam. The closure captures the root
+	// the CLI resolved rather than re-deriving one: this package never calls
+	// os.Getwd (D-10), and the root is the same value runRecap parses.
+	m.recap = newRecapState()
+	root := options.ProjectRoot
+	m.recapParse = func() (gsd.Model, error) { return gsd.Parse(root) }
 	return m
 }
 
@@ -344,8 +398,8 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, profi
 // read from the follower goroutine, which Init starts after the event loop is
 // live. The model is released on every return path — including a panic that
 // unwind-protects its way back here — because Close is deferred.
-func Run(ctx context.Context, roots watch.Roots, opts follow.Options, profile render.Profile) error {
-	m := newModel(ctx, roots, opts, profile)
+func Run(ctx context.Context, roots watch.Roots, opts follow.Options, options Options) error {
+	m := newModel(ctx, roots, opts, options)
 	defer m.Close()
 	p := tea.NewProgram(m)
 	m.send = p.Send
@@ -472,6 +526,27 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		m.syncBody()
 		return m, cmd
+
+	case recapMsg:
+		// A superseded parse (a retry started before this one landed) is dropped
+		// on its epoch, exactly as a retired follower's window is.
+		if msg.gen != m.recapGen {
+			return m, nil
+		}
+		m.recap.loading = false
+		if msg.err != nil {
+			// The failure is a state, not an exit: a model already on screen
+			// stays (a refresh keeps the last good read), and with none the body
+			// carries the fixed retry line instead of a blank band.
+			m.recap.failed = true
+			m.syncBody()
+			return m, nil
+		}
+		m.recap.model = msg.model
+		m.recap.valid = true
+		m.recap.failed = false
+		m.syncBody()
+		return m, nil
 
 	case tea.PasteMsg:
 		// A bracketed paste is offered to the prompt alone: in every other mode
@@ -743,7 +818,21 @@ func (m *model) syncBody() {
 		m.vp.SetXOffset(m.maxXOffset)
 	}
 
+	m.syncRecap()
 	m.syncHelp()
+}
+
+// syncRecap keeps the recap's viewport in step with the frame: the active
+// view's band, and — while the recap is on screen — its content re-rendered.
+// The content is deliberately not built while the log is on screen (entering
+// the view syncs it, and every event that can move the band routes through
+// syncBody), so nothing rebuilds the report on a path no one is looking at.
+func (m *model) syncRecap() {
+	m.recap.vp.SetWidth(max(1, m.width))
+	m.recap.vp.SetHeight(m.recapBodyRows())
+	if m.view == viewRecap {
+		m.recap.vp.SetContentLines(m.recapBody())
+	}
 }
 
 // syncHelp keeps the help overlay's window in step with the frame: the same
@@ -758,7 +847,9 @@ func (m *model) syncBody() {
 // the overlay's twenty lines on every spinner tick would be pure waste.
 func (m *model) syncHelp() {
 	m.helpVp.SetWidth(max(1, m.width))
-	m.helpVp.SetHeight(m.paneBodyRows())
+	// The overlay closes over the active view's band, so it fits the recap's
+	// frame (one row shorter than the log's) as exactly as it fits the log's.
+	m.helpVp.SetHeight(m.bodyBandRows())
 	if m.mode == modeHelp {
 		m.helpVp.SetContent(m.helpBody())
 	}
@@ -772,6 +863,30 @@ func (m *model) openHelp() {
 	m.mode = modeHelp
 	m.helpVp.SetYOffset(0)
 	m.syncHelp()
+}
+
+// setView makes v the active view. It writes the view dimension and nothing
+// else: the log's cursor, anchor, offset, rows and filter and the recap's
+// parsed model, load state and scroll are all untouched, which is what makes
+// the switch lossless in both directions (D-06). The two views' body bands
+// differ (the recap carries the breadcrumb band), so the sync hub runs once
+// here and sizes both viewports to the active view's bands.
+func (m *model) setView(v viewKind) {
+	m.view = v
+	m.syncBody()
+}
+
+// cycleView is Tab: the other view becomes active, and entering the recap for
+// the first time starts its parse. The parse is I/O, so it leaves as a command;
+// a recap that already holds a model — or is already parsing — is entered as it
+// stands, never reset to its root (D-06).
+func (m *model) cycleView() tea.Cmd {
+	if m.view == viewRecap {
+		m.setView(viewLog)
+		return nil
+	}
+	m.setView(viewRecap)
+	return m.enterRecap()
 }
 
 // cursorRow is the gutter's cursor-row accessor: the row the selection marker
@@ -808,6 +923,17 @@ func (m *model) bodyRows() int { return len(m.rows.rows) }
 // paneBodyRows is the body band's row count for the current frame: the
 // UI-SPEC's grid band, one row shorter while the banner is up.
 func (m *model) paneBodyRows() int { return paneRows(m.height, m.bannerVisible()) }
+
+// bodyBandRows is the active view's body band: the log's grid band, or the
+// recap's — one row shorter, because the recap's frame carries the breadcrumb
+// band above the body (D-01). The help overlay is sized from this, so it fits
+// whichever view opened it without the frame growing a row.
+func (m *model) bodyBandRows() int {
+	if m.view == viewRecap {
+		return m.recapBodyRows()
+	}
+	return m.paneBodyRows()
+}
 
 // followCursor scrolls the viewport so the cursor's row is inside its band.
 // The offset is computed here, from the cursor; the viewport is never asked to
@@ -873,6 +999,18 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		return m, nil
+	}
+	// The view cycle sits above the per-view tables and below the mode ladder:
+	// Tab works from either view, and the prompt and the help overlay keep
+	// their keys because their branches returned above.
+	if keyMatches(msg, m.keys.Switch) {
+		return m, m.cycleView()
+	}
+	// Everything else dispatches on the active view. A recap key never reaches
+	// the log's table and a log key never reaches the recap's, so neither view
+	// can move the other's cursor or viewport (Pitfall 8).
+	if m.view == viewRecap {
+		return m, m.recapKey(msg)
 	}
 	switch {
 	case keyMatches(msg, m.keys.Help):

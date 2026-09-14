@@ -12,21 +12,27 @@ import (
 // The three phase glyphs, as agreed in the context session's mockup. They are
 // characters, never escape sequences: the status they carry is present in the
 // output whatever `--color` says (T-03-24), and Style only decorates them.
+//
+// They are exported because the dashboard's recap renders the same glyph set
+// (D-10's one grammar): a second spelling of these characters would let the
+// screen and the text mirror drift apart.
 const (
-	glyphComplete = "✓"
-	glyphCurrent  = "▸"
-	glyphPending  = "○"
+	GlyphComplete = "✓"
+	GlyphCurrent  = "▸"
+	GlyphPending  = "○"
 )
 
-// The literal section headings, in the order the report emits them.
+// The literal section headings, in the order the report emits them. Exported
+// for the same reason as the glyphs: the recap's root level IS this sectioned
+// report, made interactive (D-10).
 const (
-	recapHeadingPosition  = "Position"
-	recapHeadingPhases    = "Phases"
-	recapHeadingAttention = "Attention"
+	RecapHeadingPosition  = "Position"
+	RecapHeadingPhases    = "Phases"
+	RecapHeadingAttention = "Attention"
 )
 
-// recapIndent is the one indentation level of every body line, from the mockup.
-const recapIndent = "  "
+// RecapIndent is the one indentation level of every body line, from the mockup.
+const RecapIndent = "  "
 
 // WriteRecapText writes the sectioned text mirror of a parsed model: a header
 // naming the tool (and the milestone, when the model carries one), then the
@@ -45,40 +51,69 @@ const recapIndent = "  "
 // `recap --color=always` carry identical bytes once the SGR is stripped (D-08).
 // The glyphs are chosen before styling and never by it.
 func WriteRecapText(w io.Writer, m gsd.Model, p Profile) error {
-	// One width for the whole Phases section, so the counts form a column; the
-	// pad is two runes, from the mockup. It is a rune count rather than a
-	// terminal width measurement: the names are sanitized plain text, no SGR
-	// ever passes through them (they are styled as whole lines only), so there
-	// is nothing here for an ANSI-aware measurement to do.
+	// One width for the whole Phases section, so the counts form a column.
+	countColumn := RecapCountColumn(m)
+
+	lines := make([]string, 0, len(m.Phases)+len(m.State.Blockers)+9)
+	lines = append(lines, Style(recapHeader(m), SGRBoldYellow, p.Enabled))
+	lines = append(lines, "")
+	lines = append(lines, Style(RecapHeadingPosition, SGRBoldYellow, p.Enabled))
+	lines = append(lines, RecapPositionLines(m)...)
+	lines = append(lines, "")
+	lines = append(lines, Style(RecapHeadingPhases, SGRBoldYellow, p.Enabled))
+	for i := range m.Phases {
+		lines = append(lines, RecapPhaseLine(m, &m.Phases[i], countColumn, p))
+	}
+	lines = append(lines, "")
+	lines = append(lines, Style(RecapHeadingAttention, SGRBoldYellow, p.Enabled))
+	lines = append(lines, RecapAttentionLines(m)...)
+
+	return writeRecapLines(w, lines)
+}
+
+// RecapPositionLines is the Position section's body: the derived position line
+// followed by STATE.md's own status line, each indented one level. It is
+// exported because the dashboard's recap root renders the same Position body
+// the mirror writes (D-10); a caller that also shows the derived progress
+// figures appends them itself, so no figure here is ever substituted.
+func RecapPositionLines(m gsd.Model) []string {
+	return []string{
+		RecapIndent + RecapPositionLine(m),
+		RecapIndent + RecapStatusLine(m),
+	}
+}
+
+// RecapAttentionLines is the Attention section's body: one line per blocker in
+// model order, then the verification line and the parse-problems line — the
+// last one always rendered, `none` included, so the section can never be
+// mistaken for an absent one (D-11). Exported for the same reason as the
+// Position lines: one body, two surfaces.
+func RecapAttentionLines(m gsd.Model) []string {
+	lines := make([]string, 0, len(m.State.Blockers)+2)
+	for _, blocker := range m.State.Blockers {
+		lines = append(lines, RecapIndent+"- blocker: "+blocker)
+	}
+	lines = append(lines, fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints",
+		RecapIndent, m.Totals.Flags.VerificationFailures, m.Totals.Flags.HumanCheckpoints))
+	lines = append(lines, RecapIndent+"- parse problems: "+recapProblemsLine(m))
+	return lines
+}
+
+// RecapCountColumn is the rune column the Phases section's counts line up at:
+// the widest phase name plus the mockup's two-rune pad. It is a rune count
+// rather than a terminal width measurement: the names are sanitized plain text,
+// no SGR ever passes through them (they are styled as whole lines only), so
+// there is nothing here for an ANSI-aware measurement to do. Exported beside
+// RecapPhaseLine so a shared caller measures the column with the same rule
+// instead of inventing its own.
+func RecapCountColumn(m gsd.Model) int {
 	nameWidth := 0
 	for _, ph := range m.Phases {
 		if n := utf8.RuneCountInString(ph.Name); n > nameWidth {
 			nameWidth = n
 		}
 	}
-	countColumn := nameWidth + 2
-
-	lines := make([]string, 0, len(m.Phases)+len(m.State.Blockers)+9)
-	lines = append(lines, Style(recapHeader(m), SGRBoldYellow, p.Enabled))
-	lines = append(lines, "")
-	lines = append(lines, Style(recapHeadingPosition, SGRBoldYellow, p.Enabled))
-	lines = append(lines, recapIndent+recapPositionLine(m))
-	lines = append(lines, recapIndent+recapStatusLine(m))
-	lines = append(lines, "")
-	lines = append(lines, Style(recapHeadingPhases, SGRBoldYellow, p.Enabled))
-	for i := range m.Phases {
-		lines = append(lines, recapPhaseLine(m, &m.Phases[i], countColumn, p))
-	}
-	lines = append(lines, "")
-	lines = append(lines, Style(recapHeadingAttention, SGRBoldYellow, p.Enabled))
-	for _, blocker := range m.State.Blockers {
-		lines = append(lines, recapIndent+"- blocker: "+blocker)
-	}
-	lines = append(lines, fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints",
-		recapIndent, m.Totals.Flags.VerificationFailures, m.Totals.Flags.HumanCheckpoints))
-	lines = append(lines, recapIndent+"- parse problems: "+recapProblemsLine(m))
-
-	return writeRecapLines(w, lines)
+	return nameWidth + 2
 }
 
 // writeRecapLines writes the assembled report, one newline per line — the last
@@ -103,12 +138,12 @@ func recapHeader(m gsd.Model) string {
 	return header
 }
 
-// recapPositionLine is the Position section's phase line. The three forms are
+// RecapPositionLine is the Position section's phase line. The three forms are
 // exhaustive: a current phase, an inventory that is complete, and an inventory
 // that is empty. "Phase" is the literal word from the mockup and the token is
 // the model's own spelling — this line is derived data, not a re-parse of a
 // phase name.
-func recapPositionLine(m gsd.Model) string {
+func RecapPositionLine(m gsd.Model) string {
 	if len(m.Phases) == 0 {
 		return "no phases"
 	}
@@ -118,11 +153,11 @@ func recapPositionLine(m gsd.Model) string {
 	return "Phase " + m.Project.Current.Num + " — " + m.Project.Current.Name
 }
 
-// recapStatusLine is the Position section's status line: STATE.md's own status
+// RecapStatusLine is the Position section's status line: STATE.md's own status
 // (never the derived position, which is the line above), with `unknown` in
 // place of an absent value so the line can never read as a dangling label, and
 // the derived stopped-at clause appended only when a complete phase exists.
-func recapStatusLine(m gsd.Model) string {
+func RecapStatusLine(m gsd.Model) string {
 	status := m.State.Status
 	if status == "" {
 		status = "unknown"
@@ -134,14 +169,15 @@ func recapStatusLine(m gsd.Model) string {
 	return line
 }
 
-// recapPhaseLine is one Phases-section row: the glyph, the phase's token as the
+// RecapPhaseLine is one Phases-section row: the glyph, the phase's token as the
 // model spells it, its name padded so the counts form a column, and its plan
 // count. The phase pointer is an element of m.Phases, which is what lets the
 // current-phase test be a pointer comparison against the model's own derived
-// pointer rather than a re-run of the derivation.
-func recapPhaseLine(m gsd.Model, ph *gsd.Phase, countColumn int, p Profile) string {
+// pointer rather than a re-run of the derivation. Exported so the dashboard's
+// phase rows are the mirror's rows (D-10), measured at RecapCountColumn.
+func RecapPhaseLine(m gsd.Model, ph *gsd.Phase, countColumn int, p Profile) string {
 	var b strings.Builder
-	b.WriteString(recapIndent)
+	b.WriteString(RecapIndent)
 	b.WriteString(recapGlyph(m, ph, p.Enabled))
 	b.WriteString(" ")
 	b.WriteString(ph.Num)
@@ -166,11 +202,11 @@ func recapPhaseLine(m gsd.Model, ph *gsd.Phase, countColumn int, p Profile) stri
 func recapGlyph(m gsd.Model, ph *gsd.Phase, enabled bool) string {
 	switch {
 	case ph.Complete:
-		return Style(glyphComplete, SGRBoldGreen, enabled)
+		return Style(GlyphComplete, SGRBoldGreen, enabled)
 	case ph == m.Project.Current:
-		return Style(glyphCurrent, SGRBoldYellow, enabled)
+		return Style(GlyphCurrent, SGRBoldYellow, enabled)
 	default:
-		return Style(glyphPending, SGRDimWhite, enabled)
+		return Style(GlyphPending, SGRDimWhite, enabled)
 	}
 }
 

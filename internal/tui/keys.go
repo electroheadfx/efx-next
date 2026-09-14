@@ -44,9 +44,14 @@ type KeyMap struct {
 	// the real-pane paste is the manual UAT item in 02-VALIDATION.md (Pitfall 3).
 	Copy    key.Binding
 	Refresh key.Binding
-	Help    key.Binding
-	Esc     key.Binding
-	Quit    key.Binding
+	// Switch is D-05's view cycle: `tab` moves between the log and the recap.
+	// The binding is declared once and both views route it identically; each
+	// view's ladder names the view the key goes *to*, so the two ladders carry
+	// different help text over the same key (see hintLadder).
+	Switch key.Binding
+	Help   key.Binding
+	Esc    key.Binding
+	Quit   key.Binding
 	// Interrupt is split out of Quit so `ctrl+c` can quit from every mode
 	// while `q` stays mode-scoped (`q` closes the help overlay).
 	Interrupt key.Binding
@@ -82,6 +87,7 @@ func defaultKeyMap() KeyMap {
 		Enter:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "run")),
 		Copy:    key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
 		Refresh: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
+		Switch:  key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "recap")),
 		Help:    key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
 		Esc:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),
 		Quit:    key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),

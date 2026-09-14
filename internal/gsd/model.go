@@ -357,10 +357,15 @@ type MilestoneRef struct {
 
 // Totals is the project-wide roll-up, derived once from the inventory.
 type Totals struct {
-	Phases    int
-	Plans     int
-	Summaries int
-	Problems  int
+	Phases int
+	// CompletePhases counts the phases whose Complete flag is set: the derived
+	// numerator of KPI-01's `phases N/M` line. It is accumulated in the same
+	// pass as Plans and Summaries, so no presenter ever counts complete phases
+	// itself (D-12).
+	CompletePhases int
+	Plans          int
+	Summaries      int
+	Problems       int
 	// ProblemsLow, ProblemsMedium and ProblemsHigh are the same problem list
 	// counted by severity, so the D-06 ladder is readable at the top of the
 	// envelope rather than only by reducing the list. They always add up to
@@ -386,6 +391,9 @@ func (m *Model) RecomputeTotals() {
 	for _, p := range m.Phases {
 		t.Plans += p.PlanCount
 		t.Summaries += p.SummaryCount
+		if p.Complete {
+			t.CompletePhases++
+		}
 	}
 	m.Totals = t
 }

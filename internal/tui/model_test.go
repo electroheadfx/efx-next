@@ -91,7 +91,7 @@ func (s *loadSpy) count() int        { return len(s.budgets) }
 // the load-lifecycle tests whose assertions are about the budget boundary.
 func newTestModelLimit(profile render.Profile, limit int) (*model, *loadSpy) {
 	spy := &loadSpy{}
-	m := newModel(context.Background(), watch.Roots{GitDir: "/nonexistent/git", CommonDir: "/nonexistent/common"}, follow.Options{Limit: limit}, profile)
+	m := newModel(context.Background(), watch.Roots{GitDir: "/nonexistent/git", CommonDir: "/nonexistent/common"}, follow.Options{Limit: limit}, Options{Profile: profile})
 	m.now = func() time.Time { return fixedNow }
 	m.send = func(tea.Msg) {}
 	m.launchLoad = spy.launch

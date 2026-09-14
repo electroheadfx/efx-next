@@ -89,10 +89,11 @@ func (m *model) View() tea.View {
 }
 
 // render assembles the frame: guard first, then the optional banner row, the
-// body, the trailing status row and the footer. It reads no clock — every
-// relative label was stamped into a row string when the window arrived — so
-// two consecutive calls on an unmodified model return identical bytes and the
-// renderer's frame-skip holds (Pitfall 4, T-02-05).
+// recap's breadcrumb band (that view only), the body, the trailing status row
+// and the footer. It reads no clock — every relative label was stamped into a
+// row string when the window arrived — so two consecutive calls on an
+// unmodified model return identical bytes and the renderer's frame-skip holds
+// (Pitfall 4, T-02-05).
 func (m *model) render() string {
 	// The guard is branch one, so W=0/H=0 — the size the model's first View()
 	// sees before the resize message arrives — is a correct frame, not a
@@ -101,9 +102,15 @@ func (m *model) render() string {
 		return m.guardFrame()
 	}
 
-	bands := make([]string, 0, 4)
+	bands := make([]string, 0, 5)
 	if m.bannerVisible() {
 		bands = append(bands, m.bannerRow())
+	}
+	if m.view == viewRecap {
+		// The breadcrumb band names the path the recap is showing (D-01). The
+		// log keeps the UI-SPEC's three-band frame; the recap's body band is one
+		// row shorter for this line, so the frame still measures exactly the pane.
+		bands = append(bands, m.recapBreadcrumb())
 	}
 	bands = append(bands, m.body()...)
 	bands = append(bands, m.footer())
@@ -150,6 +157,12 @@ func (m *model) body() []string {
 	if m.mode == modeHelp {
 		return strings.Split(m.helpVp.View(), "\n")
 	}
+	if m.view == viewRecap {
+		// The recap's own viewport, never the log's: one owner per viewport
+		// (Pitfall 8). Its lines are wrapped rather than cut — soft wrap is on
+		// for the viewport's whole life (D-04).
+		return strings.Split(m.recap.vp.View(), "\n")
+	}
 	return strings.Split(m.vp.View(), "\n")
 }
 
@@ -165,6 +178,12 @@ func (m *model) body() []string {
 // would produce. The input is built with zero styles, so nothing in this row
 // can carry an escape byte.
 func (m *model) footer() string {
+	if m.view == viewRecap {
+		// The recap's footer carries the ladder alone: the log's counter
+		// describes a horizontal offset the recap does not have (D-04), and the
+		// recap's own state literals are its later levels' to land.
+		return footerZones(m.width, "", "", m.keys.hintLadder(), m.help)
+	}
 	left, state := m.counterZone(), m.stateZone()
 	if m.mode == modePrompt {
 		left, state = m.prompt.View(), ""

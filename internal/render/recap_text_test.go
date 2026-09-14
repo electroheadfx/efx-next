@@ -122,9 +122,9 @@ func TestRecapTextGlyphs(t *testing.T) {
 
 	got := renderRecap(t, m, Profile{Enabled: false})
 	for _, tc := range []struct{ glyph, num, name string }{
-		{glyphComplete, "01", "Complete"},
-		{glyphCurrent, "02", "Current"},
-		{glyphPending, "03", "Later"},
+		{GlyphComplete, "01", "Complete"},
+		{GlyphCurrent, "02", "Current"},
+		{GlyphPending, "03", "Later"},
 	} {
 		wantPrefix := "  " + tc.glyph + " " + tc.num + " " + tc.name
 		if !strings.Contains(got, wantPrefix) {
@@ -136,10 +136,10 @@ func TestRecapTextGlyphs(t *testing.T) {
 	// renderer asks the model, it does not re-run the rule over "incomplete".
 	m.Project.Current = nil
 	got = renderRecap(t, m, Profile{Enabled: false})
-	if strings.Contains(got, glyphCurrent) {
+	if strings.Contains(got, GlyphCurrent) {
 		t.Errorf("the current glyph appears with a nil Project.Current:\n%s", got)
 	}
-	if !strings.Contains(got, "  "+glyphPending+" 02 Current") {
+	if !strings.Contains(got, "  "+GlyphPending+" 02 Current") {
 		t.Errorf("phase 02 no longer renders as pending:\n%s", got)
 	}
 }
@@ -194,7 +194,7 @@ func TestRecapTextPositionCases(t *testing.T) {
 		if !strings.Contains(got, "\n  all phases complete\n") {
 			t.Errorf("no `all phases complete` line:\n%s", got)
 		}
-		if strings.Contains(got, glyphCurrent) {
+		if strings.Contains(got, GlyphCurrent) {
 			t.Errorf("a current glyph appears in an all-complete report:\n%s", got)
 		}
 		if !strings.Contains(got, "stopped at: Phase 02 complete") {
@@ -315,7 +315,7 @@ func TestRecapTextLongNameNeverTruncated(t *testing.T) {
 	m.RecomputeTotals()
 
 	got := renderRecap(t, m, Profile{Enabled: false})
-	want := "  " + glyphPending + " 01 " + longName + "  0 plans\n"
+	want := "  " + GlyphPending + " 01 " + longName + "  0 plans\n"
 	if !strings.Contains(got, want) {
 		t.Errorf("the long name is not printed whole on one line:\n%q", got)
 	}
@@ -345,7 +345,7 @@ func TestRecapTextColourEquivalence(t *testing.T) {
 	if strings.Contains(stripped, "\x1b") {
 		t.Errorf("an escape byte survived SGR stripping; only well-formed SGR may reach the terminal:\n%q", stripped)
 	}
-	for _, glyph := range []string{glyphComplete, glyphCurrent, glyphPending} {
+	for _, glyph := range []string{GlyphComplete, GlyphCurrent, GlyphPending} {
 		if !strings.Contains(plain, glyph) {
 			t.Errorf("glyph %q is missing from the monochrome render:\n%s", glyph, plain)
 		}
