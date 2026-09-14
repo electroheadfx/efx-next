@@ -49,10 +49,53 @@ func renderRecap(t *testing.T, m gsd.Model, p Profile) string {
 // mockup: the header, the three sections in order, every body line's exact
 // shape, the padded count column, and one newline per line with the final line
 // included.
+//
+// Two lines are 04-03's additions — the coverage line in the Position section
+// and the blocked-UAT line in the Attention section — inserted among the lines
+// the mockup already had. The whole-output expectation below has to name them
+// to keep comparing, which is why theirs is the one assertion in this file that
+// changed while every other line here kept its bytes:
+// TestRecapTextGrowsByInsertionOnly holds that property mechanically.
 func TestRecapTextSectionsAndOrder(t *testing.T) {
 	got := renderRecap(t, mockupModel(), Profile{Enabled: false})
 
 	want := strings.Join([]string{
+		"efx-next · milestone v2.0.5",
+		"",
+		"Position",
+		"  Phase 03 — GSD Parser (Headless)",
+		"  status: planning · stopped at: Phase 02 complete",
+		"  coverage 100% (11/11 plans)",
+		"",
+		"Phases",
+		"  ✓ 01 Headless Foundation    5/5 plans",
+		"  ✓ 02 Live Log View          6/6 plans",
+		"  ▸ 03 GSD Parser (Headless)  0 plans",
+		"  ○ 04 Recap Dashboard        0 plans",
+		"  ○ 05 Measured KPIs          0 plans",
+		"",
+		"Attention",
+		"  - blocker: Phase 5 command config location",
+		"  - verification: 0 gaps, 0 human checkpoints",
+		"  - blocked UAT: 0",
+		"  - parse problems: none",
+		"",
+	}, "\n")
+	if got != want {
+		t.Errorf("the report differs from the agreed shape:\n--- got ---\n%s--- want ---\n%s", got, want)
+	}
+}
+
+// TestRecapTextGrowsByInsertionOnly is T-04-13's mechanical assertion — the one
+// a whole-output expectation cannot make on its own, because admitting the new
+// lines forces it to be rewritten. The report rendered today must be the
+// spelling this package emitted before 04-03 with exactly two lines inserted:
+// removing those two from the rendered text must restore the frozen sequence
+// byte for byte, in order.
+func TestRecapTextGrowsByInsertionOnly(t *testing.T) {
+	// The pre-04-03 mockup report, line for line: the frozen shape every
+	// pre-existing assertion in this file was written against.
+	frozen := strings.Join([]string{
 		"efx-next · milestone v2.0.5",
 		"",
 		"Position",
@@ -72,9 +115,135 @@ func TestRecapTextSectionsAndOrder(t *testing.T) {
 		"  - parse problems: none",
 		"",
 	}, "\n")
-	if got != want {
-		t.Errorf("the report differs from the agreed shape:\n--- got ---\n%s--- want ---\n%s", got, want)
+
+	added := []string{
+		"  coverage 100% (11/11 plans)",
+		"  - blocked UAT: 0",
 	}
+	after := renderRecap(t, mockupModel(), Profile{Enabled: false})
+	kept := after
+	for _, line := range added {
+		if n := strings.Count(after, line+"\n"); n != 1 {
+			t.Errorf("the added line %q appears %d times, want exactly once", line, n)
+		}
+		kept = strings.Replace(kept, line+"\n", "", 1)
+	}
+	if kept != frozen {
+		t.Errorf("the report is not the frozen spelling with two lines inserted:\n--- without the additions ---\n%s--- frozen ---\n%s", kept, frozen)
+	}
+}
+
+// TestRecapTextCoverageLine is D-11's card-become-line: the derived percentage
+// leads, the fraction it came from follows, and the three cases that decide its
+// shape — the mockup's full coverage with nothing in dispute, a zero-plan
+// project publishing the by-construction 100% over (0/0 plans), and a project
+// whose sources disagree, where the derived figure still leads and no annotation
+// text appears anywhere in the mirror.
+func TestRecapTextCoverageLine(t *testing.T) {
+	t.Run("the derived figure leads the parenthetical", func(t *testing.T) {
+		m := mockupModel()
+		// The fixture's premise, stated rather than assumed: with no declared
+		// counters and no declared counts, there is no divergence to annotate.
+		if len(m.Divergences) != 0 {
+			t.Fatalf("the mockup carries a project divergence: %+v", m.Divergences)
+		}
+		for _, ph := range m.Phases {
+			if len(ph.Divergences) != 0 {
+				t.Fatalf("phase %s carries a divergence: %+v", ph.ID, ph.Divergences)
+			}
+		}
+
+		got := renderRecap(t, m, Profile{Enabled: false})
+		if want := "  coverage 100% (11/11 plans)\n"; !strings.Contains(got, want) {
+			t.Errorf("no coverage line %q:\n%s", want, got)
+		}
+		// An annotation appears only while the sources differ (D-09); this project
+		// has nothing to say, so the mirror says nothing.
+		for _, annotation := range []string{"(state: ", "(ROADMAP"} {
+			if strings.Contains(got, annotation) {
+				t.Errorf("annotation text %q appears with no divergence behind it:\n%s", annotation, got)
+			}
+		}
+	})
+
+	t.Run("a zero-plan project publishes the zero-plan figure", func(t *testing.T) {
+		// The model is settled the way Parse settles it before any presenter sees
+		// it: the zero-plan answer belongs to the coverage derivation, so the
+		// mirror divides nothing and prints the figure it was given.
+		var m gsd.Model
+		m.RecomputeTotals()
+
+		got := renderRecap(t, m, Profile{Enabled: false})
+		if want := "  coverage 100% (0/0 plans)\n"; !strings.Contains(got, want) {
+			t.Errorf("no zero-plan coverage line %q:\n%s", want, got)
+		}
+	})
+
+	t.Run("a diverging project publishes the derived figure, annotated nowhere", func(t *testing.T) {
+		agreeing := renderRecap(t, mockupModel(), Profile{Enabled: false})
+
+		m := mockupModel()
+		// STATE.md claims 4 of 5 phases complete over artifacts holding 2, and
+		// phase 04's ROADMAP row claims 2/2 over a phase with no plans at all:
+		// both levels of the rule are in dispute at once.
+		m.Phases[3].DeclaredPlans = 2
+		m.Phases[3].DeclaredComplete = 2
+		m.State.DeclaredProgress = gsd.DeclaredProgress{
+			TotalPhases:     gsd.DeclaredCounter{Present: true, Readable: true, Value: 5},
+			CompletedPhases: gsd.DeclaredCounter{Present: true, Readable: true, Value: 4},
+		}
+		m.RecomputeTotals()
+		if len(m.Divergences) == 0 || len(m.Phases[3].Divergences) == 0 {
+			t.Fatalf("the fixture carries no divergence to render against: %+v / %+v",
+				m.Divergences, m.Phases[3].Divergences)
+		}
+
+		got := renderRecap(t, m, Profile{Enabled: false})
+		if want := "  coverage 100% (11/11 plans)\n"; !strings.Contains(got, want) {
+			t.Errorf("the derived coverage figure is not the published one %q:\n%s", want, got)
+		}
+		// Phase 04's row still reads its artifact-derived counts, never the
+		// ROADMAP's 2/2 claim: the derived figure is THE number (D-09).
+		if want := "  ○ 04 Recap Dashboard        0 plans\n"; !strings.Contains(got, want) {
+			t.Errorf("the phase row does not read %q:\n%s", want, got)
+		}
+		// The annotation's home is the dashboard, not the mirror: on the headless
+		// surface a divergence lives in the envelope's divergences list, so the
+		// mirror's bytes are the same whichever way the sources read.
+		if got != agreeing {
+			t.Errorf("the diverging model changed the mirror's bytes:\n--- diverging ---\n%s--- agreeing ---\n%s", got, agreeing)
+		}
+	})
+}
+
+// TestRecapTextBlockedUATLine is KPI-03 on the headless surface: the blocked-UAT
+// figure prints beside the gaps and checkpoints figures in the fixed order, and
+// it prints at zero rather than disappearing — the same guarantee the problems
+// line's `none` carries.
+func TestRecapTextBlockedUATLine(t *testing.T) {
+	t.Run("the three figures print in their fixed order", func(t *testing.T) {
+		m := mockupModel()
+		m.Phases[0].Flags = gsd.Flags{BlockedUAT: 2}
+		m.RecomputeTotals()
+
+		got := renderRecap(t, m, Profile{Enabled: false})
+		want := "  - verification: 0 gaps, 0 human checkpoints\n" +
+			"  - blocked UAT: 2\n" +
+			"  - parse problems: none\n"
+		if !strings.Contains(got, want) {
+			t.Errorf("the Attention body does not read:\n%s--- in ---\n%s", want, got)
+		}
+	})
+
+	t.Run("a zero figure prints and the problems line keeps its none", func(t *testing.T) {
+		got := renderRecap(t, mockupModel(), Profile{Enabled: false})
+		if want := "  - blocked UAT: 0\n"; !strings.Contains(got, want) {
+			t.Errorf("the zero figure is omitted, want %q:\n%s", want, got)
+		}
+		if !strings.Contains(got, "  - parse problems: none\n") {
+			t.Errorf("the zero-problem statement is missing:\n%s", got)
+		}
+	})
 }
 
 // TestRecapTextHeaderForms is the two header shapes: a flat tree renders the

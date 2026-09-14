@@ -54,7 +54,7 @@ func WriteRecapText(w io.Writer, m gsd.Model, p Profile) error {
 	// One width for the whole Phases section, so the counts form a column.
 	countColumn := RecapCountColumn(m)
 
-	lines := make([]string, 0, len(m.Phases)+len(m.State.Blockers)+9)
+	lines := make([]string, 0, len(m.Phases)+len(m.State.Blockers)+13)
 	lines = append(lines, Style(recapHeader(m), SGRBoldYellow, p.Enabled))
 	lines = append(lines, "")
 	lines = append(lines, Style(RecapHeadingPosition, SGRBoldYellow, p.Enabled))
@@ -71,30 +71,36 @@ func WriteRecapText(w io.Writer, m gsd.Model, p Profile) error {
 	return writeRecapLines(w, lines)
 }
 
-// RecapPositionLines is the Position section's body: the derived position line
-// followed by STATE.md's own status line, each indented one level. It is
-// exported because the dashboard's recap root renders the same Position body
-// the mirror writes (D-10); a caller that also shows the derived progress
-// figures appends them itself, so no figure here is ever substituted.
+// RecapPositionLines is the Position section's body: the derived position line,
+// STATE.md's own status line and the plan-coverage line, each indented one
+// level. It is exported because the dashboard's recap root renders the same
+// Position body the mirror writes (D-10); a caller that also shows the derived
+// progress figures appends them itself, so no figure here is ever substituted.
 func RecapPositionLines(m gsd.Model) []string {
 	return []string{
 		RecapIndent + RecapPositionLine(m),
 		RecapIndent + RecapStatusLine(m),
+		RecapIndent + RecapCoverageLine(m),
 	}
 }
 
 // RecapAttentionLines is the Attention section's body: one line per blocker in
-// model order, then the verification line and the parse-problems line — the
-// last one always rendered, `none` included, so the section can never be
-// mistaken for an absent one (D-11). Exported for the same reason as the
-// Position lines: one body, two surfaces.
+// model order, then the verification line, the blocked-UAT line and the
+// parse-problems line — the last one always rendered, `none` included, so the
+// section can never be mistaken for an absent one (D-11). Exported for the same
+// reason as the Position lines: one body, two surfaces.
+//
+// The three KPI-03 figures render in their fixed order — verification failures,
+// human checkpoints, blocked UAT — and a zero figure is printed rather than
+// omitted, so the section's shape is the same on every refresh.
 func RecapAttentionLines(m gsd.Model) []string {
-	lines := make([]string, 0, len(m.State.Blockers)+2)
+	lines := make([]string, 0, len(m.State.Blockers)+3)
 	for _, blocker := range m.State.Blockers {
 		lines = append(lines, RecapIndent+"- blocker: "+blocker)
 	}
 	lines = append(lines, fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints",
 		RecapIndent, m.Totals.Flags.VerificationFailures, m.Totals.Flags.HumanCheckpoints))
+	lines = append(lines, fmt.Sprintf("%s- blocked UAT: %d", RecapIndent, m.Totals.Flags.BlockedUAT))
 	lines = append(lines, RecapIndent+"- parse problems: "+recapProblemsLine(m))
 	return lines
 }
@@ -151,6 +157,18 @@ func RecapPositionLine(m gsd.Model) string {
 		return "all phases complete"
 	}
 	return "Phase " + m.Project.Current.Num + " — " + m.Project.Current.Name
+}
+
+// RecapCoverageLine is the Position section's plan-coverage line: D-11's card
+// become a line — the derived percentage leading, the summaries-over-plans
+// fraction it came from behind it in parentheses, so a reader scanning the left
+// edge meets the figure first. Both numbers arrive on the model's Coverage,
+// settled once by RecomputeTotals; this function divides nothing (D-12), and a
+// project with no plans publishes the zero-plan figure of 100% over `(0/0
+// plans)` rather than vanishing.
+func RecapCoverageLine(m gsd.Model) string {
+	c := m.Totals.Coverage
+	return fmt.Sprintf("coverage %d%% (%d/%d plans)", c.Percent, c.Summaries, c.Plans)
 }
 
 // RecapStatusLine is the Position section's status line: STATE.md's own status
