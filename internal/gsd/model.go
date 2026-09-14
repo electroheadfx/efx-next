@@ -68,6 +68,16 @@ type Phase struct {
 	// point of the recap is that a claim and a derivation can disagree.
 	DeclaredPlans    int
 	DeclaredComplete int
+	// Complete is the derived completion fact: at least one plan file was
+	// recognised and every one of them has a countable summary (#2349). A phase
+	// with no plan files is never vacuously complete.
+	Complete bool
+	// Unsummarized and OrphanSummaries are the two halves of a pairing that did
+	// not join: plan files with no summary of their stem, and summaries with no
+	// plan. Both are pre-execution or stray-artifact state, never damage, and
+	// both carry the inventory spelling of the file they name.
+	Unsummarized    []string
+	OrphanSummaries []string
 	// Detail-section display data, read verbatim from a `### Phase N:` section.
 	// Empty strings mean the section or the line is absent — again state, not
 	// damage.
@@ -77,22 +87,125 @@ type Phase struct {
 	RequirementsList []string
 }
 
-// Plan is one plan artifact. The declaration here is deliberately thin — the
-// id, the wave, the autonomous flag and the artifact filename — and this line
-// is the authoritative declaration of the element-type name: 03-02 adds fields
-// to this struct in place and 03-05 consumes []Plan unchanged. No plan may
-// introduce a second element type, and none may spell Phase.Plans any other
-// way.
+// Plan is one plan artifact, decoded from its frontmatter and joined to the
+// summary it pairs with. This line is the authoritative declaration of the
+// element-type name: 03-02 adds fields to this struct in place and 03-05
+// consumes []Plan unchanged. No plan may introduce a second element type, and
+// none may spell Phase.Plans any other way.
 type Plan struct {
-	// ID is the plan's own identifier ("01-01").
+	// ID is the plan's own identifier ("01-01"), the filename stem.
 	ID string
-	// File is the plan artifact's base filename.
+	// File is the plan artifact's inventory spelling: its base filename, or
+	// `plans/<name>` when it was read from the phase's nested directory.
 	File string
 	// Wave is a pointer so "absent in the source" stays distinguishable from
 	// "present and zero".
 	Wave *int
 	// Autonomous is a pointer for the same reason: absent is not false.
 	Autonomous *bool
+	// DependsOn and Requirements are the frontmatter's declared graph edges and
+	// requirement ids, always present (possibly empty).
+	DependsOn    []string
+	Requirements []string
+	// Type is the frontmatter's `type` scalar, empty when absent.
+	Type string
+	// GapClosure is the `gap_closure` flag; absent reads false.
+	GapClosure bool
+	// Status is the plan's derived state — complete, planned, superseded or
+	// halted — resolved against the summary it pairs with.
+	Status string
+	// MustHaves is the plan's declared must-have set, decoded from both
+	// frontmatter shapes.
+	MustHaves MustHaves
+	// Summary is the summary this plan pairs with by canonical stem, nil when
+	// no summary file of that stem exists anywhere in the phase.
+	Summary *Summary
+}
+
+// MustHaves is a plan's declared must-have set. Every list is always non-nil;
+// the frontmatter may simply declare none.
+type MustHaves struct {
+	Truths       []string
+	Artifacts    []MustHaveItem
+	KeyLinks     []MustHaveItem
+	Prohibitions []string
+}
+
+// MustHaveItem is one artifact or key-link entry. The producer's maps carry
+// different keys per list, so the fields are a union: Path and Provides are the
+// common spelling (`path` for artifacts, `provides` for key links; a string
+// item keeps its text in Path), From/To/Via are the key-link's endpoints, and
+// Raw preserves any key this model does not name so no declaration is lost.
+type MustHaveItem struct {
+	Path     string
+	Provides string
+	From     string
+	To       string
+	Via      string
+	Raw      string
+}
+
+// Summary is one SUMMARY artifact, decoded from its frontmatter at the full V9
+// shape: a summary is decoded once, at its richest, and never re-narrowed.
+type Summary struct {
+	// ID is the summary's own identifier (its filename stem).
+	ID string
+	// File is the summary artifact's inventory spelling, `plans/`-prefixed when
+	// nested.
+	File string
+	// Status is the frontmatter's own `status` scalar, sanitized.
+	Status string
+	// StatusClass is the classification derived from Status (03-03 fills it);
+	// empty means unclassified.
+	StatusClass string
+	// Coverage is the plan-coverage list: what the summary claims it covered,
+	// with its per-item verification and human-judgment records.
+	Coverage []SummaryCoverage
+	// Actuals is the measured cost the summary reports, kept as raw strings.
+	Actuals SummaryActuals
+	// KeyFiles are the files the summary says it created and modified.
+	KeyFiles SummaryKeyFiles
+	// RequirementsCompleted lists the requirement ids the summary closed.
+	RequirementsCompleted []string
+	// Unread records that the summary's frontmatter could not be decoded: the
+	// file keeps its identity and pairing, but every field above is unavailable
+	// and the model says so rather than publishing an empty decode as truth.
+	Unread bool
+}
+
+// SummaryCoverage is one coverage entry.
+type SummaryCoverage struct {
+	ID          string
+	Description string
+	Requirement string
+	// Verification is the entry's verification records; empty means the entry
+	// declares none.
+	Verification []SummaryVerification
+	// HumanJudgment is a pointer so "absent" stays distinguishable from "false".
+	HumanJudgment *bool
+	Rationale     string
+}
+
+// SummaryVerification is one verification record inside a coverage entry.
+type SummaryVerification struct {
+	Kind   string
+	Ref    string
+	Status string
+}
+
+// SummaryActuals is the summary's actuals block. Like RawProgress the values
+// are kept as raw strings: they are numbers in the artifact and identifiers of
+// nothing.
+type SummaryActuals struct {
+	Tokens  string
+	Tasks   string
+	Commits string
+}
+
+// SummaryKeyFiles is the summary's key-files block.
+type SummaryKeyFiles struct {
+	Created  []string
+	Modified []string
 }
 
 // State is the D-03 extract of STATE.md: the frontmatter's identity and status

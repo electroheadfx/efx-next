@@ -124,7 +124,7 @@ func (scan *treeScan) readPhaseRoot(dir, milestone string) {
 		if !underDir(dir, phaseDir) {
 			continue
 		}
-		scan.Phases = append(scan.Phases, scan.phaseFromDir(phaseDir, name, milestone))
+		scan.Phases = append(scan.Phases, scan.phaseFromDir(phaseDir, milestone))
 	}
 }
 
@@ -216,63 +216,15 @@ func readMilestoneRoadmaps(root string) milestoneRead {
 	return out
 }
 
-// phaseFromDir builds the directory-sourced half of a phase entry: identity
-// from the directory name, and the shallow plan/summary counts this plan owns.
-// 03-02 replaces the counts with the plan-scan predicate port and deepens the
-// []Plan element in place.
-func (scan *treeScan) phaseFromDir(phaseDir, dirName, milestone string) Phase {
-	phase := Phase{
-		Dir:       log.Sanitize(dirName),
-		Milestone: log.Sanitize(milestone),
-		Plans:     make([]Plan, 0),
-	}
-
-	// Identity: the directory name's leading token, spelled as the directory
-	// spells it. An unrecognisable directory name is not damage — it is
-	// inventoried under its own name so it lands somewhere stable in the sort
-	// rather than vanishing from the inventory.
-	token, slug := splitPhaseDirName(dirName)
-	phase.Num = log.Sanitize(token)
-	phase.ID = canonicalPhaseKey(token)
-	phase.Slug = log.Sanitize(slug)
-
-	entries, err := os.ReadDir(phaseDir)
-	if err != nil {
-		rel := scan.rel(phaseDir)
-		scan.Problems = append(scan.Problems, newProblem(
-			rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err))
-		return phase
-	}
-	// Shallow file discovery: names carrying the directory's own token prefix.
-	prefix := token + "-"
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == "." || name == ".." || !strings.HasPrefix(name, prefix) {
-			continue
-		}
-		if !strings.HasSuffix(name, "-PLAN.md") && !strings.HasSuffix(name, "-SUMMARY.md") {
-			continue
-		}
-		path := filepath.Join(phaseDir, name)
-		if !underDir(phaseDir, path) {
-			continue
-		}
-		if !isRegularFile(path) {
-			rel := scan.rel(path)
-			scan.Problems = append(scan.Problems, newProblem(
-				rel, KindUnreadable, SeverityHigh, "%s is not a regular file; skipped", rel))
-			continue
-		}
-		if strings.HasSuffix(name, "-PLAN.md") {
-			phase.Plans = append(phase.Plans, Plan{
-				ID:   log.Sanitize(strings.TrimSuffix(name, "-PLAN.md")),
-				File: log.Sanitize(name),
-			})
-		} else {
-			phase.SummaryCount++
-		}
-	}
-	phase.PlanCount = len(phase.Plans)
+// phaseFromDir builds the directory-sourced half of a phase entry: the phase's
+// identity and its full plan/summary inventory, decoded by the predicate and
+// pairing port in phase.go. Milestone is filled here because the walk owns
+// which milestone a phase directory belongs to; everything else comes from
+// decodePhaseDir.
+func (scan *treeScan) phaseFromDir(phaseDir, milestone string) Phase {
+	phase, problems := decodePhaseDir(phaseDir)
+	phase.Milestone = log.Sanitize(milestone)
+	scan.Problems = append(scan.Problems, problems...)
 	return phase
 }
 

@@ -104,6 +104,24 @@ func TestParseCurrentFixture(t *testing.T) {
 	if len(first.SuccessCriteria) != 2 {
 		t.Errorf("phase 1 SuccessCriteria = %v, want the two numbered items", first.SuccessCriteria)
 	}
+
+	// The second directory proves real-tree pairing: the committed phase-2 pair
+	// is recognised and counted, and the plan carries its summary.
+	if len(m.Phases) != 2 {
+		t.Fatalf("len(Phases) = %d, want 2", len(m.Phases))
+	}
+	second := m.Phases[1]
+	if second.ID != "2" || second.Num != "02" || second.Slug != "live-log-view" {
+		t.Errorf("phase 2 identity = (%q, %q, %q), want (2, 02, live-log-view)",
+			second.ID, second.Num, second.Slug)
+	}
+	if second.PlanCount != 1 || second.SummaryCount != 1 || !second.Complete {
+		t.Errorf("phase 2 = %d plans / %d summaries / Complete %v, want 1 / 1 / true",
+			second.PlanCount, second.SummaryCount, second.Complete)
+	}
+	if len(second.Plans) != 1 || second.Plans[0].Summary == nil {
+		t.Errorf("phase 2 plans = %+v, want the one plan paired with its summary", second.Plans)
+	}
 }
 
 // TestParseMilestoneGroupedFixture is the layout-B end to end: the root file's

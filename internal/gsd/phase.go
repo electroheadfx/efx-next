@@ -1,0 +1,597 @@
+// This file is the per-phase decode: the plan and summary filename predicates
+// ported from gsd-core's `plan-scan.cjs`, the canonical-stem pairing that joins
+// the two filename conventions, and the derived facts a phase publishes — its
+// plans' statuses, its counts and its completion.
+//
+// The predicates are ports, not invented heuristics (Pitfall 7): each one names
+// the upstream rule it reproduces, because the producer's readers are the
+// authority on what counts as a plan and what a count means.
+package gsd
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/lmarques/efx-next/internal/log"
+)
+
+// The three derived plan statuses and the four derived phase statuses. They are
+// computed here and rendered by Phase 4 — a presenter that re-derived one would
+// be the D-01 violation.
+const (
+	statusSuperseded = "superseded"
+	statusBlocked    = "blocked"
+	statusHalted     = "halted"
+
+	planStatusComplete = "complete"
+	planStatusPlanned  = "planned"
+
+	phaseStatusComplete   = "complete"
+	phaseStatusInProgress = "in-progress"
+	phaseStatusPlanned    = "planned"
+	phaseStatusEmpty      = "empty"
+)
+
+// frontmatterProbeCap bounds the probe that distinguishes "no frontmatter" from
+// "a fence that never closed". It only ever needs one line.
+const frontmatterProbeCap = 4 * 1024
+
+var (
+	// planOutlineRe, planPreBounceRe and planReviewRe are the producer's three
+	// excluded derivative names. They are consulted before any other predicate,
+	// so an outline can never be promoted to a plan by also matching the
+	// delimited fallback.
+	planOutlineRe   = regexp.MustCompile(`(?i)-OUTLINE\.md$`)
+	planPreBounceRe = regexp.MustCompile(`(?i)\.pre-bounce\.md$`)
+	planReviewRe    = regexp.MustCompile(`(?i)-PLAN-REVIEW\.md$`)
+	// planDelimitedRe is the producer's loose fallback: the PLAN token must be
+	// delimited — at the start of the name or after a hyphen — and followed
+	// only by an optional `-<digits>…` suffix, which keeps the legacy slug form
+	// `3-PLAN-01-setup.md` while excluding a name where PLAN is merely embedded
+	// in a larger word (REPLAN, PLANNING) (plan-scan.cjs #3741).
+	planDelimitedRe = regexp.MustCompile(`(?i)(^|-)PLAN(-\d+.*)?\.md$`)
+	// summaryNumberedRe is the producer's nested summary spelling, where the
+	// ordinal follows the marker (`SUMMARY-01-…`, `<x>-SUMMARY-01-…`).
+	summaryNumberedRe = regexp.MustCompile(`(?i)^SUMMARY-\d+.*\.md$|-SUMMARY-\d+.*\.md$`)
+)
+
+// excludedPlanName reports whether a name is one of the three derivative
+// filenames the producer refuses outright (plan-scan.cjs #25-27).
+func excludedPlanName(name string) bool {
+	return planOutlineRe.MatchString(name) ||
+		planPreBounceRe.MatchString(name) ||
+		planReviewRe.MatchString(name)
+}
+
+// isScopedName reports whether name is the phase's own `<prefix>-<nn>-<marker>.md`
+// form: the phase's token, an all-digit ordinal, then the marker.
+func isScopedName(name, prefix, marker string) bool {
+	suffix := "-" + marker + ".md"
+	if len(name) < len(prefix)+1+len(suffix) {
+		return false
+	}
+	if !strings.HasPrefix(name, prefix+"-") || !strings.HasSuffix(name, suffix) {
+		return false
+	}
+	ordinal := name[len(prefix)+1 : len(name)-len(suffix)]
+	if ordinal == "" {
+		return false
+	}
+	for i := 0; i < len(ordinal); i++ {
+		if ordinal[i] < '0' || ordinal[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isCanonicalPlanFile reports whether a name is one of a phase's plan files:
+// the phase-scoped `<prefix>-<nn>-PLAN.md` form the canonical writer emits, or
+// the delimited fallback, so a bare `PLAN.md` and a `PLAN-01-something.md` are
+// both recognised when the prefix form does not match.
+//
+// The producer splits this union across `isRootPlanFile`, `isNestedPlanFile`
+// and `isCanonicalPlanFile`; the port keeps one name match, scoped to the
+// phase's own token, because the caller — not the predicate — owns the
+// root/`plans/` split (both directories write the identical basename).
+func isCanonicalPlanFile(name, prefix string) bool {
+	if excludedPlanName(name) {
+		return false
+	}
+	if isScopedName(name, prefix, "PLAN") {
+		return true
+	}
+	// A summary is never a plan: the legacy `<n>-PLAN-<nn>-SUMMARY.md` carries
+	// the PLAN token and would otherwise be counted twice (plan-scan.cjs #500).
+	if isRootSummaryFile(name, prefix) || isNestedSummaryFile(name, prefix) {
+		return false
+	}
+	return planDelimitedRe.MatchString(name)
+}
+
+// isRootPlanFile reports whether a root-level entry name is one of the phase's
+// plan files.
+func isRootPlanFile(name, prefix string) bool { return isCanonicalPlanFile(name, prefix) }
+
+// isNestedPlanFile is the same name match for an entry read from the phase's
+// `plans/` subdirectory: the nested convention writes the identical
+// `<prefix>-<nn>-PLAN.md` basename inside it.
+func isNestedPlanFile(name, prefix string) bool { return isCanonicalPlanFile(name, prefix) }
+
+// isRootSummaryFile reports whether a root-level entry name is a summary file.
+//
+// A summary is never counted on its own — it is matched to a plan by stem — so
+// the producer's summary reader is looser than its plan reader, and this port
+// keeps it that way: the phase-scoped form, any other `-SUMMARY.md` name, and a
+// bare `SUMMARY.md` all count. A name only the loose match recognises can at
+// worst become an orphan, never a false completion.
+func isRootSummaryFile(name, prefix string) bool {
+	if isScopedName(name, prefix, "SUMMARY") {
+		return true
+	}
+	return strings.HasSuffix(name, "-SUMMARY.md") || strings.EqualFold(name, "SUMMARY.md")
+}
+
+// isNestedSummaryFile is the summary match for an entry read from `plans/`,
+// plus the producer's numbered nested spellings, where the ordinal follows the
+// marker rather than the phase token.
+func isNestedSummaryFile(name, prefix string) bool {
+	return isRootSummaryFile(name, prefix) || summaryNumberedRe.MatchString(name)
+}
+
+// planStem is the canonical stem a plan file pairs by: the name with its
+// trailing `-PLAN.md` removed, or with the delimited `PLAN…` tail removed.
+//
+// Stem equality reproduces the producer's marker swap: `01-01-PLAN.md` pairs
+// with `01-01-SUMMARY.md`, and `3-PLAN-01-setup.md` pairs with `3-SUMMARY.md`,
+// because both sides of each pair reduce to the same stem.
+func planStem(name string) string {
+	if strings.HasSuffix(name, "-PLAN.md") {
+		return name[:len(name)-len("-PLAN.md")]
+	}
+	if m := planDelimitedRe.FindStringIndex(name); m != nil {
+		return strings.TrimSuffix(name[:m[0]], "-")
+	}
+	return strings.TrimSuffix(name, filepath.Ext(name))
+}
+
+// summaryStem is the canonical stem a summary file pairs by: the name with its
+// trailing `-SUMMARY.md` (or its numbered nested tail) removed.
+func summaryStem(name string) string {
+	if strings.HasSuffix(name, "-SUMMARY.md") {
+		return name[:len(name)-len("-SUMMARY.md")]
+	}
+	if strings.EqualFold(name, "SUMMARY.md") {
+		return ""
+	}
+	if m := summaryNumberedRe.FindStringIndex(name); m != nil {
+		return strings.TrimSuffix(name[:m[0]], "-")
+	}
+	return strings.TrimSuffix(name, filepath.Ext(name))
+}
+
+// entryBase strips the `plans/` directory component from an inventory spelling,
+// so a stem is always computed over the basename.
+func entryBase(entry string) string {
+	if i := strings.LastIndexByte(entry, '/'); i >= 0 {
+		return entry[i+1:]
+	}
+	return entry
+}
+
+// phaseEntry is one recognised artifact in a phase directory: entry is the
+// inventory spelling the model carries — the basename, `plans/`-prefixed when
+// the file was read from the nested directory, exactly as the producer spells
+// its own entries — and path is where to read it.
+type phaseEntry struct {
+	entry string
+	path  string
+}
+
+// decodePhaseDir inventories one phase directory: its identity from the
+// directory name, its plan and summary files through the predicates above, and
+// the pairing, counts and completion the producer's `scanPhasePlans` derives.
+//
+// Milestone is deliberately not set here: the walk knows which milestone a
+// phase directory belongs to and fills it after this call.
+func decodePhaseDir(dir string) (Phase, []Problem) {
+	problems := make([]Problem, 0)
+	name := filepath.Base(dir)
+	token, slug := splitPhaseDirName(name)
+	phase := Phase{
+		Dir:              log.Sanitize(name),
+		Num:              log.Sanitize(token),
+		ID:               canonicalPhaseKey(token),
+		Slug:             log.Sanitize(slug),
+		Plans:            make([]Plan, 0),
+		Unsummarized:     make([]string, 0),
+		OrphanSummaries:  make([]string, 0),
+		SuccessCriteria:  []string{},
+		RequirementsList: []string{},
+	}
+	if _, ok := ParsePhaseToken(token); !ok {
+		// An unrecognisable directory name is not damage: the whole name keys
+		// the phase and serves as its slug, so it stays in the inventory and
+		// sorts last rather than vanishing from it.
+		phase.ID = canonicalPhaseKey(name)
+		phase.Num = log.Sanitize(name)
+		phase.Slug = log.Sanitize(name)
+		token = name
+	}
+
+	plans, summaries, probs := readPhaseEntries(dir, token, "")
+	problems = append(problems, probs...)
+
+	// The nested convention is one level deep by construction (T-03-09): a
+	// `plans/` subdirectory, read directly, never a recursive walk.
+	nested := filepath.Join(dir, "plans")
+	switch info, err := os.Lstat(nested); {
+	case err == nil && info.IsDir():
+		nestedPlans, nestedSummaries, nprobs := readPhaseEntries(nested, token, "plans/")
+		plans = append(plans, nestedPlans...)
+		summaries = append(summaries, nestedSummaries...)
+		problems = append(problems, nprobs...)
+	case err == nil:
+		// A `plans` entry that is not a directory is ignored, like any other
+		// non-matching name.
+	case !errors.Is(err, os.ErrNotExist):
+		rel := planningRel(nested)
+		problems = append(problems, newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err))
+	}
+
+	// #2349: a plan whose frontmatter declares `status: superseded` was
+	// deliberately reassigned or never executed, so it can never gain a
+	// summary. It leaves the plan list entirely — it inflates neither the
+	// numerator nor the denominator — and a plan without the marker is counted
+	// exactly as before.
+	allPlanFiles := len(plans)
+	for _, e := range plans {
+		plan, probs := decodePlanFile(e.path, e.entry)
+		problems = append(problems, probs...)
+		if isSupersededStatus(plan.Status) {
+			continue
+		}
+		phase.Plans = append(phase.Plans, plan)
+	}
+
+	decoded := make([]Summary, 0, len(summaries))
+	for _, e := range summaries {
+		summary, probs := decodeSummaryFile(e.path, e.entry)
+		problems = append(problems, probs...)
+		decoded = append(decoded, summary)
+	}
+	phase.pairSummaries(decoded)
+
+	for i := range phase.Plans {
+		phase.Plans[i].Status = derivePlanStatus(phase.Plans[i].Status, phase.Plans[i].Summary)
+	}
+	phase.PlanCount = len(phase.Plans)
+	// The completion gate is the pre-exclusion file count, not the post-
+	// exclusion plan count: a phase whose plans were ALL superseded has no
+	// remaining work and must read complete (0 >= 0) rather than being pinned
+	// below 100% forever, while a phase with no plan files at all stays
+	// incomplete by construction, never vacuously complete (#2349).
+	phase.Complete = allPlanFiles > 0 && phase.SummaryCount >= phase.PlanCount
+	phase.Status = derivePhaseStatus(phase.Plans, "")
+	return phase, problems
+}
+
+// readPhaseEntries reads one phase-directory level — the phase directory
+// itself, or its `plans/` subdirectory — and returns the plan and summary
+// entries the predicates recognise. entryPrefix is "" for the root level and
+// "plans/" for the nested one.
+//
+// The read is one level deep by construction (T-03-09): os.ReadDir on the one
+// directory, never a recursive walk, and the regular-file check still gates
+// every candidate before it can be opened.
+func readPhaseEntries(dir, token, entryPrefix string) (plans, summaries []phaseEntry, problems []Problem) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		rel := planningRel(dir)
+		return nil, nil, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
+	}
+	plans = make([]phaseEntry, 0)
+	summaries = make([]phaseEntry, 0)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "." || name == ".." || entry.IsDir() {
+			// A symlinked entry is not a directory here either: ReadDir reports
+			// the link's own type, so the walk never follows one.
+			continue
+		}
+		isPlan, isSummary := isRootPlanFile(name, token), isRootSummaryFile(name, token)
+		if entryPrefix != "" {
+			isPlan, isSummary = isNestedPlanFile(name, token), isNestedSummaryFile(name, token)
+		}
+		if !isPlan && !isSummary {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if !underDir(dir, path) {
+			continue
+		}
+		if !isRegularFile(path) {
+			rel := planningRel(path)
+			problems = append(problems, newProblem(
+				rel, KindUnreadable, SeverityHigh, "%s is not a regular file; skipped", rel))
+			continue
+		}
+		entry := phaseEntry{entry: entryPrefix + name, path: path}
+		if isPlan {
+			plans = append(plans, entry)
+			continue
+		}
+		summaries = append(summaries, entry)
+	}
+	return plans, summaries, problems
+}
+
+// pairSummaries attaches each plan's summary by canonical stem, records the
+// plans with no summary and the summaries with no plan, and derives
+// SummaryCount.
+//
+// A plan is counted as summarized only when its stem has a countable partner,
+// which is the producer's rule (#1988): a stray summary — a quick-task or
+// cleanup artifact — must never flip a phase to complete while plans are still
+// unsummarized. Pairing and counting are separate decisions, so a plan whose
+// only summary is `blocked` still pairs with it (a nil Summary is exactly and
+// only "no summary file anywhere") while counting as unsummarized.
+func (p *Phase) pairSummaries(summaries []Summary) {
+	byStem := make(map[string][]*Summary, len(summaries))
+	for i := range summaries {
+		stem := summaryStem(entryBase(summaries[i].File))
+		byStem[stem] = append(byStem[stem], &summaries[i])
+	}
+
+	claimed := make(map[*Summary]bool, len(summaries))
+	matched := 0
+	for i := range p.Plans {
+		stem := planStem(entryBase(p.Plans[i].File))
+		candidates := byStem[stem]
+		if len(candidates) == 0 {
+			// A plan without a summary is pre-execution state, not damage.
+			p.Unsummarized = append(p.Unsummarized, p.Plans[i].File)
+			continue
+		}
+		p.Plans[i].Summary = candidates[0]
+		countable := false
+		for _, c := range candidates {
+			claimed[c] = true
+			if isCountableSummary(c.Status) {
+				countable = true
+			}
+		}
+		if countable {
+			matched++
+		}
+	}
+	for i := range summaries {
+		if !claimed[&summaries[i]] {
+			// A summary without a plan is a quick-task or cleanup artifact,
+			// not damage.
+			p.OrphanSummaries = append(p.OrphanSummaries, summaries[i].File)
+		}
+	}
+	p.SummaryCount = matched
+}
+
+// isCountableSummary reports whether a summary takes part in the completion
+// count. Everything does except a `blocked` failure record, which is not a
+// completion record (#3345); `halted`, `complete` and an absent status are all
+// counted, because a designed stop still writes a completion record (#2830)
+// and a summary with no status key keeps its pre-#3345 meaning.
+func isCountableSummary(status string) bool {
+	return !isBlockedStatus(status)
+}
+
+// isSupersededStatus ports the producer's superseded marker comparison:
+// case-insensitive and trimmed.
+func isSupersededStatus(status string) bool { return normalizedStatus(status) == statusSuperseded }
+
+// isBlockedStatus ports `isSummaryFileBlocked`: case-insensitive, trimmed, and
+// tolerant of an unquoted trailing YAML comment.
+func isBlockedStatus(status string) bool { return normalizedStatus(status) == statusBlocked }
+
+// isHaltedStatus ports `isHaltedStatus`: the same normalisation as blocked.
+func isHaltedStatus(status string) bool { return normalizedStatus(status) == statusHalted }
+
+// normalizedStatus lower-cases a decoded status scalar, drops a trailing
+// unquoted YAML comment (`status: blocked # waiting on 02-03`) and trims.
+func normalizedStatus(status string) string {
+	if i := strings.Index(status, " #"); i >= 0 {
+		status = status[:i]
+	}
+	return strings.ToLower(strings.TrimSpace(status))
+}
+
+// derivePlanStatus resolves one plan's status from its own frontmatter marker
+// and the summary it pairs with: `superseded` when the plan carries that
+// marker, `halted` when its summary says so, `complete` when a countable
+// summary is attached, and `planned` otherwise.
+//
+// It is called from exactly one place — decodePhaseDir — so the status a
+// consumer renders and the count a phase derives can never come from two
+// different decodes.
+func derivePlanStatus(planStatus string, summary *Summary) string {
+	if isSupersededStatus(planStatus) {
+		return statusSuperseded
+	}
+	if summary == nil {
+		return planStatusPlanned
+	}
+	if isHaltedStatus(summary.Status) {
+		return statusHalted
+	}
+	if isCountableSummary(summary.Status) {
+		return planStatusComplete
+	}
+	return planStatusPlanned
+}
+
+// derivePhaseStatus resolves a phase's status from its plan list: `complete`
+// when every plan is complete and at least one exists, `in-progress` when at
+// least one is complete, `planned` when plans exist and none is complete, and
+// `empty` when the directory holds no plan files.
+//
+// verificationStatus is the second half of the answer. It is filled by 03-03,
+// whose verification reader passes the phase's decoded verification status in,
+// because completion and verification are two facts, not one: the call site
+// passes the empty string until that reader exists.
+func derivePhaseStatus(plans []Plan, verificationStatus string) string {
+	if len(plans) == 0 {
+		return phaseStatusEmpty
+	}
+	complete := 0
+	for i := range plans {
+		if plans[i].Status == planStatusComplete {
+			complete++
+		}
+	}
+	switch {
+	case complete == len(plans):
+		return phaseStatusComplete
+	case complete > 0:
+		return phaseStatusInProgress
+	default:
+		return phaseStatusPlanned
+	}
+}
+
+// decodePlanFile decodes one plan artifact into the model's plan element.
+//
+// It never returns an error: its second return value is the problem list, and a
+// decode failure costs the plan its fields, never its identity or its place in
+// the phase — RECAP-04's "never blank the output" held at artifact granularity.
+func decodePlanFile(path, entry string) (Plan, []Problem) {
+	plan := Plan{
+		ID:           log.Sanitize(planStem(entryBase(entry))),
+		File:         log.Sanitize(entry),
+		DependsOn:    []string{},
+		Requirements: []string{},
+		MustHaves: MustHaves{
+			Truths:       []string{},
+			Artifacts:    []MustHaveItem{},
+			KeyLinks:     []MustHaveItem{},
+			Prohibitions: []string{},
+		},
+	}
+
+	raw, unclosed, err := artifactFrontmatter(path)
+	switch {
+	case err != nil:
+		rel := planningRel(path)
+		return plan, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
+	case unclosed:
+		return plan, []Problem{malformedFrontmatterProblem(path)}
+	case raw == nil:
+		// An artifact with no frontmatter at all is a state, not damage.
+		return plan, nil
+	}
+	fields, err := decodeFrontmatter(raw)
+	if err != nil {
+		return plan, []Problem{malformedFrontmatterProblem(path)}
+	}
+	plan.Status = log.Sanitize(scalarString(fields["status"]))
+	return plan, nil
+}
+
+// decodeSummaryFile decodes one SUMMARY artifact.
+//
+// Like decodePlanFile it never returns an error: a summary whose frontmatter
+// will not decode costs the summary its fields and is marked Unread, and it
+// keeps its identity and its pairing regardless.
+func decodeSummaryFile(path, entry string) (Summary, []Problem) {
+	summary := Summary{
+		ID:                    log.Sanitize(summaryStem(entryBase(entry))),
+		File:                  log.Sanitize(entry),
+		Coverage:              []SummaryCoverage{},
+		KeyFiles:              SummaryKeyFiles{Created: []string{}, Modified: []string{}},
+		RequirementsCompleted: []string{},
+	}
+
+	raw, unclosed, err := artifactFrontmatter(path)
+	switch {
+	case err != nil:
+		rel := planningRel(path)
+		return summary, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
+	case unclosed:
+		summary.Unread = true
+		return summary, []Problem{malformedFrontmatterProblem(path)}
+	case raw == nil:
+		return summary, nil
+	}
+	fields, err := decodeFrontmatter(raw)
+	if err != nil {
+		summary.Unread = true
+		return summary, []Problem{malformedFrontmatterProblem(path)}
+	}
+	summary.Status = log.Sanitize(scalarString(fields["status"]))
+	return summary, nil
+}
+
+// malformedFrontmatterProblem is the exactly-one problem a frontmatter that
+// opens but does not decode produces, at high severity, naming the file. The
+// message is fixed rather than the YAML error's: a decoder error can quote the
+// offending line, and artifact text belongs in fields, sanitized, not in a
+// diagnostic string.
+func malformedFrontmatterProblem(path string) Problem {
+	rel := planningRel(path)
+	return newProblem(rel, KindMalformedFrontmatter, SeverityHigh,
+		"%s: frontmatter did not decode; the file's fields are unavailable", rel)
+}
+
+// artifactFrontmatter reads an artifact's bounded frontmatter region, reporting
+// a fence that opened without closing.
+//
+// SplitFrontmatter cannot make that distinction on its own — an unterminated
+// fence is not a region at all — and the difference is exactly one problem
+// entry: a document that simply has no frontmatter is a state, while a region
+// that never closed is damage. The read is bounded to the same 64 KB cap the
+// producer applies, and the caller has already proven the path is a regular
+// file.
+func artifactFrontmatter(path string) (raw []byte, unclosed bool, err error) {
+	raw, err = readFrontmatter(path)
+	switch {
+	case errors.Is(err, ErrFrontmatterUnclosed):
+		return nil, true, nil
+	case err != nil:
+		return nil, false, err
+	case raw != nil:
+		return raw, false, nil
+	}
+	return nil, opensFenceWithoutClose(path), nil
+}
+
+// opensFenceWithoutClose reports whether an artifact's first line is a
+// frontmatter fence — the case SplitFrontmatter folds into "no frontmatter"
+// when the closing fence is missing.
+func opensFenceWithoutClose(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, frontmatterProbeCap)
+	n, _ := f.Read(head)
+	data := head[:n]
+	if bytes.HasPrefix(data, bom) {
+		data = data[len(bom):]
+	}
+	line, _, found := nextLine(data, 0)
+	return found && isFence(line)
+}
+
+// planningRel renders a path relative to the `.planning` directory it lives
+// under — the spelling every problem in this package reports — without the
+// decoder needing the project root the walk owns.
+func planningRel(path string) string {
+	slash := filepath.ToSlash(path)
+	if i := strings.LastIndex(slash, "/"+relPlanning+"/"); i >= 0 {
+		return strings.TrimPrefix(slash[i:], "/")
+	}
+	return slash
+}
