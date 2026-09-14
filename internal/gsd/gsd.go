@@ -20,6 +20,7 @@ import (
 	"hash"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/lmarques/efx-next/internal/log"
 )
@@ -123,8 +124,24 @@ func parseTree(root string) (Model, error) {
 	// directories, and the predecessor declares four whose directories were
 	// archived away.
 	m.Phases = applyProgress(mergeInventory(scan.Phases, rm.Phases), rm.Rows)
+	sortPhases(m.Phases)
 	m.RecomputeTotals()
 	return m, nil
+}
+
+// sortPhases orders the assembled inventory in canonical phase order. It is the
+// single sort call site over []Phase: the text mirror, the JSON envelope and
+// Phase 4's view all read this one order, and that order is published, not
+// incidental — the adjacency of `02.1` between `02` and `02.2` is part of the
+// recap's contract, not a by-product of map iteration.
+//
+// The sort is stable so two phases Compare cannot separate — impossible for
+// distinct canonical keys — keep their source order instead of shuffling
+// between runs.
+func sortPhases(phases []Phase) {
+	sort.SliceStable(phases, func(i, j int) bool {
+		return Compare(phases[i].ID, phases[j].ID) < 0
+	})
 }
 
 // roadmapRead is one ROADMAP read: the phases and progress rows the document

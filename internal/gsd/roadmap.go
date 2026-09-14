@@ -467,7 +467,9 @@ func mergeInventory(sources ...[]Phase) []Phase {
 	for _, key := range order {
 		out = append(out, *byKey[key])
 	}
-	SortPhases(out)
+	// The sort is deliberately NOT here: ordering the assembled inventory is
+	// sortPhases's single job (gsd.go), called once over the merged result. A
+	// sort per source would let one source's order leak into the published one.
 	return out
 }
 

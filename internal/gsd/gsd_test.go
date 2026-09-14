@@ -124,6 +124,122 @@ func TestParseCurrentFixture(t *testing.T) {
 	}
 }
 
+// TestNestedPlansFixtureOrder is the published-order assertion: the fixture's
+// six phases come back as 01, 02, 02.1, 02.2, 02A, 03 — each decimal between
+// its integer neighbours, the letter suffix between the last decimal and the
+// next integer — and they are read from ROADMAP bullets alone.
+func TestNestedPlansFixtureOrder(t *testing.T) {
+	root := fixtureRoot(t, "nested-plans")
+
+	m, err := Parse(root)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(m.Problems) != 0 {
+		t.Errorf("Problems = %v, want none on a healthy fixture", m.Problems)
+	}
+
+	// The fixture's ROADMAP carries no detail headings at all, so both
+	// sequences are minted by the bullets and nothing else. ID is the canonical
+	// token — the integer part and every decimal segment stripped of leading
+	// zeros (03-01's LOCK) — and Num is the source spelling.
+	wantIDs := []string{"1", "2", "2.1", "2.2", "2A", "3"}
+	wantNums := []string{"01", "02", "02.1", "02.2", "02A", "03"}
+	gotIDs := phaseIDs(m.Phases)
+	if !equalStrings(gotIDs, wantIDs) {
+		t.Fatalf("phase order = %v, want %v", gotIDs, wantIDs)
+	}
+	for i, want := range wantNums {
+		if m.Phases[i].Num != want {
+			t.Errorf("phases[%d].Num = %q, want %q", i, m.Phases[i].Num, want)
+		}
+	}
+
+	// Adjacency, not just membership: each named neighbour is the immediate one.
+	index := make(map[string]int, len(m.Phases))
+	for i, p := range m.Phases {
+		index[p.ID] = i
+	}
+	for _, probe := range []struct {
+		id, before, after string
+	}{
+		{"2.1", "2", "2.2"},
+		{"2A", "2.2", "3"},
+	} {
+		i, ok := index[probe.id]
+		if !ok {
+			t.Fatalf("phase %q missing from %v", probe.id, gotIDs)
+		}
+		prev, next := "", ""
+		if i > 0 {
+			prev = gotIDs[i-1]
+		}
+		if i < len(gotIDs)-1 {
+			next = gotIDs[i+1]
+		}
+		if prev != probe.before || next != probe.after {
+			t.Errorf("phase %s neighbours = %q/%q, want %q/%q", probe.id, prev, next, probe.before, probe.after)
+		}
+	}
+}
+
+// TestNestedConventionPairing pins the cross-directory pairing: a root-level
+// plan pairs with a nested summary of the same canonical stem, and a nested
+// plan pairs with a root-level summary, so the directory a file sits in is
+// never what decides the pair.
+func TestNestedConventionPairing(t *testing.T) {
+	root := fixtureRoot(t, "nested-plans")
+
+	m, err := Parse(root)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	var phase *Phase
+	for i := range m.Phases {
+		if m.Phases[i].ID == "1" {
+			phase = &m.Phases[i]
+			break
+		}
+	}
+	if phase == nil {
+		t.Fatalf("phase 1 missing from %v", phaseIDs(m.Phases))
+	}
+	if phase.PlanCount != 2 || phase.SummaryCount != 2 || !phase.Complete {
+		t.Fatalf("phase 01 = %d plans / %d summaries / Complete %v, want 2 / 2 / true",
+			phase.PlanCount, phase.SummaryCount, phase.Complete)
+	}
+	if len(phase.Unsummarized) != 0 || len(phase.OrphanSummaries) != 0 {
+		t.Errorf("phase 01 unpaired = %v / %v, want none", phase.Unsummarized, phase.OrphanSummaries)
+	}
+
+	byID := make(map[string]Plan, len(phase.Plans))
+	for _, p := range phase.Plans {
+		byID[p.ID] = p
+	}
+	for _, want := range []struct{ planID, planFile, summaryFile string }{
+		{"01-01", "01-01-PLAN.md", "plans/01-01-SUMMARY.md"},
+		{"01-02", "plans/01-02-PLAN.md", "01-02-SUMMARY.md"},
+	} {
+		p, ok := byID[want.planID]
+		if !ok {
+			t.Fatalf("plan %q missing from %+v", want.planID, phase.Plans)
+		}
+		if p.File != want.planFile {
+			t.Errorf("plan %s File = %q, want %q", want.planID, p.File, want.planFile)
+		}
+		if p.Summary == nil {
+			t.Errorf("plan %s has no summary, want the cross-convention pair", want.planID)
+			continue
+		}
+		if p.Summary.File != want.summaryFile {
+			t.Errorf("plan %s summary File = %q, want %q", want.planID, p.Summary.File, want.summaryFile)
+		}
+		if p.Summary.Status != "complete" {
+			t.Errorf("plan %s summary Status = %q, want complete", want.planID, p.Summary.Status)
+		}
+	}
+}
+
 // TestParseMilestoneGroupedFixture is the layout-B end to end: the root file's
 // `## Milestones` section, its bullets and the per-milestone detail file all
 // resolve into one model.
