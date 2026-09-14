@@ -2088,6 +2088,10 @@ func planPageFixture() gsd.Model {
 						Modified: []string{"internal/tui/model.go"},
 					},
 				},
+				// The counting half of the pairing, published by the parse: a
+				// hand-built pair must carry it too, or the page would read a
+				// complete summary as uncounted.
+				SummaryCounted: true,
 			}},
 		}},
 	}
@@ -2262,6 +2266,70 @@ func TestRecapPlanPage(t *testing.T) {
 			if !strings.Contains(body, want) {
 				t.Errorf("the plan page lacks %q:\n%s", want, body)
 			}
+		}
+	})
+
+	t.Run("a blocked summary pairs but is not counted", func(t *testing.T) {
+		// The producer state the corpus really writes when an executor stops: a
+		// plan whose only summary of its stem carries `status: blocked`. It must
+		// pair — a nil Summary is exactly and only "no summary file anywhere",
+		// and the page names it — and it must not count, so the plan page's
+		// coverage line, the phase page one level up and the project totals all
+		// name the same zero. The copy of the fixture gains the one file; the
+		// shared fixture on disk is untouched.
+		root := recapFixtureRoot(t)
+		summary := filepath.Join(root, ".planning", "phases", "02-fixture-phase", "02-01-SUMMARY.md")
+		if err := os.WriteFile(summary, []byte("---\nstatus: blocked\n---\n\nBlocked.\n"), 0o644); err != nil {
+			t.Fatalf("write the blocked summary: %v", err)
+		}
+		parsed, err := gsd.Parse(root)
+		if err != nil {
+			t.Fatalf("parse the blocked tree: %v", err)
+		}
+		if len(parsed.Problems) != 0 {
+			t.Fatalf("the blocked tree raised %d problems: %+v", len(parsed.Problems), parsed.Problems)
+		}
+		plan := parsed.Phases[1].Plans[0]
+		if plan.Summary == nil {
+			t.Fatal("the blocked summary did not pair, so the page would read `summary: none`")
+		}
+		if plan.SummaryCounted {
+			t.Fatal("the blocked summary counts, so the page's coverage line would contradict the phase's")
+		}
+		if plan.Status != "planned" {
+			t.Fatalf("the blocked plan's derived status is %q, want planned", plan.Status)
+		}
+		if parsed.Phases[1].SummaryCount != 0 || parsed.Totals.Summaries != 0 {
+			t.Fatalf("the blocked summary entered the counts: phase %d, project %d",
+				parsed.Phases[1].SummaryCount, parsed.Totals.Summaries)
+		}
+
+		m := renderRecapModel(t, parsed)
+		enterFixturePlan(t, m, "2", "02-01")
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+		for _, want := range []string{
+			"status: planned",
+			"coverage: 0/1 plan",
+			"summary:",
+			"status: blocked",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the blocked plan's page lacks %q:\n%s", want, body)
+			}
+		}
+		if strings.Contains(body, "coverage: 1/1 plan") {
+			t.Errorf("the page counts an uncountable summary:\n%s", body)
+		}
+
+		// The figure one level up is the same zero: the two adjacent pages
+		// cannot name different numerators for the same plan.
+		pressKey(m, escMsg())
+		if m.recap.level != recapLevelPhase {
+			t.Fatalf("Esc left the recap at level %v, want the phase page", m.recap.level)
+		}
+		phaseBody := strings.Join(rowTexts(m.recapBody()), "\n")
+		if !strings.Contains(phaseBody, "coverage 0% (0/1 plans)") {
+			t.Errorf("the phase page disagrees with the plan page below it:\n%s", phaseBody)
 		}
 	})
 

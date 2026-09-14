@@ -1133,14 +1133,18 @@ func (m *model) recapSummaryBlock(plan gsd.Plan) []string {
 }
 
 // recapPlanCoverage is the plan page's coverage contribution: the coverage
-// figure counts plans that carry a summary, and one plan is one unit of it, so
-// the page states which of the two states this plan is in — the counted one or
-// the uncounted one. The fraction's unit is the plan itself; a per-plan
-// percentage would be a figure the model does not publish (D-12), and the
-// flagged ordering rule places coverage percentages in the position grammar
-// alone.
+// figure counts plans whose paired summary is countable, and one plan is one
+// unit of it, so the page states which of the two states this plan is in — the
+// counted one or the uncounted one. The state read here is the model's own
+// published verdict (Plan.SummaryCounted), never the summary pointer's
+// nil-ness: a plan whose only summary is `blocked` pairs with it and still
+// counts zero, and the line above it must agree with the phase and project
+// figures derived from the same count. The fraction's unit is the plan itself;
+// a per-plan percentage would be a figure the model does not publish (D-12),
+// and the flagged ordering rule places coverage percentages in the position
+// grammar alone.
 func recapPlanCoverage(plan gsd.Plan) string {
-	if plan.Summary == nil {
+	if !plan.SummaryCounted {
 		return "0/1 plan"
 	}
 	return "1/1 plan"

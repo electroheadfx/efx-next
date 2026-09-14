@@ -204,10 +204,19 @@ func TestBlockedSummaryIsNotCountable(t *testing.T) {
 			if p.Summary == nil {
 				t.Error("the blocked summary must still pair: pairing and counting are separate decisions")
 			}
+			// The countability verdict is published on the plan beside the
+			// count it feeds, so a consumer renders it instead of re-deriving
+			// the rule from the pointer above.
+			if p.SummaryCounted {
+				t.Error("SummaryCounted = true for the blocked plan, want the uncounted verdict SummaryCount applied")
+			}
 			if p.Status != planStatusPlanned {
 				t.Errorf("blocked plan status = %q, want %q", p.Status, planStatusPlanned)
 			}
 		case "01-02":
+			if !p.SummaryCounted {
+				t.Error("SummaryCounted = false for the halted plan, want true (a designed stop is a completion record)")
+			}
 			if p.Status != statusHalted {
 				t.Errorf("halted plan status = %q, want %q", p.Status, statusHalted)
 			}

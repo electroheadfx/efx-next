@@ -236,6 +236,15 @@ type Plan struct {
 	// Summary is the summary this plan pairs with by canonical stem, nil when
 	// no summary file of that stem exists anywhere in the phase.
 	Summary *Summary
+	// SummaryCounted is the counting half of that pairing, published on the
+	// plan at the same spot the count is made: true when this plan takes part
+	// in Phase.SummaryCount's numerator. It is deliberately not "Summary !=
+	// nil": a plan whose only paired summary is `blocked` still carries it (a
+	// nil Summary is exactly and only "no summary file anywhere") while
+	// counting as unsummarized. A consumer that renders a plan's coverage
+	// contribution reads this field rather than re-deriving the countability
+	// rule (D-12).
+	SummaryCounted bool
 }
 
 // MustHaves is a plan's declared must-have set. Every list is always non-nil;

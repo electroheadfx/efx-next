@@ -382,6 +382,11 @@ func readPhaseEntries(dir, token, entryPrefix string) (plans, summaries []phaseE
 // unsummarized. Pairing and counting are separate decisions, so a plan whose
 // only summary is `blocked` still pairs with it (a nil Summary is exactly and
 // only "no summary file anywhere") while counting as unsummarized.
+//
+// The counted verdict is published on each plan (SummaryCounted) at the same
+// spot SummaryCount is incremented, so a consumer of one plan's coverage
+// contribution reads the settled fact instead of re-deriving the countability
+// rule the count above already applied.
 func (p *Phase) pairSummaries(summaries []Summary) {
 	byStem := make(map[string][]*Summary, len(summaries))
 	for i := range summaries {
@@ -407,6 +412,10 @@ func (p *Phase) pairSummaries(summaries []Summary) {
 				countable = true
 			}
 		}
+		// The count's per-plan half is published where the count is made, so a
+		// consumer renders the settled fact instead of re-deriving the
+		// countability rule from the pointer above (D-12).
+		p.Plans[i].SummaryCounted = countable
 		if countable {
 			matched++
 		}
