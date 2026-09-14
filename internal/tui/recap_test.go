@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -315,4 +317,139 @@ func TestRecapEmptyState(t *testing.T) {
 		// The ordinary report is exactly its pane at every declared width too.
 		assertRecapFits(t, m)
 	})
+}
+
+// recapFixtureRoot copies the repository's fixture tree — stored flat, because a
+// second directory named `.planning/` inside this repository would be found by
+// every tool that walks it for planning state — into a fresh temporary
+// directory as `.planning/`, and returns that directory's path.
+//
+// The copy is what keeps the fixture read-only in the repository: the tree is
+// only ever parsed where it was duplicated, so no test can write to package
+// testdata. It lands under a fixed directory name so the frame's breadcrumb
+// band, which names the root the recap read, is a fixture fact rather than a
+// temp-directory accident.
+func recapFixtureRoot(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "efx-next")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create the fixture root: %v", err)
+	}
+	if err := os.CopyFS(filepath.Join(root, ".planning"),
+		os.DirFS(filepath.Join("testdata", "planning-fixture"))); err != nil {
+		t.Fatalf("copy the recap fixture into %s: %v", root, err)
+	}
+	return root
+}
+
+// recapFixtureModel is the harness every recap golden in this phase is rendered
+// through: the fixture is copied out of the repository and read by the real
+// gsd.Parse, and the calling test fails if the parse errored or raised a single
+// problem — "the fixture parses clean" is enforced here rather than by each
+// caller remembering it, because a fixture that reports a problem is a wrong
+// fixture and the fixture is what changes.
+//
+// The parse is installed as the model's own seam and lands through the same
+// Update path the program uses, so the model on screen is the parsed one rather
+// than a copy assembled beside it.
+func recapFixtureModel(t *testing.T) (*model, gsd.Model) {
+	t.Helper()
+	parsed, err := gsd.Parse(recapFixtureRoot(t))
+	if err != nil {
+		t.Fatalf("parse the recap fixture: %v", err)
+	}
+	if len(parsed.Problems) != 0 {
+		t.Fatalf("the recap fixture raised %d parse problems; the fixture is wrong and the fixture is what changes: %+v",
+			len(parsed.Problems), parsed.Problems)
+	}
+	m := newTestModel(render.Profile{})
+	m.width, m.height = 80, 24
+	m.recapParse = func() (gsd.Model, error) { return parsed, nil }
+	enterRecapView(t, m)
+	return m, parsed
+}
+
+// renderRecapFrame is the single seam a recap golden's bytes come through: the
+// model's window is set through the resize message a terminal sends, one frame
+// is rendered, the frame is asserted to fit its pane exactly, and the frame is
+// returned with its single trailing newline normalized away for goldenBytes to
+// freeze.
+func renderRecapFrame(t *testing.T, m *model, width, height int) string {
+	t.Helper()
+	m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	frame := strings.TrimSuffix(m.render(), "\n")
+	assertFrameFits(t, frame, width, height)
+	return frame
+}
+
+// TestRecapFixtureParses is the fixture's own proof: the tree is read by the
+// real parser, carries exactly the two phases its ROADMAP names, and phase 1's
+// declared counts come from its ROADMAP row while its artifact-derived counts
+// come from the one plan file on disk — which is what makes the two sides
+// disagree.
+func TestRecapFixtureParses(t *testing.T) {
+	_, parsed := recapFixtureModel(t)
+
+	if got := len(parsed.Phases); got != 2 {
+		t.Fatalf("the fixture parsed %d phases, want the two its ROADMAP names: %+v", got, parsed.Phases)
+	}
+	for i, want := range []string{"1", "2"} {
+		if got := parsed.Phases[i].ID; got != want {
+			t.Errorf("phase %d's canonical key is %q, want %q", i+1, got, want)
+		}
+	}
+
+	// The declared side arrives through the ROADMAP's own Progress row…
+	p1 := parsed.Phases[0]
+	if p1.DeclaredComplete != 2 || p1.DeclaredPlans != 2 {
+		t.Fatalf("phase 1's declared counts are %d/%d, want the 2/2 its Progress row writes",
+			p1.DeclaredComplete, p1.DeclaredPlans)
+	}
+	// …and the derived side through the artifacts on disk, so the two pairs
+	// really disagree (04-05's diverging case).
+	if p1.PlanCount != 1 || p1.SummaryCount != 0 {
+		t.Fatalf("phase 1's artifacts yield %d plans and %d summaries, want 1 and 0", p1.PlanCount, p1.SummaryCount)
+	}
+	if p1.Complete {
+		t.Error("phase 1 reads complete, so its divergence would be vacuous")
+	}
+	// The helper refuses a fixture that raises a problem, so this line records
+	// the rule rather than acting as a second guard.
+	if parsed.Totals.Problems != 0 {
+		t.Errorf("the parse reports %d problems: %+v", parsed.Totals.Problems, parsed.Problems)
+	}
+}
+
+// TestGoldenRecapRoot freezes the populated root frame at 80x24: the sectioned
+// report over the two-phase fixture, rendered from the real parse rather than
+// from a hand-built model, and asserted to fit the narrower panes it soft-wraps
+// into. The figure-level assertions stay out of this test on purpose — the
+// fixture tree grows in Task 2, and the frozen bytes are where the figures
+// live.
+func TestGoldenRecapRoot(t *testing.T) {
+	m, parsed := recapFixtureModel(t)
+	got := renderRecapFrame(t, m, 80, 24)
+	goldenBytes(t, "golden-recap-root-80x24", got, render.Profile{})
+
+	// The frame is the report, not a placeholder: the three sections, both
+	// phases, the fixture's breadcrumb and a problem-free parse clause.
+	for _, want := range []string{
+		render.RecapHeadingPosition,
+		render.RecapHeadingPhases,
+		render.RecapHeadingAttention,
+		"Fixture Diverging",
+		"Fixture Phase",
+		"recap > efx-next",
+		"parse problems: none",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the frozen root frame lacks %q:\n%s", want, got)
+		}
+	}
+	if parsed.Project.Current == nil {
+		t.Fatal("the fixture derives no current phase, so the root frame has no current glyph to pin")
+	}
+	// Every declared pane size, the two the golden is not frozen at included:
+	// the body soft-wraps rather than being cut (D-04).
+	assertRecapFits(t, m)
 }
