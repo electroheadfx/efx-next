@@ -137,10 +137,10 @@ func TestRecapCurrentRepository(t *testing.T) {
 		t.Errorf("layout = %q, want the flat one", env.Project.Layout)
 	}
 
-	// The count is a literal measured at authoring time from the ROADMAP's own
-	// checkbox bullets — this repository declares five phases while three
-	// directories exist, so it also pins that a declared phase with no directory
-	// is still inventoried, and that it produces no problem.
+	// The count is a literal measured from the ROADMAP's own checkbox bullets —
+	// this repository declares five phases while four directories exist, so it
+	// also pins that a declared phase with no directory is still inventoried,
+	// and that it produces no problem.
 	bullets := readPhaseBullets(t, roadmapPath)
 	if len(bullets) != 5 {
 		t.Fatalf("the ROADMAP declares %d phase bullets, want the counted 5: %v", len(bullets), bullets)
@@ -165,10 +165,11 @@ func TestRecapCurrentRepository(t *testing.T) {
 
 	// The directories are a subset of the declared phases, and the phases whose
 	// directory is absent are state rather than damage: they are inventoried and
-	// they owe no problem entry.
+	// they owe no problem entry. The literal was re-measured when phase 04's own
+	// directory landed: it holds four directories and one phase without one.
 	dirTokens, dirCount := phaseDirTokens(t, filepath.Join(planning, "phases"))
-	if dirCount != 3 {
-		t.Errorf("the tree holds %d phase directories, want the counted 3", dirCount)
+	if dirCount != 4 {
+		t.Errorf("the tree holds %d phase directories, want the counted 4", dirCount)
 	}
 	for token := range dirTokens {
 		if _, ok := idx[token]; !ok {
@@ -181,8 +182,8 @@ func TestRecapCurrentRepository(t *testing.T) {
 			absent++
 		}
 	}
-	if absent != 2 {
-		t.Errorf("%d phases have no directory, want the counted 2", absent)
+	if absent != 1 {
+		t.Errorf("%d phases have no directory, want the counted 1", absent)
 	}
 
 	// No new damage: every problem the live tree publishes is the one recorded
