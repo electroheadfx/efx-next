@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 21
+open_count: 25
 waived_count: 0
 fixed_count: 1
-total_count: 22
-last_updated: 2026-09-14T11:48:22.530Z
+total_count: 26
+last_updated: 2026-09-14T16:09:28.698Z
 ---
 
 # Broken Windows Ledger
@@ -37,6 +37,10 @@ last_updated: 2026-09-14T11:48:22.530Z
 | 20 | 03 | deviation | test/live_tree_test.go |  | Rule 2: the unconditional live-tree half asserts the recorded malformed-frontmatter entry (WINDOWS id 17, 02-06-SUMMARY.md) verbatim plus a tolerated torn problem, rather than the empty problems array the plan action text names; the phase-2 artifact deliberately not fixed | open |  | 2026-09-14T11:48:17.698Z |  |
 | 21 | 03 | deviation | test/network_test.go |  | Rule 2: measured import closure is 176 packages, not the 174 the plan action text recorded; the test comment carries the real measurement and its only net-prefixed members remain net/netip and net/url | open |  | 2026-09-14T11:48:19.936Z |  |
 | 22 | 03 | deviation | .planning/phases/03-gsd-parser-headless/03-05-PLAN.md |  | Rule 2 (measurement correction): the wave gate predicted the predecessor tree at high and medium 0 with only low vocabulary drift; the real run publishes 24 problems (22 high malformed-frontmatter from its own @-leading YAML list items, 0 medium, the 2 predicted low drifts) — recorded as the real measurement, exit stays 0 | open |  | 2026-09-14T11:48:22.530Z |  |
+| 23 | 04 | deviation | internal/render/recap_text.go |  | Rule 2 (one grammar): exported internal/render's report grammar (heading constants, glyphs, RecapIndent, RecapPositionLines, RecapAttentionLines, RecapCountColumn, RecapPhaseLine) so internal/tui/recap.go renders the mirror's vocabulary instead of a second spelling of it (D-10, T-04-03); the mirror's own output is byte-identical | open |  | 2026-09-14T16:09:20.504Z |  |
+| 24 | 04 | deviation | internal/tui/keys.go |  | Rule 2/3 (D-08's cost): the log's footer ladder gained a NEW widest rung carrying `tab recap` so every UI-SPEC rung and width renders identically; under footerZones' unchanged precedence the ladder outranks the state, so at 80 cells with a state literal showing the state zone tail-truncates (`HEAD not loaded - r...`, `filter:path:interna...`) while the counter and `? help` survive. Phase-2 expectations (model_test.go, golden_test.go) and two goldens were re-measured, not loosened | open |  | 2026-09-14T16:09:25.664Z |  |
+| 25 | 04 | deviation | internal/tui/model_test.go |  | Rule 3: replacing Run's Profile parameter with tui.Options broke the in-process call sites in model_test.go, a file the plan's files_modified does not name; call sites now pass Options{Profile: ...}, no assertion changed (committed with the feature) | open |  | 2026-09-14T16:09:28.593Z |  |
+| 26 | 04 | deviation | internal/tui/view_test.go |  | Rule 3: Task 3 required extending TestHintLadder by name, and the per-view hintLadder/fullHelp signatures changed its call sites; the extracted assertions pin each ladder's switch entry and its trailing `? help` (file outside the plan's files_modified, committed in 4ffc022) | open |  | 2026-09-14T16:09:28.698Z |  |
 
 ````json
 [
@@ -312,6 +316,58 @@ last_updated: 2026-09-14T11:48:22.530Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-14T11:48:22.530Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 23,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/render/recap_text.go",
+    "line": null,
+    "description": "Rule 2 (one grammar): exported internal/render's report grammar (heading constants, glyphs, RecapIndent, RecapPositionLines, RecapAttentionLines, RecapCountColumn, RecapPhaseLine) so internal/tui/recap.go renders the mirror's vocabulary instead of a second spelling of it (D-10, T-04-03); the mirror's own output is byte-identical",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T16:09:20.504Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 24,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/tui/keys.go",
+    "line": null,
+    "description": "Rule 2/3 (D-08's cost): the log's footer ladder gained a NEW widest rung carrying `tab recap` so every UI-SPEC rung and width renders identically; under footerZones' unchanged precedence the ladder outranks the state, so at 80 cells with a state literal showing the state zone tail-truncates (`HEAD not loaded - r...`, `filter:path:interna...`) while the counter and `? help` survive. Phase-2 expectations (model_test.go, golden_test.go) and two goldens were re-measured, not loosened",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T16:09:25.664Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 25,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/tui/model_test.go",
+    "line": null,
+    "description": "Rule 3: replacing Run's Profile parameter with tui.Options broke the in-process call sites in model_test.go, a file the plan's files_modified does not name; call sites now pass Options{Profile: ...}, no assertion changed (committed with the feature)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T16:09:28.593Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 26,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/tui/view_test.go",
+    "line": null,
+    "description": "Rule 3: Task 3 required extending TestHintLadder by name, and the per-view hintLadder/fullHelp signatures changed its call sites; the extracted assertions pin each ladder's switch entry and its trailing `? help` (file outside the plan's files_modified, committed in 4ffc022)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T16:09:28.698Z",
     "resolved_at": null,
     "milestone": "v2.0.5"
   }

@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.0.5
-current_phase: 4
+current_phase: 04
 current_phase_name: Recap Dashboard & Derived KPIs
 status: executing
-stopped_at: Phase 4 context gathered
-last_updated: "2026-09-14T15:28:06.615Z"
+stopped_at: Completed 04-01-PLAN.md
+last_updated: "2026-09-14T16:09:51.714Z"
 last_activity: 2026-09-14
-last_activity_desc: Phase 03 complete, transitioned to Phase 4
-state_head: b81fb33ce1fceda3264dc588d63803010b0064fe
+last_activity_desc: Phase 04 execution started
+state_head: 20cd339767f26c0c432de26a0094b0f3b4679c98
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 22
-  completed_plans: 16
+  completed_plans: 17
 ---
 
 # Project State
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-14)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Phase 4 — Recap Dashboard & Derived KPIs
+**Current focus:** Phase 04 — Recap Dashboard & Derived KPIs
 
 ## Current Position
 
-Phase: 4 (Recap Dashboard & Derived KPIs) — READY TO EXECUTE
-Plan: Not started
+Phase: 04 (Recap Dashboard & Derived KPIs) — EXECUTING
+Plan: 2 of 6
 Status: Ready to execute
-Last activity: 2026-09-14 — Phase 03 complete, transitioned to Phase 4
+Last activity: 2026-09-14 — Phase 04 execution started
 
 Progress: [██████░░░░] 60%
 
@@ -76,6 +76,7 @@ Progress: [██████░░░░] 60%
 | Phase 03 P03 | 19min | 3 tasks | 24 files |
 | Phase 03 P04 | 21min | 3 tasks | 17 files |
 | Phase 03 P05 | 11 | 3 tasks | 11 files |
+| Phase 04 P04-01 | 39min | 3 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -155,6 +156,11 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 03]: Measured import closure is 176 packages (the plan action text said 174); its only net-prefixed members are net/netip and net/url, and crypto/tls is absent.
 - [Phase 03]: The predecessor tree publishes 24 problems (22 high malformed-frontmatter from its own @-leading YAML list items, 0 medium, the 2 predicted low vocabulary drifts) rather than the 0 high the wave gate predicted; recorded as the real measurement, exit stays 0.
 - [Phase 03]: The 03-CONTEXT mockup governs line shapes; this repository flat tree does carry a milestone (STATE.md milestone: v2.0.5), so it exercises the separator header form and the no-separator branch is pinned at renderer level.
+- [Phase 04]: 04-01: the log's footer ladder gains the switch in a new widest rung (so every UI-SPEC rung and width renders identically); footerZones' precedence is unchanged, so at 80 cells with a state literal showing the state zone tail-truncates to 21-22 cells while the counter and ? help survive
+- [Phase 04]: 04-01: the recap root renders internal/render's exported grammar over the published gsd.Model and derives nothing; the Position progress line reads Totals (never STATE.md's declared counters, D-09)
+- [Phase 04]: 04-01: the view dimension is orthogonal to the mode ladder and the help-close branch stays view-agnostic, which is what closes the overlay back into whichever view opened it
+- [Phase 04]: 04-01: per-view overlays — the recap's ? lists the recap's own keys, the log's search grammar stays the log's alone; the recap's footer drops the log's pan counter (D-04, D-08)
+- [Phase 04]: 04-01: the recap empty state branches on Project.HasPlanning — an existing .planning/ with zero phases renders the ordinary report, not the outside-a-project copy (D-07, RECAP-05)
 
 ### Pending Todos
 
@@ -182,6 +188,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T13:31:07.662Z
-Stopped at: Phase 4 context gathered
-Resume file: .planning/phases/04-recap-dashboard-derived-kpis/04-CONTEXT.md
+Last session: 2026-09-14T16:09:51.684Z
+Stopped at: Completed 04-01-PLAN.md
+Resume file: None
