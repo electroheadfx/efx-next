@@ -170,12 +170,29 @@ Plans:
 
 **Plans**: 6 plans
 Plans:
+**Wave 1**
+
 - [ ] 04-01-PLAN.md — Tracer: Tab reaches a recap rendered from the parsed project root, the Wave 0 live-tree repair, the empty state and the per-view ladders
-- [ ] 04-02-PLAN.md — Drill-down: the phase level with collapsible wave groups, the complete plan page, wrapped-line cursor-follow and per-level state
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 04-03-PLAN.md — The model publishes coverage and divergences once, with the JSON envelope and the text mirror growing additively
-- [ ] 04-04-PLAN.md — The planning source: a debounced, poll-free `.planning/` watcher, keep-last-good on torn writes, the freshness literals and identity-preserving refresh
-- [ ] 04-05-PLAN.md — The KPI lines on every recap level: progress with inline divergence annotations, coverage, the three attention roll-ups and the reserved measured position
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [ ] 04-06-PLAN.md — The test substrate: the real `.planning/` fixture with both divergence sides and all three attention facts, the golden harness, and the root and empty frames
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 04-02-PLAN.md — Drill-down: the phase level with collapsible wave groups, the complete plan page, wrapped-line cursor-follow and per-level state
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 04-04-PLAN.md — The planning source: a debounced, poll-free `.planning/` watcher, keep-last-good on torn writes, the freshness literals and identity-preserving refresh
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 04-05-PLAN.md — The KPI lines on every recap level: progress with inline divergence annotations, coverage, the three attention roll-ups and the reserved measured position
 
 **UI hint**: yes
 
