@@ -65,10 +65,81 @@ type jsonRecapRoadmap struct {
 }
 
 type jsonRecapPlan struct {
-	ID         string `json:"id"`
-	File       string `json:"file"`
-	Wave       *int   `json:"wave"`
-	Autonomous *bool  `json:"autonomous"`
+	ID           string             `json:"id"`
+	File         string             `json:"file"`
+	Wave         *int               `json:"wave"`
+	DependsOn    []string           `json:"dependsOn"`
+	Autonomous   *bool              `json:"autonomous"`
+	Requirements []string           `json:"requirements"`
+	Type         string             `json:"type"`
+	GapClosure   bool               `json:"gapClosure"`
+	Status       string             `json:"status"`
+	MustHaves    jsonRecapMustHaves `json:"mustHaves"`
+	Summary      *jsonRecapSummary  `json:"summary"`
+}
+
+// jsonRecapMustHaves is the plan's declared must-have set, projected whole: its
+// four lists are always present, an empty one marshalling `[]`.
+type jsonRecapMustHaves struct {
+	Truths       []string                `json:"truths"`
+	Artifacts    []jsonRecapMustHaveItem `json:"artifacts"`
+	KeyLinks     []jsonRecapMustHaveItem `json:"keyLinks"`
+	Prohibitions []string                `json:"prohibitions"`
+}
+
+// jsonRecapMustHaveItem projects one artifact or key-link item. Every field is
+// emitted (empty string when unset) rather than omitted, because the way a
+// consumer tells a string-shaped item from a map item missing a key is by
+// reading Raw against the structured fields — an omitted key would erase that.
+type jsonRecapMustHaveItem struct {
+	Path     string `json:"path"`
+	Provides string `json:"provides"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Via      string `json:"via"`
+	Raw      string `json:"raw"`
+}
+
+// jsonRecapSummary is the summary a plan pairs with. StatusClass is published
+// exactly as it stands on the model even while it is empty: 03-03 fills it by
+// classification, and the key existing from this commit is what makes that an
+// additive change rather than a new field.
+type jsonRecapSummary struct {
+	File                  string                     `json:"file"`
+	ID                    string                     `json:"id"`
+	Status                string                     `json:"status"`
+	StatusClass           string                     `json:"statusClass"`
+	Coverage              []jsonRecapSummaryCoverage `json:"coverage"`
+	Actuals               jsonRecapSummaryActuals    `json:"actuals"`
+	KeyFiles              jsonRecapSummaryKeyFiles   `json:"keyFiles"`
+	RequirementsCompleted []string                   `json:"requirementsCompleted"`
+	Unread                bool                       `json:"unread"`
+}
+
+type jsonRecapSummaryCoverage struct {
+	ID            string                         `json:"id"`
+	Description   string                         `json:"description"`
+	Requirement   string                         `json:"requirement"`
+	Verification  []jsonRecapSummaryVerification `json:"verification"`
+	HumanJudgment *bool                          `json:"humanJudgment"`
+	Rationale     string                         `json:"rationale"`
+}
+
+type jsonRecapSummaryVerification struct {
+	Kind   string `json:"kind"`
+	Ref    string `json:"ref"`
+	Status string `json:"status"`
+}
+
+type jsonRecapSummaryActuals struct {
+	Tokens  string `json:"tokens"`
+	Tasks   string `json:"tasks"`
+	Commits string `json:"commits"`
+}
+
+type jsonRecapSummaryKeyFiles struct {
+	Created  []string `json:"created"`
+	Modified []string `json:"modified"`
 }
 
 type jsonRecapPhase struct {
@@ -209,14 +280,101 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 }
 
 // recapPlans mirrors a phase's plan inventory, never returning nil.
+//
+// The two pointer fields keep their pointers, so a plan whose source never
+// wrote `wave` marshals `null` and stays distinguishable from `wave: 0` — the
+// whole reason the model declares them as pointers. Summary likewise stays a
+// pointer: a nil Plan.Summary marshals `null`, that null being the published
+// spelling of "no summary file anywhere". Every slice is built with
+// make(..., 0, ...), so an explicit `depends_on: []` marshals `[]` and never
+// `null`.
 func recapPlans(plans []gsd.Plan) []jsonRecapPlan {
 	out := make([]jsonRecapPlan, 0, len(plans))
 	for _, p := range plans {
 		out = append(out, jsonRecapPlan{
-			ID:         p.ID,
-			File:       p.File,
-			Wave:       p.Wave,
-			Autonomous: p.Autonomous,
+			ID:           p.ID,
+			File:         p.File,
+			Wave:         p.Wave,
+			DependsOn:    nonNil(p.DependsOn),
+			Autonomous:   p.Autonomous,
+			Requirements: nonNil(p.Requirements),
+			Type:         p.Type,
+			GapClosure:   p.GapClosure,
+			Status:       p.Status,
+			MustHaves: jsonRecapMustHaves{
+				Truths:       nonNil(p.MustHaves.Truths),
+				Artifacts:    recapMustHaveItems(p.MustHaves.Artifacts),
+				KeyLinks:     recapMustHaveItems(p.MustHaves.KeyLinks),
+				Prohibitions: nonNil(p.MustHaves.Prohibitions),
+			},
+			Summary: recapSummary(p.Summary),
+		})
+	}
+	return out
+}
+
+// recapMustHaveItems mirrors an artifact or key-link list, never returning nil.
+func recapMustHaveItems(items []gsd.MustHaveItem) []jsonRecapMustHaveItem {
+	out := make([]jsonRecapMustHaveItem, 0, len(items))
+	for _, item := range items {
+		out = append(out, jsonRecapMustHaveItem{
+			Path:     item.Path,
+			Provides: item.Provides,
+			From:     item.From,
+			To:       item.To,
+			Via:      item.Via,
+			Raw:      item.Raw,
+		})
+	}
+	return out
+}
+
+// recapSummary mirrors the plan's paired summary, nil in for nil out: the
+// pointer is the "no summary file anywhere" state and the projection must not
+// synthesise a zero summary in its place.
+func recapSummary(s *gsd.Summary) *jsonRecapSummary {
+	if s == nil {
+		return nil
+	}
+	out := &jsonRecapSummary{
+		File:        s.File,
+		ID:          s.ID,
+		Status:      s.Status,
+		StatusClass: s.StatusClass,
+		Coverage:    make([]jsonRecapSummaryCoverage, 0, len(s.Coverage)),
+		Actuals: jsonRecapSummaryActuals{
+			Tokens:  s.Actuals.Tokens,
+			Tasks:   s.Actuals.Tasks,
+			Commits: s.Actuals.Commits,
+		},
+		KeyFiles: jsonRecapSummaryKeyFiles{
+			Created:  nonNil(s.KeyFiles.Created),
+			Modified: nonNil(s.KeyFiles.Modified),
+		},
+		RequirementsCompleted: nonNil(s.RequirementsCompleted),
+		Unread:                s.Unread,
+	}
+	for _, c := range s.Coverage {
+		out.Coverage = append(out.Coverage, jsonRecapSummaryCoverage{
+			ID:            c.ID,
+			Description:   c.Description,
+			Requirement:   c.Requirement,
+			Verification:  recapSummaryVerifications(c.Verification),
+			HumanJudgment: c.HumanJudgment,
+			Rationale:     c.Rationale,
+		})
+	}
+	return out
+}
+
+// recapSummaryVerifications mirrors one coverage entry's verification records.
+func recapSummaryVerifications(items []gsd.SummaryVerification) []jsonRecapSummaryVerification {
+	out := make([]jsonRecapSummaryVerification, 0, len(items))
+	for _, item := range items {
+		out = append(out, jsonRecapSummaryVerification{
+			Kind:   item.Kind,
+			Ref:    item.Ref,
+			Status: item.Status,
 		})
 	}
 	return out

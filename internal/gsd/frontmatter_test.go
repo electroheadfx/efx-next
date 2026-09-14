@@ -2,6 +2,7 @@ package gsd
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -155,5 +156,64 @@ func TestDecodeFrontmatterToleratesTypeDrift(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Errorf("decodeFrontmatter(nil) = %v, want an empty map", empty)
+	}
+}
+
+// TestMustHaveItemUnion pins the union item type's lossless half: a map item
+// carrying a key outside the named fields keeps that key's value in Raw, so no
+// declaration is dropped and no problem is raised, and a string item keeps its
+// text in both Path and Raw.
+func TestMustHaveItemUnion(t *testing.T) {
+	mustHaves, problems := decodeMustHaves("testdata/x/01-01-PLAN.md", map[string]any{
+		"artifacts": []any{
+			map[string]any{
+				"path":     "internal/gsd/phase.go",
+				"provides": "the predicate port",
+				"note":     "an unobserved key",
+			},
+			"a string-shaped item",
+		},
+	})
+	if len(problems) != 0 {
+		t.Fatalf("problems = %v, want none", problems)
+	}
+	if len(mustHaves.Artifacts) != 2 {
+		t.Fatalf("len(Artifacts) = %d, want 2", len(mustHaves.Artifacts))
+	}
+	first := mustHaves.Artifacts[0]
+	if first.Path != "internal/gsd/phase.go" || first.Provides != "the predicate port" {
+		t.Errorf("map item = %+v, want path and provides populated", first)
+	}
+	if !strings.Contains(first.Raw, "an unobserved key") {
+		t.Errorf("Raw = %q, want the unobserved key's value preserved", first.Raw)
+	}
+	second := mustHaves.Artifacts[1]
+	if second.Path != "a string-shaped item" || second.Raw != second.Path {
+		t.Errorf("string item = %+v, want its text in both Path and Raw", second)
+	}
+}
+
+// TestNonMapMustHavesIsLowSeverity pins the one drift this decoder diagnoses: a
+// must_haves block that is present but not a mapping yields the zero set and one
+// low-severity vocabulary problem, because the plan itself is intact.
+func TestNonMapMustHavesIsLowSeverity(t *testing.T) {
+	mustHaves, problems := decodeMustHaves("testdata/x/01-01-PLAN.md", "not a mapping")
+	if len(problems) != 1 {
+		t.Fatalf("problems = %v, want exactly one", problems)
+	}
+	if p := problems[0]; p.Kind != KindVocabulary || p.Severity != SeverityLow {
+		t.Errorf("problem = %+v, want kind %q at %q", p, KindVocabulary, SeverityLow)
+	}
+	if len(mustHaves.Truths) != 0 || len(mustHaves.Artifacts) != 0 ||
+		len(mustHaves.KeyLinks) != 0 || len(mustHaves.Prohibitions) != 0 {
+		t.Errorf("mustHaves = %+v, want the zero set", mustHaves)
+	}
+
+	absent, problems := decodeMustHaves("testdata/x/01-01-PLAN.md", nil)
+	if len(problems) != 0 {
+		t.Errorf("problems = %v, want none for an absent must_haves", problems)
+	}
+	if absent.Truths == nil || absent.Artifacts == nil || absent.KeyLinks == nil || absent.Prohibitions == nil {
+		t.Errorf("mustHaves = %+v, want non-nil empty lists", absent)
 	}
 }

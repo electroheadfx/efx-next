@@ -3,6 +3,8 @@ package render
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 
@@ -79,4 +81,372 @@ func TestWriteRecapEnvelopeKeepsHostileTextReadable(t *testing.T) {
 	if got.Phases[0].Requirements == nil || got.Phases[0].SuccessCriteria == nil {
 		t.Error("a phase's requirement lists must marshal as [], never null")
 	}
+}
+
+// TestRecapEnvelopeProjectsPlans pins the plan projection at the wire (RECAP-01,
+// RECAP-04): the decode shapes 03-02 admits all reach JSON whole — the
+// map-shaped and string-shaped must-haves, a plan whose source wrote no wave, an
+// explicit empty depends_on — and both ends of the Summary pointer are not
+// merely preserved but spelled distinctly (`null` for no summary, the full V9
+// object otherwise).
+//
+// The envelope is decoded as raw JSON rather than into the package's own
+// structs, so a renamed or dropped key is caught here instead of being shadowed
+// by the mirror it is meant to protect.
+func TestRecapEnvelopeProjectsPlans(t *testing.T) {
+	yes := true
+	waveTwo := 2
+
+	model := gsd.Model{
+		Phases: []gsd.Phase{{
+			ID:   "3",
+			Num:  "03",
+			Slug: "gsd-parser-headless",
+			Plans: []gsd.Plan{
+				{
+					ID:           "03-01",
+					File:         "03-01-PLAN.md",
+					Wave:         &waveTwo,
+					Autonomous:   &yes,
+					DependsOn:    []string{"03-00"},
+					Requirements: []string{"RECAP-01", "RECAP-04"},
+					Type:         "execute",
+					GapClosure:   true,
+					Status:       "complete",
+					MustHaves: gsd.MustHaves{
+						Truths: []string{"the envelope carries every declared field"},
+						Artifacts: []gsd.MustHaveItem{{
+							Path:     "internal/render/recap.go",
+							Provides: "the plan projection",
+							From:     "internal/gsd/phase.go",
+							To:       "internal/render/recap.go",
+							Via:      "the element-type mirror",
+							Raw:      "path: internal/render/recap.go\nprovides: the plan projection\nnote: an unobserved key",
+						}},
+						KeyLinks:     []gsd.MustHaveItem{{Path: "internal/gsd/phase.go -> internal/render/recap.go"}},
+						Prohibitions: []string{"no second element type"},
+					},
+					Summary: &gsd.Summary{
+						ID:     "03-01",
+						File:   "03-01-SUMMARY.md",
+						Status: "complete",
+						Coverage: []gsd.SummaryCoverage{
+							{
+								ID:          "01",
+								Description: "the plan projection is published whole",
+								Requirement: "RECAP-01",
+								Verification: []gsd.SummaryVerification{
+									{Kind: "test", Ref: "internal/render/recap_test.go", Status: "pass"},
+								},
+								HumanJudgment: &yes,
+								Rationale:     "the key set is asserted, not sampled",
+							},
+							{
+								ID:          "02",
+								Description: "no human judgment was recorded",
+								Requirement: "RECAP-04",
+							},
+						},
+						Actuals:               gsd.SummaryActuals{Tokens: "62000", Tasks: "3", Commits: "6"},
+						KeyFiles:              gsd.SummaryKeyFiles{Created: []string{"internal/gsd/phase.go"}, Modified: []string{"internal/render/recap.go"}},
+						RequirementsCompleted: []string{"RECAP-01"},
+					},
+				},
+				{
+					ID:        "03-02",
+					File:      "plans/03-02-PLAN.md",
+					DependsOn: []string{"03-01"},
+					Type:      "execute",
+					Status:    "planned",
+					MustHaves: gsd.MustHaves{
+						Truths: []string{"a string-shaped item keeps its text"},
+						Artifacts: []gsd.MustHaveItem{
+							{Path: "internal/gsd/phase.go", Raw: "internal/gsd/phase.go"},
+						},
+						KeyLinks: []gsd.MustHaveItem{
+							{Path: "phase.go -> recap.go", Raw: "phase.go -> recap.go"},
+						},
+						Prohibitions: []string{},
+					},
+					// Wave and Autonomous absent: the source wrote neither, and the
+					// wire spells that null, never 0 and false.
+				},
+				{
+					ID:        "03-03",
+					File:      "03-03-PLAN.md",
+					DependsOn: []string{},
+					Status:    "planned",
+					// Requirements, MustHaves and Summary are all nil: the zero plan.
+				},
+				{
+					ID:        "03-04",
+					File:      "03-04-PLAN.md",
+					DependsOn: []string{"03-03"},
+					Status:    "planned",
+					// A summary that exists but could not be decoded keeps its place,
+					// flagged unread, its collections empty rather than null.
+					Summary: &gsd.Summary{
+						ID:     "03-04",
+						File:   "03-04-SUMMARY.md",
+						Unread: true,
+					},
+				},
+			},
+			PlanCount:    4,
+			SummaryCount: 2,
+		}},
+	}
+
+	var buf bytes.Buffer
+	if err := WriteRecapEnvelope(&buf, model); err != nil {
+		t.Fatalf("WriteRecapEnvelope: %v", err)
+	}
+	assertNoControlByteExceptNewline(t, "recap envelope", buf.String())
+
+	var got map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	phases := jsonArrayAt(t, got["phases"], "phases")
+	if len(phases) != 1 {
+		t.Fatalf("len(phases) = %d, want 1", len(phases))
+	}
+	plans := jsonArrayAt(t, jsonObjectAt(t, phases[0], "phases[0]")["plans"], "phases[0].plans")
+	if len(plans) != 4 {
+		t.Fatalf("len(phases[0].plans) = %d, want 4", len(plans))
+	}
+
+	planKeys := []string{"id", "file", "wave", "dependsOn", "autonomous", "requirements", "type", "gapClosure", "status", "mustHaves", "summary"}
+	for i, raw := range plans {
+		p := jsonObjectAt(t, raw, fmt.Sprintf("plans[%d]", i))
+		if !jsonKeySetIs(p, planKeys...) {
+			t.Errorf("plans[%d] keys = [%s], want [%s]", i, keyNames(p), strings.Join(planKeys, " "))
+		}
+	}
+
+	first := jsonObjectAt(t, plans[0], "plans[0]")
+	if first["id"] != "03-01" || first["file"] != "03-01-PLAN.md" {
+		t.Errorf("plans[0] identity = %v/%v, want 03-01/03-01-PLAN.md", first["id"], first["file"])
+	}
+	if first["wave"] != float64(2) {
+		t.Errorf("plans[0].wave = %#v, want 2", first["wave"])
+	}
+	if first["autonomous"] != true {
+		t.Errorf("plans[0].autonomous = %#v, want true", first["autonomous"])
+	}
+	if deps := jsonStringsAt(t, first["dependsOn"], "plans[0].dependsOn"); !sameStrings(deps, []string{"03-00"}) {
+		t.Errorf("plans[0].dependsOn = %v, want [03-00]", deps)
+	}
+	if reqs := jsonStringsAt(t, first["requirements"], "plans[0].requirements"); !sameStrings(reqs, []string{"RECAP-01", "RECAP-04"}) {
+		t.Errorf("plans[0].requirements = %v, want [RECAP-01 RECAP-04]", reqs)
+	}
+	if first["type"] != "execute" || first["gapClosure"] != true || first["status"] != "complete" {
+		t.Errorf("plans[0] scalars = %v/%v/%v, want execute/true/complete", first["type"], first["gapClosure"], first["status"])
+	}
+
+	mustHaves := jsonObjectAt(t, first["mustHaves"], "plans[0].mustHaves")
+	if !jsonKeySetIs(mustHaves, "truths", "artifacts", "keyLinks", "prohibitions") {
+		t.Errorf("plans[0].mustHaves keys = [%s], want exactly the four lists", keyNames(mustHaves))
+	}
+	artifacts := jsonArrayAt(t, mustHaves["artifacts"], "plans[0].mustHaves.artifacts")
+	if len(artifacts) != 1 {
+		t.Fatalf("len(plans[0].mustHaves.artifacts) = %d, want 1", len(artifacts))
+	}
+	item := jsonObjectAt(t, artifacts[0], "plans[0].mustHaves.artifacts[0]")
+	if !jsonKeySetIs(item, "path", "provides", "from", "to", "via", "raw") {
+		t.Errorf("artifact keys = [%s], want the six named fields", keyNames(item))
+	}
+	if item["path"] != "internal/render/recap.go" || item["provides"] != "the plan projection" {
+		t.Errorf("artifact = %v, want path and provides carried", item)
+	}
+	if item["from"] != "internal/gsd/phase.go" || item["to"] != "internal/render/recap.go" || item["via"] != "the element-type mirror" {
+		t.Errorf("artifact = %v, want the key-link endpoints carried", item)
+	}
+	const raw = "path: internal/render/recap.go\nprovides: the plan projection\nnote: an unobserved key"
+	if item["raw"] != raw {
+		t.Errorf("artifact.raw = %q, want the unfolded source map %q", item["raw"], raw)
+	}
+	if truths := jsonStringsAt(t, mustHaves["truths"], "plans[0].mustHaves.truths"); !sameStrings(truths, []string{"the envelope carries every declared field"}) {
+		t.Errorf("plans[0].mustHaves.truths = %v", truths)
+	}
+
+	summary := jsonObjectAt(t, first["summary"], "plans[0].summary")
+	if !jsonKeySetIs(summary, "file", "id", "status", "statusClass", "coverage", "actuals", "keyFiles", "requirementsCompleted", "unread") {
+		t.Errorf("plans[0].summary keys = [%s], want the full V9 projection", keyNames(summary))
+	}
+	if summary["file"] != "03-01-SUMMARY.md" || summary["status"] != "complete" || summary["statusClass"] != "" || summary["unread"] != false {
+		t.Errorf("summary identity = %v, want the file, the status, an empty class and false unread", summary)
+	}
+	keyFiles := jsonObjectAt(t, summary["keyFiles"], "plans[0].summary.keyFiles")
+	if !jsonKeySetIs(keyFiles, "created", "modified") {
+		t.Errorf("summary.keyFiles keys = [%s]", keyNames(keyFiles))
+	}
+	if created := jsonStringsAt(t, keyFiles["created"], "summary.keyFiles.created"); !sameStrings(created, []string{"internal/gsd/phase.go"}) {
+		t.Errorf("summary.keyFiles.created = %v", created)
+	}
+	if rc := jsonStringsAt(t, summary["requirementsCompleted"], "summary.requirementsCompleted"); !sameStrings(rc, []string{"RECAP-01"}) {
+		t.Errorf("summary.requirementsCompleted = %v", rc)
+	}
+	actuals := jsonObjectAt(t, summary["actuals"], "plans[0].summary.actuals")
+	if !jsonKeySetIs(actuals, "tokens", "tasks", "commits") {
+		t.Errorf("summary.actuals keys = [%s]", keyNames(actuals))
+	}
+	// Raw string scalars: a JSON number would decode as a float and fail here.
+	if actuals["tokens"] != "62000" || actuals["tasks"] != "3" || actuals["commits"] != "6" {
+		t.Errorf("summary.actuals = %v, want the raw strings preserved", actuals)
+	}
+	coverage := jsonArrayAt(t, summary["coverage"], "plans[0].summary.coverage")
+	if len(coverage) != 2 {
+		t.Fatalf("len(plans[0].summary.coverage) = %d, want 2", len(coverage))
+	}
+	entry := jsonObjectAt(t, coverage[0], "plans[0].summary.coverage[0]")
+	if !jsonKeySetIs(entry, "id", "description", "requirement", "verification", "humanJudgment", "rationale") {
+		t.Errorf("coverage[0] keys = [%s]", keyNames(entry))
+	}
+	if entry["humanJudgment"] != true || entry["rationale"] != "the key set is asserted, not sampled" {
+		t.Errorf("coverage[0] human judgment = %v/%v, want true and its rationale", entry["humanJudgment"], entry["rationale"])
+	}
+	verification := jsonArrayAt(t, entry["verification"], "plans[0].summary.coverage[0].verification")
+	if len(verification) != 1 {
+		t.Fatalf("len(coverage[0].verification) = %d, want 1", len(verification))
+	}
+	record := jsonObjectAt(t, verification[0], "plans[0].summary.coverage[0].verification[0]")
+	if !jsonKeySetIs(record, "kind", "ref", "status") || record["kind"] != "test" || record["status"] != "pass" {
+		t.Errorf("verification[0] = %v, want kind/ref/status carried", record)
+	}
+	if judged, ok := jsonObjectAt(t, coverage[1], "plans[0].summary.coverage[1]")["humanJudgment"]; !ok || judged != nil {
+		t.Errorf("coverage[1].humanJudgment = %#v, want present and null (absent is not false)", judged)
+	}
+
+	second := jsonObjectAt(t, plans[1], "plans[1]")
+	if second["file"] != "plans/03-02-PLAN.md" {
+		t.Errorf("plans[1].file = %v, want the nested inventory spelling", second["file"])
+	}
+	for _, key := range []string{"wave", "autonomous", "summary"} {
+		if v, ok := second[key]; !ok || v != nil {
+			t.Errorf("plans[1].%s = %#v, want present and null", key, v)
+		}
+	}
+	secondMustHaves := jsonObjectAt(t, second["mustHaves"], "plans[1].mustHaves")
+	secondArtifacts := jsonArrayAt(t, secondMustHaves["artifacts"], "plans[1].mustHaves.artifacts")
+	if len(secondArtifacts) != 1 {
+		t.Fatalf("len(plans[1].mustHaves.artifacts) = %d, want 1", len(secondArtifacts))
+	}
+	stringItem := jsonObjectAt(t, secondArtifacts[0], "plans[1].mustHaves.artifacts[0]")
+	if stringItem["path"] != "internal/gsd/phase.go" || stringItem["raw"] != "internal/gsd/phase.go" {
+		t.Errorf("a string-shaped item must keep its text in both path and raw: %v", stringItem)
+	}
+	if stringItem["provides"] != "" || stringItem["from"] != "" {
+		t.Errorf("a string-shaped item's unnamed fields must be present as empty strings: %v", stringItem)
+	}
+	if prohibitions := jsonArrayAt(t, secondMustHaves["prohibitions"], "plans[1].mustHaves.prohibitions"); prohibitions == nil || len(prohibitions) != 0 {
+		t.Errorf("plans[1].mustHaves.prohibitions = %#v, want [] and never null", secondMustHaves["prohibitions"])
+	}
+
+	third := jsonObjectAt(t, plans[2], "plans[2]")
+	for _, key := range []string{"dependsOn", "requirements"} {
+		list := jsonArrayAt(t, third[key], "plans[2]."+key)
+		if list == nil || len(list) != 0 {
+			t.Errorf("plans[2].%s = %#v, want [] for both an explicit empty sequence and a nil list", key, third[key])
+		}
+	}
+	thirdMustHaves := jsonObjectAt(t, third["mustHaves"], "plans[2].mustHaves")
+	for _, key := range []string{"truths", "artifacts", "keyLinks", "prohibitions"} {
+		list := jsonArrayAt(t, thirdMustHaves[key], "plans[2].mustHaves."+key)
+		if list == nil || len(list) != 0 {
+			t.Errorf("plans[2].mustHaves.%s = %#v, want []", key, thirdMustHaves[key])
+		}
+	}
+	if v, ok := third["summary"]; !ok || v != nil {
+		t.Errorf("plans[2].summary = %#v, want present and null for the unsummarized plan", v)
+	}
+
+	fourth := jsonObjectAt(t, plans[3], "plans[3]")
+	unread := jsonObjectAt(t, fourth["summary"], "plans[3].summary")
+	if unread["unread"] != true {
+		t.Errorf("plans[3].summary.unread = %v, want true", unread["unread"])
+	}
+	if coverage := jsonArrayAt(t, unread["coverage"], "plans[3].summary.coverage"); coverage == nil || len(coverage) != 0 {
+		t.Errorf("an unread summary's coverage = %#v, want []", unread["coverage"])
+	}
+	if id := unread["id"]; id != "03-04" {
+		t.Errorf("plans[3].summary.id = %v, want an unread summary to keep its identity", id)
+	}
+}
+
+// jsonObjectAt decodes one JSON object node, failing with its path rather than
+// panicking.
+func jsonObjectAt(t *testing.T, v any, what string) map[string]any {
+	t.Helper()
+	obj, ok := v.(map[string]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want a JSON object", what, v)
+	}
+	return obj
+}
+
+// jsonArrayAt decodes one JSON array node, returning nil for an explicit null
+// so callers can tell `[]` from `null`.
+func jsonArrayAt(t *testing.T, v any, what string) []any {
+	t.Helper()
+	if v == nil {
+		return nil
+	}
+	items, ok := v.([]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want a JSON array", what, v)
+	}
+	return items
+}
+
+// jsonStringsAt decodes an array node whose every element must be a string.
+func jsonStringsAt(t *testing.T, v any, what string) []string {
+	t.Helper()
+	items := jsonArrayAt(t, v, what)
+	out := make([]string, 0, len(items))
+	for i, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			t.Fatalf("%s[%d] = %#v, want a string", what, i, item)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// jsonKeySetIs reports whether the decoded object carries exactly the named
+// keys: as many keys as names, every name present.
+func jsonKeySetIs(m map[string]any, keys ...string) bool {
+	if len(m) != len(keys) {
+		return false
+	}
+	for _, key := range keys {
+		if _, ok := m[key]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// keyNames spells an object's keys sorted, for failure messages.
+func keyNames(m map[string]any) string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, " ")
+}
+
+// sameStrings compares two string lists in order.
+func sameStrings(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
 }

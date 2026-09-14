@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lmarques/efx-next/internal/log"
@@ -461,11 +463,15 @@ func derivePhaseStatus(plans []Plan, verificationStatus string) string {
 	}
 }
 
-// decodePlanFile decodes one plan artifact into the model's plan element.
+// decodePlanFile decodes one plan artifact into the model's plan element: the
+// frontmatter's structural fields, permissively, from every spelling the
+// corpus contains.
 //
 // It never returns an error: its second return value is the problem list, and a
 // decode failure costs the plan its fields, never its identity or its place in
 // the phase — RECAP-04's "never blank the output" held at artifact granularity.
+// An unknown key is ignored silently, because additive growth is the corpus's
+// observed direction and a new key must never be a problem.
 func decodePlanFile(path, entry string) (Plan, []Problem) {
 	plan := Plan{
 		ID:           log.Sanitize(planStem(entryBase(entry))),
@@ -495,15 +501,30 @@ func decodePlanFile(path, entry string) (Plan, []Problem) {
 	if err != nil {
 		return plan, []Problem{malformedFrontmatterProblem(path)}
 	}
+
+	plan.Wave = asIntPtr(fields["wave"])
+	plan.Autonomous = asBoolPtr(fields["autonomous"])
+	plan.DependsOn = listOrEmpty(asStringList(fields["depends_on"]))
+	plan.Requirements = listOrEmpty(asStringList(fields["requirements"]))
+	plan.Type = log.Sanitize(scalarString(fields["type"]))
+	plan.GapClosure = boolValue(fields["gap_closure"])
 	plan.Status = log.Sanitize(scalarString(fields["status"]))
-	return plan, nil
+	mustHaves, problems := decodeMustHaves(path, fields["must_haves"])
+	plan.MustHaves = mustHaves
+	return plan, problems
 }
 
-// decodeSummaryFile decodes one SUMMARY artifact.
+// decodeSummaryFile decodes one SUMMARY artifact at the full recorded V9 shape
+// rather than sampling its status (D-02's SUMMARY clause): status, coverage with
+// its per-entry verification and human judgment, the actuals counters, the
+// key-files lists and requirements-completed.
 //
 // Like decodePlanFile it never returns an error: a summary whose frontmatter
 // will not decode costs the summary its fields and is marked Unread, and it
-// keeps its identity and its pairing regardless.
+// keeps its identity and its pairing regardless. A missing key yields that
+// field's zero value and no problem; an unrecognised key is ignored silently.
+// StatusClass stays empty here: 03-03's single vocabulary classifier fills it,
+// the same extension-point shape as derivePhaseStatus's verification argument.
 func decodeSummaryFile(path, entry string) (Summary, []Problem) {
 	summary := Summary{
 		ID:                    log.Sanitize(summaryStem(entryBase(entry))),
@@ -529,8 +550,303 @@ func decodeSummaryFile(path, entry string) (Summary, []Problem) {
 		summary.Unread = true
 		return summary, []Problem{malformedFrontmatterProblem(path)}
 	}
+
 	summary.Status = log.Sanitize(scalarString(fields["status"]))
+	summary.Coverage = decodeSummaryCoverage(fields["coverage"])
+	summary.Actuals = SummaryActuals{
+		Tokens:  log.Sanitize(scalarString(nestedField(fields["actuals"], "tokens"))),
+		Tasks:   log.Sanitize(scalarString(nestedField(fields["actuals"], "tasks"))),
+		Commits: log.Sanitize(scalarString(nestedField(fields["actuals"], "commits"))),
+	}
+	summary.KeyFiles = SummaryKeyFiles{
+		Created:  listOrEmpty(asStringList(nestedField(fields["key-files"], "created"))),
+		Modified: listOrEmpty(asStringList(nestedField(fields["key-files"], "modified"))),
+	}
+	summary.RequirementsCompleted = listOrEmpty(asStringList(fields["requirements-completed"]))
 	return summary, nil
+}
+
+// nestedField reads one child key of a nested mapping, returning nil when the
+// parent is absent or is not a mapping. The actuals and key-files blocks stay
+// raw scalars in the model, never typed integers: the same type-drift class V12
+// records for current_phase applies here, so a `10` and a `"10"` both read back
+// `10`.
+func nestedField(parent any, key string) any {
+	if m, ok := parent.(map[string]any); ok {
+		return m[key]
+	}
+	return nil
+}
+
+// asIntPtr converts a decoded YAML value to *int, accepting an integer or a
+// quoted integer string and refusing anything else by leaving the pointer nil:
+// "absent in the source" and "a value this model cannot represent" are the same
+// answer to a consumer of an optional integer.
+func asIntPtr(v any) *int {
+	switch t := v.(type) {
+	case int:
+		return &t
+	case int64:
+		n := int(t)
+		return &n
+	case uint64:
+		n := int(t)
+		return &n
+	case string:
+		if n, err := strconv.Atoi(strings.TrimSpace(t)); err == nil {
+			return &n
+		}
+	}
+	return nil
+}
+
+// asBoolPtr converts a decoded YAML value to *bool: a boolean, or the strings
+// "true"/"false" in any case spelling. Anything else leaves the pointer nil, so
+// absent is never flattened into false.
+func asBoolPtr(v any) *bool {
+	switch t := v.(type) {
+	case bool:
+		return &t
+	case string:
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "true":
+			b := true
+			return &b
+		case "false":
+			b := false
+			return &b
+		}
+	}
+	return nil
+}
+
+// boolValue renders a decoded YAML value as a bool for the non-pointer fields,
+// where absent and false are the same published state.
+func boolValue(v any) bool {
+	if p := asBoolPtr(v); p != nil {
+		return *p
+	}
+	return false
+}
+
+// asStringList renders a decoded YAML value as a sanitized string list: a list
+// of scalars in any quoting form, a single bare string, or anything else
+// rendered as its one string form so nothing is silently dropped. An absent key
+// returns nil, which the callers turn into an empty non-nil list.
+func asStringList(v any) []string {
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case string:
+		return []string{log.Sanitize(t)}
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, item := range t {
+			out = append(out, log.Sanitize(scalarString(item)))
+		}
+		return out
+	case []string:
+		out := make([]string, 0, len(t))
+		for _, item := range t {
+			out = append(out, log.Sanitize(item))
+		}
+		return out
+	default:
+		return []string{log.Sanitize(scalarString(v))}
+	}
+}
+
+// listOrEmpty returns a non-nil list: an absent key and an explicit `[]` are
+// the same published `[]`, and only the pointer fields keep an absent/present
+// distinction.
+func listOrEmpty(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
+}
+
+// decodeMustHaves decodes a plan's must_haves block in either shape the corpus
+// carries: a map whose artifacts and key_links items are maps, and the same
+// lists whose items are plain strings. Both populate the one MustHaves type and
+// neither fails the plan.
+//
+// A must_haves that is present but not a mapping at all is a vocabulary drift,
+// not damage: the set is left empty and one low-severity problem records the
+// drift, because the plan itself is intact.
+func decodeMustHaves(path string, v any) (MustHaves, []Problem) {
+	mustHaves := MustHaves{
+		Truths:       []string{},
+		Artifacts:    []MustHaveItem{},
+		KeyLinks:     []MustHaveItem{},
+		Prohibitions: []string{},
+	}
+	switch t := v.(type) {
+	case nil:
+		return mustHaves, nil
+	case map[string]any:
+		// truths is a list of strings in every observed sample; a non-string
+		// item is preserved by its string form, because a numeric truth is a
+		// drift, not a failure.
+		mustHaves.Truths = listOrEmpty(asStringList(t["truths"]))
+		mustHaves.Artifacts = decodeMustHaveItems(t["artifacts"])
+		mustHaves.KeyLinks = decodeMustHaveItems(t["key_links"])
+		mustHaves.Prohibitions = prohibitionStatements(t["prohibitions"])
+		return mustHaves, nil
+	default:
+		rel := planningRel(path)
+		return mustHaves, []Problem{newProblem(rel, KindVocabulary, SeverityLow,
+			"%s: must_haves is not a mapping; its entries are unavailable and the plan continues", rel)}
+	}
+}
+
+// mustHaveItemKeys is the union of the key names the two itemed lists carry:
+// artifacts spell `path`/`provides`, key links add the `from`/`to`/`via`
+// endpoints. One item type covers both lists, so the decode reads the whole
+// union and folds any other key into Raw rather than dropping it.
+var mustHaveItemKeys = []string{"path", "provides", "from", "to", "via"}
+
+// decodeMustHaveItems decodes an artifacts or key_links list in either observed
+// shape into the one item type. A string item becomes an item whose Path and
+// Raw both carry the text, so no source text is lost and a consumer can tell
+// the shapes apart by reading Raw against the structured fields.
+func decodeMustHaveItems(v any) []MustHaveItem {
+	switch t := v.(type) {
+	case nil:
+		return []MustHaveItem{}
+	case []any:
+		out := make([]MustHaveItem, 0, len(t))
+		for _, item := range t {
+			out = append(out, decodeMustHaveItem(item))
+		}
+		return out
+	default:
+		return []MustHaveItem{decodeMustHaveItem(v)}
+	}
+}
+
+// decodeMustHaveItem decodes one item. A map item reads the union's scalars
+// into their fields and stores every key this model does not name in Raw as
+// `key: value` lines, in sorted order so the rendering is deterministic.
+func decodeMustHaveItem(v any) MustHaveItem {
+	m, ok := v.(map[string]any)
+	if !ok {
+		s := log.Sanitize(scalarString(v))
+		return MustHaveItem{Path: s, Raw: s}
+	}
+	item := MustHaveItem{
+		Path:     log.Sanitize(scalarString(m["path"])),
+		Provides: log.Sanitize(scalarString(m["provides"])),
+		From:     log.Sanitize(scalarString(m["from"])),
+		To:       log.Sanitize(scalarString(m["to"])),
+		Via:      log.Sanitize(scalarString(m["via"])),
+	}
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		if !knownMustHaveKey(key) {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return item
+	}
+	sort.Strings(keys)
+	raw := make([]string, 0, len(keys))
+	for _, key := range keys {
+		raw = append(raw, key+": "+log.Sanitize(scalarString(m[key])))
+	}
+	item.Raw = strings.Join(raw, "\n")
+	return item
+}
+
+// knownMustHaveKey reports whether a key has a field of its own on MustHaveItem.
+func knownMustHaveKey(key string) bool {
+	for _, known := range mustHaveItemKeys {
+		if key == known {
+			return true
+		}
+	}
+	return false
+}
+
+// prohibitionStatements decodes a prohibitions list into its statement texts.
+// The corpus's entry is a map carrying `statement` beside the producer's own
+// `status`/`reason` bookkeeping; those siblings belong to the plan artifact,
+// not to the published prohibition, so the statement text is what the model
+// keeps.
+func prohibitionStatements(v any) []string {
+	switch t := v.(type) {
+	case nil:
+		return []string{}
+	case string:
+		return []string{log.Sanitize(t)}
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, item := range t {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, log.Sanitize(scalarString(m["statement"])))
+				continue
+			}
+			out = append(out, log.Sanitize(scalarString(item)))
+		}
+		return out
+	default:
+		return []string{log.Sanitize(scalarString(v))}
+	}
+}
+
+// decodeSummaryCoverage decodes the coverage list: each entry's identity, its
+// per-entry verification records, and its human-judgment flag — decoded at the
+// position the artifacts put it, per coverage entry — with its rationale. A
+// non-map entry keeps its string form as the description rather than
+// disappearing.
+func decodeSummaryCoverage(v any) []SummaryCoverage {
+	list, ok := v.([]any)
+	if !ok {
+		return []SummaryCoverage{}
+	}
+	out := make([]SummaryCoverage, 0, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			out = append(out, SummaryCoverage{Description: log.Sanitize(scalarString(item))})
+			continue
+		}
+		out = append(out, SummaryCoverage{
+			ID:            log.Sanitize(scalarString(m["id"])),
+			Description:   log.Sanitize(scalarString(m["description"])),
+			Requirement:   log.Sanitize(scalarString(m["requirement"])),
+			Verification:  decodeSummaryVerification(m["verification"]),
+			HumanJudgment: asBoolPtr(m["human_judgment"]),
+			Rationale:     log.Sanitize(scalarString(m["rationale"])),
+		})
+	}
+	return out
+}
+
+// decodeSummaryVerification decodes one coverage entry's verification records.
+// `status` is the field V9 names; `kind` and `ref` are read beside it because
+// every sampled artifact carries them and dropping them would narrow the decode
+// for no reason.
+func decodeSummaryVerification(v any) []SummaryVerification {
+	list, ok := v.([]any)
+	if !ok {
+		return []SummaryVerification{}
+	}
+	out := make([]SummaryVerification, 0, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			out = append(out, SummaryVerification{Ref: log.Sanitize(scalarString(item))})
+			continue
+		}
+		out = append(out, SummaryVerification{
+			Kind:   log.Sanitize(scalarString(m["kind"])),
+			Ref:    log.Sanitize(scalarString(m["ref"])),
+			Status: log.Sanitize(scalarString(m["status"])),
+		})
+	}
+	return out
 }
 
 // malformedFrontmatterProblem is the exactly-one problem a frontmatter that
