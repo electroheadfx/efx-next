@@ -93,6 +93,47 @@ func TestParseCurrentFixture(t *testing.T) {
 	if first.Name != "Headless Foundation" {
 		t.Errorf("phase 1 Name = %q, want %q", first.Name, "Headless Foundation")
 	}
+	// The detail section's display data: the labels carry their own emphasis,
+	// so they are read from the raw lines rather than the matched ones.
+	if first.Goal == "" {
+		t.Error("phase 1 Goal is empty, want the `**Goal**:` line's text")
+	}
+	if first.Mode != "mvp" {
+		t.Errorf("phase 1 Mode = %q, want %q", first.Mode, "mvp")
+	}
+	if len(first.SuccessCriteria) != 2 {
+		t.Errorf("phase 1 SuccessCriteria = %v, want the two numbered items", first.SuccessCriteria)
+	}
+}
+
+// TestParseMilestoneGroupedFixture is the layout-B end to end: the root file's
+// `## Milestones` section, its bullets and the per-milestone detail file all
+// resolve into one model.
+func TestParseMilestoneGroupedFixture(t *testing.T) {
+	root := fixtureRoot(t, "milestone-grouped")
+
+	m, err := Parse(root)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if m.Project.Layout != LayoutMilestoneGrouped {
+		t.Errorf("Project.Layout = %q, want %q", m.Project.Layout, LayoutMilestoneGrouped)
+	}
+	if m.Roadmap.Layout != LayoutMilestoneGrouped {
+		t.Errorf("Roadmap.Layout = %q, want %q", m.Roadmap.Layout, LayoutMilestoneGrouped)
+	}
+	if len(m.Phases) != 3 {
+		t.Fatalf("len(Phases) = %d, want 3: %v", len(m.Phases), phaseIDs(m.Phases))
+	}
+	if m.Totals.Phases != 3 || m.Totals.Plans != 1 || m.Totals.Summaries != 0 {
+		t.Errorf("Totals = %+v, want 3 phases / 1 plan / 0 summaries", m.Totals)
+	}
+	if len(m.Problems) != 0 {
+		t.Errorf("Problems = %v, want none on a healthy fixture", m.Problems)
+	}
+	if len(m.Roadmap.Milestones) != 1 || m.Roadmap.Milestones[0].Label != "v0.1.0" {
+		t.Errorf("Roadmap.Milestones = %+v, want the one v0.1.0 ROADMAP file", m.Roadmap.Milestones)
+	}
 }
 
 // TestParseEmptyPlanning is the D-05 empty-project case: no `.planning/` at all

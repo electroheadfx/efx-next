@@ -137,10 +137,14 @@ type roadmapRead struct {
 	Problems []Problem
 }
 
-// readRoadmap reads the root ROADMAP.md.
+// readRoadmap reads the root ROADMAP.md and every per-milestone ROADMAP file.
 //
 // A missing ROADMAP is a state, not damage: a project with phase directories
-// but no roadmap still inventories its phases.
+// but no roadmap still inventories its phases. The per-milestone files are read
+// after the root document so their phase *detail* headings fill in the phases
+// the root bullets named: mergeInventory takes display fields from the last
+// source, so a name the milestone file spells out outranks the root's one-line
+// bullet.
 func readRoadmap(root string) roadmapRead {
 	out := roadmapRead{
 		Phases:   make([]Phase, 0),
@@ -151,20 +155,34 @@ func readRoadmap(root string) roadmapRead {
 	}
 	path := filepath.Join(planningDir(root), "ROADMAP.md")
 	data, err := readArtifact(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return out
-		}
+	switch {
+	case err == nil:
+		out.Layout = roadmapLayout(data)
+		out.Phases = scanRoadmapDocument(data, "")
+		out.Rows = scanProgressTable(splitLines(data))
+	case errors.Is(err, os.ErrNotExist):
+		// Absence is state: no ROADMAP still yields the directory inventory.
+	default:
 		out.Problems = append(out.Problems, newProblem(
 			relTo(root, path), KindUnreadable, SeverityHigh, "read %s: %v", relTo(root, path), err))
-		return out
 	}
 
-	lines := splitLines(data)
-	out.Layout = roadmapLayout(data)
-	out.Phases = scanRoadmapDocument(data, "")
-	out.Rows = scanProgressTable(lines)
+	ms := readMilestoneRoadmaps(root)
+	if ms.Found {
+		// Per-milestone ROADMAP files are what makes a project
+		// milestone-grouped, whatever the root document looks like.
+		out.Layout = LayoutMilestoneGrouped
+	}
+	out.Phases = append(out.Phases, ms.Phases...)
+	out.Rows = append(out.Rows, ms.Rows...)
+	out.Problems = append(out.Problems, ms.Problems...)
+
+	seen := make(map[string]bool, len(out.Phases))
 	for _, p := range out.Phases {
+		if seen[p.ID] {
+			continue
+		}
+		seen[p.ID] = true
 		out.PhaseIDs = append(out.PhaseIDs, p.ID)
 	}
 	return out

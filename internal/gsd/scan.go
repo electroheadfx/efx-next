@@ -159,6 +159,63 @@ func (scan *treeScan) readMilestones(dir string) {
 	}
 }
 
+// milestoneRead is the per-milestone half of the ROADMAP read: the phase detail
+// a milestone-grouped project keeps in `.planning/milestones/*-ROADMAP.md`.
+type milestoneRead struct {
+	Found    bool
+	Phases   []Phase
+	Rows     []progressRow
+	Problems []Problem
+}
+
+// readMilestoneRoadmaps reads every `.planning/milestones/*-ROADMAP.md`.
+//
+// These files are optional inputs: a flat project has none, and their absence
+// is state, not damage. An entry that exists but cannot be read is damage,
+// reported the same way an unreadable root ROADMAP is. Each file's phases carry
+// the milestone label from its filename stem, so a phase declared only there is
+// still attributable to a milestone.
+func readMilestoneRoadmaps(root string) milestoneRead {
+	out := milestoneRead{
+		Phases:   make([]Phase, 0),
+		Rows:     make([]progressRow, 0),
+		Problems: make([]Problem, 0),
+	}
+	dir := filepath.Join(planningDir(root), "milestones")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return out
+		}
+		rel := relTo(root, dir)
+		out.Problems = append(out.Problems, newProblem(
+			rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err))
+		return out
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, "-ROADMAP.md") {
+			continue
+		}
+		out.Found = true
+		path := filepath.Join(dir, name)
+		if !underDir(dir, path) {
+			continue
+		}
+		data, err := readArtifact(path)
+		if err != nil {
+			rel := relTo(root, path)
+			out.Problems = append(out.Problems, newProblem(
+				rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err))
+			continue
+		}
+		label := milestoneLabel(name)
+		out.Phases = append(out.Phases, scanRoadmapDocument(data, label)...)
+		out.Rows = append(out.Rows, scanProgressTable(splitLines(data))...)
+	}
+	return out
+}
+
 // phaseFromDir builds the directory-sourced half of a phase entry: identity
 // from the directory name, and the shallow plan/summary counts this plan owns.
 // 03-02 replaces the counts with the plan-scan predicate port and deepens the

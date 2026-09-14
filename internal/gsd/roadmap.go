@@ -35,6 +35,10 @@ var (
 	// phase: `## Milestones`, `## v0.1.0`, `## M3`.
 	milestoneHeadingRe = regexp.MustCompile(`(?i)^(?:milestones?|v?\d+\.\d+\.\d+|m\d+)\b`)
 
+	// milestoneSectionRe reads the section heading that groups a project's
+	// phases under milestones rather than under `## Phases`.
+	milestoneSectionRe = regexp.MustCompile(`(?i)^milestones?\b`)
+
 	countdownRe = regexp.MustCompile(`\((\d+)\s*/\s*(\d+)\s+plans?\)`)
 	insertedRe  = regexp.MustCompile(`(?i)\(INSERTED\)`)
 
@@ -45,7 +49,7 @@ var (
 	goalLineRe         = regexp.MustCompile(`(?i)^\s*\*\*Goal(?::\*\*|\*\*:)\s*(.*)$`)
 	modeLineRe         = regexp.MustCompile(`(?i)^\s*\*\*Mode(?::\*\*|\*\*:)\s*(.*)$`)
 	requirementsLineRe = regexp.MustCompile(`(?i)^\s*\*\*Requirements(?::\*\*|\*\*:)\s*(.*)$`)
-	criteriaLineRe     = regexp.MustCompile(`(?i)^\s*\*\*Success Criteria(?::\*\*|\*\*:)?\s*$`)
+	criteriaLineRe     = regexp.MustCompile(`(?i)^\s*\*\*Success Criteria(?:\*\*\s*(?:\([^)]*\))?|:\*\*)\s*:?[ \t]*$`)
 	numberedItemRe     = regexp.MustCompile(`^\s*\d+[.)]\s+(\S.*)$`)
 )
 
@@ -57,20 +61,45 @@ var (
 // one is optional: a missing section yields no phases from that source and no
 // problem — absence is state, not damage.
 func scanRoadmapDocument(content []byte, milestone string) []Phase {
-	lines := splitEmphasisStripped(content)
+	raw := splitLines(content)
+	lines := stripEmphasisLines(raw)
 	bullets := scanPhaseBullets(lines, milestone)
-	headings := scanPhaseHeadings(lines, milestone)
+	// Headings are matched on the emphasis-stripped lines, but their sections
+	// are read from the raw lines: the detail labels (`**Goal**:`) carry their
+	// own emphasis, and stripping it would hide the label from the reader.
+	headings := scanPhaseHeadings(raw, lines, milestone)
 	return mergeInventory(bullets, headings)
 }
 
-// roadmapLayout classifies a ROADMAP document's layout from its headings.
+// roadmapLayout classifies a ROADMAP document's layout from its headings — a
+// read of the heading structure, never a count of matches, so a flat ROADMAP
+// with one bullet and a milestone-grouped ROADMAP with one milestone stay
+// distinguishable.
+//
+// The document is milestone-grouped when it carries a `## Milestones` section,
+// or when its phase bullets sit under a milestone-labelled heading rather than
+// under `## Phases`. Anything else is flat.
 func roadmapLayout(content []byte) string {
-	for _, line := range splitLines(content) {
+	lines := splitLines(content)
+	for _, line := range lines {
 		text, ok := headingText(line)
 		if !ok {
 			continue
 		}
-		if milestoneHeadingRe.MatchString(strings.TrimSpace(text)) {
+		if milestoneSectionRe.MatchString(strings.TrimSpace(text)) {
+			return LayoutMilestoneGrouped
+		}
+	}
+	section := ""
+	for _, line := range lines {
+		if text, ok := headingText(line); ok {
+			section = strings.TrimSpace(text)
+			continue
+		}
+		if !phaseBulletRe.MatchString(stripEmphasis(line)) {
+			continue
+		}
+		if milestoneHeadingRe.MatchString(section) {
 			return LayoutMilestoneGrouped
 		}
 	}
@@ -107,8 +136,10 @@ func scanPhaseBullets(lines []string, milestone string) []Phase {
 	return out
 }
 
-// scanPhaseHeadings reads the phase detail headings and their sections.
-func scanPhaseHeadings(lines []string, milestone string) []Phase {
+// scanPhaseHeadings reads the phase detail headings and their sections. Lines
+// are the emphasis-stripped lines headings are matched on; raw is the same
+// document, read for the section bodies.
+func scanPhaseHeadings(raw, lines []string, milestone string) []Phase {
 	out := make([]Phase, 0)
 	for i := 0; i < len(lines); i++ {
 		m := phaseHeadingRe.FindStringSubmatch(lines[i])
@@ -125,7 +156,7 @@ func scanPhaseHeadings(lines []string, milestone string) []Phase {
 			RequirementsList: []string{},
 		}
 		end := detailSectionEnd(lines, i)
-		readPhaseDetail(lines[i+1:end], &p)
+		readPhaseDetail(raw[i+1:end], &p)
 		out = append(out, p)
 		i = end - 1
 	}
@@ -499,15 +530,14 @@ func fillDisplay(dst *Phase, src Phase) {
 	}
 }
 
-// splitEmphasisStripped splits content into lines with markdown emphasis
-// markers removed, so a bolded phase reference matches the same pattern as a
-// plain one.
-func splitEmphasisStripped(content []byte) []string {
-	lines := splitLines(content)
+// stripEmphasisLines returns a copy of lines with markdown emphasis markers
+// removed, so a bolded phase reference matches the same pattern as a plain one.
+func stripEmphasisLines(lines []string) []string {
+	out := make([]string, len(lines))
 	for i, line := range lines {
-		lines[i] = stripEmphasis(line)
+		out[i] = stripEmphasis(line)
 	}
-	return lines
+	return out
 }
 
 // splitLines splits content into CRLF-tolerant lines.
