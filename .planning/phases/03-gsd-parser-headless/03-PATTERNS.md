@@ -3,7 +3,7 @@
 **Mapped:** 2026-09-14
 **Revised:** 2026-09-14 — the five decode/derivation files split out of `phase.go` and `model.go` during planning (`verify.go`, `uat.go`, `vocabulary.go`, `flags.go`, `position.go`) are now classified and assigned; the original 17 rows are unchanged.
 **Files analyzed:** 22 (17 new, 5 modified)
-**Analogs found:** 20 / 22 (2 partial — structural analog only, decode/ordering semantics come from RESEARCH patterns)
+**Analogs found:** 21 / 22 — 8 exact, 10 role-match, 3 partial (structural analog only; decode/ordering semantics come from RESEARCH patterns). The one file with no analog is `go.mod`/`go.sum`.
 
 Every analog path below was verified git-tracked with `git ls-files -- <path>` (non-empty). No gitignored mirror paths are cited.
 
@@ -212,7 +212,7 @@ func ParseWindow(lines []string, token string) Window {
 		}
 ```
 
-The convention is: scan line by line, anchor on a structural prefix, **discard what does not match rather than erroring**, and return a zero-valued-but-non-nil model. For ROADMAP/STATE that becomes: level-agnostic heading anchor (`#{2,4}` — RESEARCH Pattern 2), bullet anchor, table rows keyed by header name (never by column count, Pitfall 9), everything optional (RECAP-04). A line that matches nothing is not a problem; only unreadable/malformed/torn/referenced-but-absent artifacts are (Pitfall 6).
+The convention is: scan line by line, anchor on a structural prefix, **discard what does not match rather than erroring**, and return a zero-valued-but-non-nil model. For ROADMAP/STATE that becomes: level-agnostic heading anchor (`#{2,4}` — RESEARCH Pattern 2), bullet anchor, table rows keyed by header name (never by column count, Pitfall 9), everything optional (RECAP-04). A line that matches nothing is not a problem; only unreadable, malformed and torn artifacts are (Pitfall 6 — narrowed during planning: a declared phase with no directory is state, not damage, and emits nothing).
 
 Note the shared-state-free signature style: `ParseWindow(lines []string, token string) Window` is a pure function over already-read input. Keep `roadmap.go`/`state.go` the same shape — take `[]byte`/`string`, return parsed structs plus `[]Problem` — and let only `scan.go` do I/O. That keeps the unit tests fixture-string-based (see the test section below).
 
@@ -310,7 +310,7 @@ func (e *Error) Error() string {
 func (e *Error) Unwrap() error { return e.Err }
 ```
 
-Same shape, different names: the problem kind constants are a documented block of short strings (`torn`, `malformed-frontmatter`, `unreadable`, `vocabulary`, `referenced-but-absent` — RESEARCH A4) with a severity rule stated once. `Error()`'s "names the operation and the path it concerns" is the convention `problems[].message` should read like. Note the contrast the phase depends on: `internal/watch` errors ABORT; `problems` NEVER change the exit code (D-05) — the typed-error convention is shared, the failure policy is deliberately different.
+Same shape, different names: the problem kind constants are a documented block of short strings (`torn`, `malformed-frontmatter`, `unreadable`, `vocabulary`) with a severity rule stated once — RESEARCH A4's list minus `referenced-but-absent`, which planning dropped deliberately: a phase the ROADMAP declares with no directory is state the inventory publishes (`Dir == ""`), not damage it reports, and `SeverityMedium` is therefore declared and ranked but emitted by no rule in this phase. `Error()`'s "names the operation and the path it concerns" is the convention `problems[].message` should read like. Note the contrast the phase depends on: `internal/watch` errors ABORT; `problems` NEVER change the exit code (D-05) — the typed-error convention is shared, the failure policy is deliberately different.
 
 ---
 
@@ -721,12 +721,12 @@ Files (or file-halves) with no close match in this repo; the planner should poin
 
 **Phase:** 3 - GSD Parser (Headless)
 **Files classified:** 22 (17 new, 5 modified)
-**Analogs found:** 20 / 22
+**Analogs found:** 21 / 22 (8 exact, 10 role-match, 3 partial, 1 none)
 
 ### Coverage
 - Files with exact analog: 8 (`model.go`, `recap.go`, `recap_text.go`, `cmd/efx-next/main.go`, `cli_contract_test.go`, `readonly_test.go`, `hostile_test.go`, `internal/gsd/*_test.go`)
 - Files with role-match analog: 10 (`scan.go`, `roadmap.go`, `state.go`, `problems.go`, `testdata/`, `verify.go`, `uat.go`, `vocabulary.go`, `flags.go`, `position.go`)
-- Files with partial analog only: 4 (`frontmatter.go`, `phase.go`, `order.go`, and `order.go`'s semantics port)
+- Files with partial analog only: 3 (`frontmatter.go` — no YAML precedent in the repo, so the decode half follows RESEARCH; `phase.go` — the aggregation shape matches, the plan/summary semantics are ported from `plan-scan.cjs`; `order.go` — the pure-function shape matches, the comparison semantics are ported from `phase-id.cjs`)
 - Files with no analog at all: 1 (`go.mod`/`go.sum` — one pinned module, version verified offline)
 
 ### Key Patterns Identified
@@ -742,4 +742,4 @@ Files (or file-halves) with no close match in this repo; the planner should poin
 `/Users/lmarques/Dev/efx-next/.planning/phases/03-gsd-parser-headless/03-PATTERNS.md`
 
 ### Ready for Planning
-Pattern mapping complete. The planner can reference each analog's `file:line` excerpts directly in PLAN.md actions; the two partial-analog halves (`frontmatter.go` YAML decode, `order.go` comparison port) should cite the RESEARCH patterns instead.
+Pattern mapping complete. The planner can reference each analog's `file:line` excerpts directly in PLAN.md actions; the three partial-analog files (`frontmatter.go`'s YAML decode, `phase.go`'s plan/summary semantics, `order.go`'s comparison port) should cite the RESEARCH patterns instead.
