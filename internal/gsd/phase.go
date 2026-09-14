@@ -935,6 +935,34 @@ func artifactFrontmatter(path string) (raw []byte, unclosed bool, err error) {
 	return nil, opensFenceWithoutClose(path), nil
 }
 
+// classifyFrontmatterRegion reads an artifact's bounded frontmatter region for a
+// reader that does not decode fields through it — ROADMAP.md and STATE.md, the
+// two documents whose frontmatter is classified but never interpreted — and
+// returns the region plus the exactly-one problem for each damage class: a fence
+// that opened without closing, a region that does not decode as YAML, and a read
+// that failed.
+//
+// A nil region with no problems is a state, never damage: a document with no
+// frontmatter at all and an empty file both answer the same way (03-01's LOCK).
+// The region is returned so a caller that re-reads its scalars from raw text can
+// do so.
+func classifyFrontmatterRegion(path string) (raw []byte, problems []Problem) {
+	raw, unclosed, err := artifactFrontmatter(path)
+	switch {
+	case err != nil:
+		rel := planningRel(path)
+		return nil, []Problem{newProblem(rel, KindUnreadable, SeverityHigh, "read %s: %v", rel, err)}
+	case unclosed:
+		return nil, []Problem{malformedFrontmatterProblem(path)}
+	case raw == nil:
+		return nil, nil
+	}
+	if _, derr := decodeFrontmatter(raw); derr != nil {
+		return nil, []Problem{malformedFrontmatterProblem(path)}
+	}
+	return raw, nil
+}
+
 // opensFenceWithoutClose reports whether an artifact's first line is a
 // frontmatter fence — the case SplitFrontmatter folds into "no frontmatter"
 // when the closing fence is missing.

@@ -3,6 +3,7 @@ package gsd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -255,7 +256,10 @@ func milestoneLabel(name string) string {
 // A region that does not close inside the cap returns ErrFrontmatterUnclosed:
 // the caller learns the read was truncated rather than receiving a silently
 // empty region. An artifact with no frontmatter at all returns a nil region and
-// a nil error, which is a state, not damage.
+// a nil error, which is a state, not damage — and a zero-byte artifact is
+// exactly that state: a readable file with nothing in it owes no problem, so
+// the EOF a read of it reports is folded into "no region" rather than being
+// published as an unreadable artifact.
 func readFrontmatter(file string) ([]byte, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -264,8 +268,13 @@ func readFrontmatter(file string) ([]byte, error) {
 	defer f.Close()
 	head := make([]byte, frontmatterReadCap)
 	n, err := f.Read(head)
-	if err != nil && n == 0 {
-		return nil, err
+	if err != nil {
+		if n == 0 && errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		if n == 0 {
+			return nil, err
+		}
 	}
 	raw, _, ok := SplitFrontmatter(head[:n])
 	if !ok {

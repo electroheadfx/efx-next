@@ -174,6 +174,11 @@ func readRoadmap(root string) roadmapRead {
 	data, err := readArtifact(path)
 	switch {
 	case err == nil:
+		// The ROADMAP's frontmatter is classified even though no field of it is
+		// read: malformed or truncated frontmatter is damage to report, and the
+		// bullets and detail sections below the region still scan (RECAP-04).
+		_, fmProblems := classifyFrontmatterRegion(path)
+		out.Problems = append(out.Problems, fmProblems...)
 		out.Layout = roadmapLayout(data)
 		out.Phases = scanRoadmapDocument(data, "")
 		out.Rows = scanProgressTable(splitLines(data))

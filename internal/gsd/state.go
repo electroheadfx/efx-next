@@ -22,6 +22,10 @@ const stateFile = "STATE.md"
 //
 // A missing STATE.md yields the zero State and no problem: a project with no
 // STATE is a state, not damage. An unreadable one is damage reported as data.
+// A damaged frontmatter region — one that never closed, one that does not decode
+// and one read through the cap — degrades the extract to the empty State with
+// exactly one problem, because a body that may sit inside an unterminated region
+// must not be published as if it were settled.
 func readState(root string) (State, string, []Problem) {
 	state := State{
 		Blockers:     []string{},
@@ -40,9 +44,19 @@ func readState(root string) (State, string, []Problem) {
 		return state, "", problems
 	}
 
-	raw, body, ok := SplitFrontmatter(data)
+	raw, fmProblems := classifyFrontmatterRegion(path)
+	if len(fmProblems) > 0 {
+		// Damaged frontmatter degrades the extract to the empty State with
+		// exactly one problem rather than reading a body that may sit inside an
+		// unterminated region: the file keeps its place in the model, none of
+		// its fields are published, and the damage is what the model says about
+		// it.
+		return state, "", fmProblems
+	}
+
 	milestone := ""
-	if ok {
+	body := data
+	if raw != nil {
 		// Frontmatter scalars are re-read from the raw text, never from the
 		// decoded value: `current_phase: 02` and `gsd_state_version: 1.0` are
 		// identifiers, and a YAML decode would render them 2 and 1.
@@ -57,6 +71,9 @@ func readState(root string) (State, string, []Problem) {
 			CompletedPhases: frontmatterScalar(raw, "completed_phases"),
 			TotalPlans:      frontmatterScalar(raw, "total_plans"),
 			CompletedPlans:  frontmatterScalar(raw, "completed_plans"),
+		}
+		if _, b, ok := SplitFrontmatter(data); ok {
+			body = b
 		}
 	}
 
