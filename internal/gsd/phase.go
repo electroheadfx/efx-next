@@ -277,6 +277,15 @@ func decodePhaseDir(dir string) (Phase, []Problem) {
 		phase.Verification = &verification
 	}
 
+	// The UAT artifact is optional in the same way, and a derivative file such
+	// as `01-POST-UAT-PLAN.md` is never it: the filename family's rank function
+	// refuses a name outside it.
+	if path := findUAT(dir, token); path != "" {
+		uat, uprobs := decodeUAT(path)
+		problems = append(problems, uprobs...)
+		phase.UAT = &uat
+	}
+
 	for i := range phase.Plans {
 		phase.Plans[i].Status = derivePlanStatus(phase.Plans[i].Status, phase.Plans[i].Summary)
 	}

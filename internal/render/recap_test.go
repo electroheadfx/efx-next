@@ -454,6 +454,73 @@ func TestRecapEnvelopeProjectsVerification(t *testing.T) {
 	}
 }
 
+// TestRecapEnvelopeProjectsUAT pins the UAT projection at the wire: every item
+// lands with its result raw — the bracket form included — and a phase with no
+// UAT marshals `uat` as `null`, because "not tested yet" is a state of its own.
+func TestRecapEnvelopeProjectsUAT(t *testing.T) {
+	model := gsd.Model{
+		Phases: []gsd.Phase{
+			{
+				ID: "2",
+				UAT: &gsd.UAT{
+					File:        "02-UAT.md",
+					Status:      "complete",
+					StatusClass: "known",
+					Items: []gsd.UATItem{
+						{Name: "OSC 52 yank and paste round-trip", Expected: "the clipboard receives the full hash", Result: "pass", ResultClass: "known"},
+						{Name: "Filter marker clears on Esc", Expected: "the marker disappears", Result: "[pending]", Notes: "not run yet"},
+					},
+				},
+			},
+			// No UAT family file: the normal pre-testing state.
+			{ID: "3"},
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := WriteRecapEnvelope(&buf, model); err != nil {
+		t.Fatalf("WriteRecapEnvelope: %v", err)
+	}
+	assertNoControlByteExceptNewline(t, "recap envelope", buf.String())
+
+	var got map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	phases := jsonArrayAt(t, got["phases"], "phases")
+	if len(phases) != 2 {
+		t.Fatalf("len(phases) = %d, want 2", len(phases))
+	}
+
+	first := jsonObjectAt(t, phases[0], "phases[0]")
+	uat := jsonObjectAt(t, first["uat"], "phases[0].uat")
+	if !jsonKeySetIs(uat, "status", "statusClass", "items") {
+		t.Errorf("uat keys = [%s], want status/statusClass/items", keyNames(uat))
+	}
+	if uat["status"] != "complete" || uat["statusClass"] != "known" {
+		t.Errorf("uat = %v, want the status and its class", uat)
+	}
+	items := jsonArrayAt(t, uat["items"], "phases[0].uat.items")
+	if len(items) != 2 {
+		t.Fatalf("len(items) = %d, want 2", len(items))
+	}
+	item := jsonObjectAt(t, items[1], "uat.items[1]")
+	if !jsonKeySetIs(item, "name", "expected", "result", "resultClass", "notes") {
+		t.Errorf("uat item keys = [%s], want name/expected/result/resultClass/notes", keyNames(item))
+	}
+	if item["result"] != "[pending]" {
+		t.Errorf("items[1].result = %v, want the bracket form preserved", item["result"])
+	}
+	if item["notes"] != "not run yet" || item["name"] != "Filter marker clears on Esc" {
+		t.Errorf("items[1] = %v, want the name and the reporter's notes", item)
+	}
+
+	second := jsonObjectAt(t, phases[1], "phases[1]")
+	if v, ok := second["uat"]; !ok || v != nil {
+		t.Errorf("phases[1].uat = %#v, want present and null for a phase with no UAT file", v)
+	}
+}
+
 // jsonObjectAt decodes one JSON object node, failing with its path rather than
 // panicking.
 func jsonObjectAt(t *testing.T, v any, what string) map[string]any {

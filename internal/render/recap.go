@@ -160,6 +160,26 @@ type jsonRecapPhase struct {
 	Requirements     []string               `json:"requirements"`
 	SuccessCriteria  []string               `json:"successCriteria"`
 	Verification     *jsonRecapVerification `json:"verification"`
+	UAT              *jsonRecapUAT          `json:"uat"`
+}
+
+// jsonRecapUAT is the phase's decoded UAT artifact. Like the verification
+// pointer it is nil for "no UAT file in this phase directory", which marshals
+// `null` and is never flattened into an empty object.
+type jsonRecapUAT struct {
+	Status      string             `json:"status"`
+	StatusClass string             `json:"statusClass"`
+	Items       []jsonRecapUATItem `json:"items"`
+}
+
+// jsonRecapUATItem is one UAT item: its name, its expected behaviour, the
+// result raw and the classification derived from it, plus the reporter's prose.
+type jsonRecapUATItem struct {
+	Name        string `json:"name"`
+	Expected    string `json:"expected"`
+	Result      string `json:"result"`
+	ResultClass string `json:"resultClass"`
+	Notes       string `json:"notes"`
 }
 
 // jsonRecapVerification is the phase's decoded VERIFICATION.md. The pointer in
@@ -287,6 +307,7 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 			Requirements:     nonNil(p.RequirementsList),
 			SuccessCriteria:  nonNil(p.SuccessCriteria),
 			Verification:     recapVerification(p.Verification),
+			UAT:              recapUAT(p.UAT),
 		})
 	}
 	for _, p := range m.Problems {
@@ -324,6 +345,30 @@ func recapVerification(v *gsd.Verification) *jsonRecapVerification {
 			Text:         t.Text,
 			Verdict:      t.Verdict,
 			VerdictClass: t.VerdictClass,
+		})
+	}
+	return out
+}
+
+// recapUAT mirrors the phase's decoded UAT, nil in for nil out: the pointer is
+// the "no UAT file" state, and the item list is always built with make so an
+// empty UAT marshals `[]` and never `null`.
+func recapUAT(u *gsd.UAT) *jsonRecapUAT {
+	if u == nil {
+		return nil
+	}
+	out := &jsonRecapUAT{
+		Status:      u.Status,
+		StatusClass: u.StatusClass,
+		Items:       make([]jsonRecapUATItem, 0, len(u.Items)),
+	}
+	for _, item := range u.Items {
+		out.Items = append(out.Items, jsonRecapUATItem{
+			Name:        item.Name,
+			Expected:    item.Expected,
+			Result:      item.Result,
+			ResultClass: item.ResultClass,
+			Notes:       item.Notes,
 		})
 	}
 	return out

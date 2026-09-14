@@ -89,6 +89,42 @@ type Phase struct {
 	// directory holds none — the normal pre-verification state, which is never a
 	// problem entry.
 	Verification *Verification
+	// UAT is the phase's decoded UAT artifact, nil when the directory holds
+	// none — the normal pre-testing state, which is never a problem entry.
+	UAT *UAT
+}
+
+// UAT is one decoded UAT artifact: the frontmatter's own status and the
+// per-item results preserved raw, each item carrying its name, its expected
+// behaviour and the result the author wrote.
+type UAT struct {
+	// File is the artifact's inventory spelling: its base filename.
+	File string
+	// Status is the frontmatter's own `status` scalar, sanitized and stored
+	// raw; 03-03's classifier fills StatusClass beside it.
+	Status string
+	// StatusClass is the classification derived from Status; empty means
+	// unclassified.
+	StatusClass string
+	// Items is the decoded item list, never nil: an empty list marshals to [].
+	Items []UATItem
+}
+
+// UATItem is one UAT test: what it is, what the author expected to observe, and
+// the result exactly as written.
+type UATItem struct {
+	Name     string
+	Expected string
+	// Result is the result cell or field raw, sanitized. A bracket-annotated or
+	// sentence-shaped result is preserved whole; 03-03's classifier fills
+	// ResultClass beside it.
+	Result string
+	// ResultClass is the classification derived from Result; empty means
+	// unclassified.
+	ResultClass string
+	// Notes carries the reporter's prose (a `reported`, `reason` or `notes`
+	// field, or the table's notes column); empty when the artifact records none.
+	Notes string
 }
 
 // Verification is one decoded VERIFICATION.md: the frontmatter's own status and
