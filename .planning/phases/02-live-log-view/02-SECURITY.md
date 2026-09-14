@@ -104,6 +104,7 @@ Phase 1's plan threat models and are a separate series — the two must not be c
 | Audit Date | Threats Total | Closed | Open | Run By |
 |------------|---------------|--------|------|--------|
 | 2026-09-14 | 32 | 32 | 0 | Claude (orchestrator, ASVS L1 control-presence audit; register re-derived from all six PLAN `<threat_model>` blocks, controls re-confirmed by grep and targeted test runs — full suite, `-race` on `internal/tui` and `internal/follow`, module pins) |
+| 2026-09-14 | 32 | 32 | 0 | Claude (orchestrator, ASVS L1 re-audit on `/gsd-secure-phase 2`; register re-derived from the six PLAN `<threat_model>` blocks, statuses re-confirmed unchanged, controls re-checked by grep — argv builder, tier guard, AltScreen, copyHash, query normalizer, root latch; full suite and `-race` on `internal/tui`/`internal/follow` green; no `.go` change since 95365eb) |
 
 ---
 
