@@ -108,16 +108,20 @@ func variantNumber(s string) (int, bool) {
 //
 // The read is one level deep by construction: os.ReadDir on the phase directory
 // itself, so the `quick/` and `debug/` trees that hold their own UAT files are
-// never descended into, and only a regular file is ever returned.
-func findUAT(dir, prefix string) string {
+// never descended into, and only a regular file is ever returned. A candidate
+// the walk cannot read — a symlink, a FIFO, a device node — is refused with
+// exactly one `unreadable` problem and skipped, so a lower-ranked readable
+// candidate is still found rather than the whole lookup collapsing to "no UAT".
+func findUAT(dir, prefix string) (string, []Problem) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return ""
+		return "", nil
 	}
+	problems := make([]Problem, 0, 1)
 	best, bestPath := uatNoCandidate, ""
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() {
+		if unsafeEntryName(name) || entry.IsDir() {
 			continue
 		}
 		rank := uatFileRank(name, prefix)
@@ -125,7 +129,12 @@ func findUAT(dir, prefix string) string {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		if !underDir(dir, path) || !isRegularFile(path) {
+		if !underDir(dir, path) {
+			problems = append(problems, refuseName(dir, name, "resolves outside this directory; refused"))
+			continue
+		}
+		if !isRegularFile(path) {
+			problems = append(problems, refuseName(dir, name, "is not a regular file; refused"))
 			continue
 		}
 		// os.ReadDir's sorted order makes an (impossible) rank tie resolve the
@@ -134,7 +143,7 @@ func findUAT(dir, prefix string) string {
 			best, bestPath = rank, path
 		}
 	}
-	return bestPath
+	return bestPath, problems
 }
 
 // decodeUAT decodes one UAT artifact. Like the other decoders it never returns

@@ -52,10 +52,12 @@ type Problem struct {
 }
 
 // newProblem builds a sanitized problem. The single constructor is the reason
-// Message cannot reach a presenter unsanitized.
+// neither File nor Message can reach a presenter unsanitized: a path component
+// is filesystem-supplied text like any other, so it passes the same
+// parse-boundary filter the model's other strings do (ROBUST-03).
 func newProblem(file, kind, severity, format string, args ...any) Problem {
 	return Problem{
-		File:     file,
+		File:     log.Sanitize(file),
 		Kind:     kind,
 		Severity: severity,
 		Message:  log.Sanitize(fmt.Sprintf(format, args...)),

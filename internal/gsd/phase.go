@@ -232,6 +232,11 @@ func decodePhaseDir(dir string) (Phase, []Problem) {
 	// `plans/` subdirectory, read directly, never a recursive walk.
 	nested := filepath.Join(dir, "plans")
 	switch info, err := os.Lstat(nested); {
+	case err == nil && info.Mode()&os.ModeSymlink != 0:
+		// A link is refused rather than followed: the tree presented a `plans/`
+		// directory the parse will not read, which is damage to report.
+		problems = append(problems, refuseName(nested, filepath.Base(nested),
+			"is a symlink; refused rather than followed"))
 	case err == nil && info.IsDir():
 		nestedPlans, nestedSummaries, nprobs := readPhaseEntries(nested, token, "plans/")
 		plans = append(plans, nestedPlans...)
@@ -271,18 +276,22 @@ func decodePhaseDir(dir string) (Phase, []Problem) {
 	// The verification artifact is optional: no VERIFICATION.md is the normal
 	// pre-verification state, never a problem. The lookup is the named predicate
 	// rather than a glob, so the discovery rule is stated once.
-	if path := findVerificationFile(dir, token); path != "" {
-		verification, vprobs := decodeVerification(path)
-		problems = append(problems, vprobs...)
+	path, vprobs := findVerificationFile(dir, token)
+	problems = append(problems, vprobs...)
+	if path != "" {
+		verification, dprobs := decodeVerification(path)
+		problems = append(problems, dprobs...)
 		phase.Verification = &verification
 	}
 
 	// The UAT artifact is optional in the same way, and a derivative file such
 	// as `01-POST-UAT-PLAN.md` is never it: the filename family's rank function
 	// refuses a name outside it.
-	if path := findUAT(dir, token); path != "" {
-		uat, uprobs := decodeUAT(path)
-		problems = append(problems, uprobs...)
+	path, uprobs := findUAT(dir, token)
+	problems = append(problems, uprobs...)
+	if path != "" {
+		uat, dprobs := decodeUAT(path)
+		problems = append(problems, dprobs...)
 		phase.UAT = &uat
 	}
 
@@ -332,7 +341,7 @@ func readPhaseEntries(dir, token, entryPrefix string) (plans, summaries []phaseE
 	summaries = make([]phaseEntry, 0)
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == "." || name == ".." || entry.IsDir() {
+		if unsafeEntryName(name) || entry.IsDir() {
 			// A symlinked entry is not a directory here either: ReadDir reports
 			// the link's own type, so the walk never follows one.
 			continue
@@ -346,12 +355,11 @@ func readPhaseEntries(dir, token, entryPrefix string) (plans, summaries []phaseE
 		}
 		path := filepath.Join(dir, name)
 		if !underDir(dir, path) {
+			problems = append(problems, refuseName(dir, name, "resolves outside this directory; refused"))
 			continue
 		}
 		if !isRegularFile(path) {
-			rel := planningRel(path)
-			problems = append(problems, newProblem(
-				rel, KindUnreadable, SeverityHigh, "%s is not a regular file; skipped", rel))
+			problems = append(problems, refuseName(dir, name, "is not a regular file; refused"))
 			continue
 		}
 		entry := phaseEntry{entry: entryPrefix + name, path: path}
@@ -928,6 +936,17 @@ func artifactFrontmatter(path string) (raw []byte, problem *Problem, err error) 
 		return nil, &p, nil
 	}
 	return nil, nil, nil
+}
+
+// refuseName records the exactly-one problem a refused directory entry produces,
+// the entry-level counterpart of treeScan.refuseEntry: the entry is skipped and
+// `unreadable` at high severity is reported for it, because the tree presented
+// an artifact the parse could not read. The reported path is assembled from the
+// directory's own relative spelling and the entry name, so the refusal path
+// itself never hands untrusted text to filepath.Join.
+func refuseName(dir, name, reason string) Problem {
+	rel := planningRel(dir) + "/" + name
+	return newProblem(rel, KindUnreadable, SeverityHigh, "%s %s; skipped", rel, reason)
 }
 
 // classifyFrontmatterRegion reads an artifact's bounded frontmatter region for a

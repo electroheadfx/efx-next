@@ -76,24 +76,34 @@ func isVerificationName(name, prefix string) bool {
 //
 // The lookup is one level deep by construction, like every other read of a
 // phase directory: os.ReadDir on that directory, a regular-file check before
-// the path can be opened, and no descent into `plans/` or anywhere else.
-func findVerificationFile(dir, prefix string) string {
+// the path can be opened, and no descent into `plans/` or anywhere else. A name
+// the convention claims but the walk cannot read — a symlink, a FIFO, a device
+// node — is refused with exactly one `unreadable` problem rather than silently
+// vanishing: a verification the parse cannot read must not read as "there was
+// no verification".
+func findVerificationFile(dir, prefix string) (string, []Problem) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return ""
+		return "", nil
 	}
+	problems := make([]Problem, 0, 1)
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !isVerificationName(name, prefix) {
+		if unsafeEntryName(name) || entry.IsDir() || !isVerificationName(name, prefix) {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		if !underDir(dir, path) || !isRegularFile(path) {
+		if !underDir(dir, path) {
+			problems = append(problems, refuseName(dir, name, "resolves outside this directory; refused"))
 			continue
 		}
-		return path
+		if !isRegularFile(path) {
+			problems = append(problems, refuseName(dir, name, "is not a regular file; refused"))
+			continue
+		}
+		return path, problems
 	}
-	return ""
+	return "", problems
 }
 
 // decodeVerification decodes one VERIFICATION.md. It never returns an error:

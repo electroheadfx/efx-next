@@ -111,7 +111,7 @@ func TestUATFileFamilyLookup(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writePhaseDir(t, "01-fixture", tc.files)
-			got := findUAT(dir, "01")
+			got, _ := findUAT(dir, "01")
 			if tc.want == "" {
 				if got != "" {
 					t.Errorf("findUAT = %q, want no candidate", got)
@@ -129,7 +129,7 @@ func TestUATFileFamilyLookup(t *testing.T) {
 			"quick/01-UAT.md": "a",
 			"debug/01-UAT.md": "b",
 		})
-		if got := findUAT(dir, "01"); got != "" {
+		if got, _ := findUAT(dir, "01"); got != "" {
 			t.Errorf("findUAT = %q, want \"\": the walk is one level deep", got)
 		}
 	})
@@ -300,7 +300,7 @@ func TestFindUATNeverOpensATreeEntry(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "quick"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if got := findUAT(dir, "01"); filepath.Base(got) != "01-UAT.md" {
+	if got, _ := findUAT(dir, "01"); filepath.Base(got) != "01-UAT.md" {
 		t.Errorf("findUAT = %q, want the phase directory's own file", got)
 	}
 }

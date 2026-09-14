@@ -16,6 +16,54 @@ import (
 // class, so the walk refuses before any read.
 var errNotRegular = errors.New("not a regular file")
 
+// unsafeEntryName reports whether a directory entry's name may be joined onto
+// the directory it was listed from.
+//
+// os.ReadDir never yields `.`, `..` or a name containing a separator, so this
+// predicate is a structural guard rather than a live filter: it is applied at
+// every listing join so the invariant is visible where the join happens, and a
+// later reader adding a join from some other source inherits it instead of
+// having to rediscover it (T-03-18's traversal half, PATTERNS Shared Pattern 9).
+func unsafeEntryName(name string) bool {
+	return name == "" || name == "." || name == ".." ||
+		strings.ContainsAny(name, `/\`)
+}
+
+// refusedDirEntry returns the reason an entry occupying a directory position must
+// be refused, or "" when the walk may descend into it.
+//
+// The symlink bit is read off the listing entry before any stat, so no later
+// call can follow the link, and os.ReadDir's own lstat fallback for an unknown
+// type is still an lstat. A FIFO, socket or device node is refused by the same
+// rule the artifact positions apply — the walk reads directories and regular
+// files, nothing else. A plain regular file at a directory position is a name
+// that does not match the convention, not damage: a stray README under
+// `phases/` owes no problem.
+func refusedDirEntry(entry os.DirEntry) string {
+	switch {
+	case entry.Type()&os.ModeSymlink != 0:
+		return "is a symlink; refused rather than followed"
+	case entry.IsDir():
+		return ""
+	case entry.Type().IsRegular():
+		return ""
+	default:
+		return "is not a directory; refused"
+	}
+}
+
+// refuseEntry records the exactly-one problem a refusal produces: the entry is
+// skipped and `unreadable` at high severity is reported for it, because the tree
+// presented something the parse could not read (never for an absence, which is
+// state). The reported path is assembled from the directory's own relative
+// spelling and the entry name, so the refusal path itself never hands untrusted
+// text to filepath.Join.
+func (scan *treeScan) refuseEntry(dir, name, reason string) {
+	rel := scan.rel(dir) + "/" + name
+	scan.Problems = append(scan.Problems, newProblem(
+		rel, KindUnreadable, SeverityHigh, "%s %s; skipped", rel, reason))
+}
+
 // planningDir is the one place the `.planning/` directory name is spelled.
 func planningDir(root string) string {
 	return filepath.Join(root, ".planning")
@@ -46,9 +94,15 @@ func (scan *treeScan) rel(path string) string {
 // The traversal is bounded by construction: os.ReadDir is called on
 // `.planning/`, on `.planning/phases/` and on each
 // `.planning/milestones/*-phases/` directory explicitly, so the depth is a
-// property of this code rather than of the tree, and no directory symlink is
-// ever followed. Nothing is written and no file is opened before an os.Lstat
-// proves it is regular (Pattern 6).
+// property of this code rather than of the tree. Nothing is written and no file
+// is opened before an os.Lstat proves it is regular (Pattern 6).
+//
+// No symlink inside the tree is followed. The refusal is a skip plus exactly one
+// `unreadable` problem at high severity for the entry refused — never a fatal
+// error, and never a problem for a merely absent directory, which is state. The
+// one place a link may be followed is `.planning/` itself, and deliberately: the
+// root is the caller's own boundary rather than an entry inside the tree, so a
+// project that links its planning directory is read rather than refused.
 //
 // A missing `.planning/` is not an error: an empty project is a valid state and
 // the model must say so. An unreadable `.planning/` — permission denied, or the
@@ -102,13 +156,20 @@ func (scan *treeScan) readPhaseRoot(dir, milestone string) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == "." || name == ".." || !entry.IsDir() {
-			// A symlinked phase directory lands here too: ReadDir reports the
-			// link's own type, so the walk never follows one.
+		if unsafeEntryName(name) {
+			scan.refuseEntry(dir, name, "names a path component that is not a plain name; refused")
+			continue
+		}
+		if reason := refusedDirEntry(entry); reason != "" {
+			scan.refuseEntry(dir, name, reason)
+			continue
+		}
+		if !entry.IsDir() {
 			continue
 		}
 		phaseDir := filepath.Join(dir, name)
 		if !underDir(dir, phaseDir) {
+			scan.refuseEntry(dir, name, "resolves outside this directory; refused")
 			continue
 		}
 		scan.Phases = append(scan.Phases, scan.phaseFromDir(phaseDir, milestone))
@@ -131,7 +192,8 @@ func (scan *treeScan) readMilestones(dir string) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == "." || name == ".." {
+		if unsafeEntryName(name) {
+			scan.refuseEntry(dir, name, "names a path component that is not a plain name; refused")
 			continue
 		}
 		switch {
@@ -140,8 +202,20 @@ func (scan *treeScan) readMilestones(dir string) {
 				Label: milestoneLabel(name),
 				File:  log.Sanitize(name),
 			})
-		case strings.HasSuffix(name, "-phases") && entry.IsDir():
-			scan.readPhaseRoot(filepath.Join(dir, name), milestoneLabel(name))
+		case strings.HasSuffix(name, "-phases"):
+			if reason := refusedDirEntry(entry); reason != "" {
+				scan.refuseEntry(dir, name, reason)
+				continue
+			}
+			if !entry.IsDir() {
+				continue
+			}
+			phaseDir := filepath.Join(dir, name)
+			if !underDir(dir, phaseDir) {
+				scan.refuseEntry(dir, name, "resolves outside this directory; refused")
+				continue
+			}
+			scan.readPhaseRoot(phaseDir, milestoneLabel(name))
 		}
 	}
 }
@@ -257,14 +331,26 @@ func isRegularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// underDir reports whether path stays inside dir, the structural guard for
-// every candidate path before it is read (T-03-01).
+// underDir reports whether path stays inside dir, the structural guard for every
+// candidate path before it is read (T-03-01, hardened by T-03-18).
+//
+// The rule is PATTERNS Shared Pattern 9, the same one internal/watch applies to
+// repository-derived ref paths: reject a raw `..` component before anything
+// else, so the guard never relies on filepath.Rel's cleaning to neutralise a
+// traversal spelling; then require the relative spelling to be the directory
+// itself or to lie beneath it with a path-separator boundary, so `dir-evil` is
+// not read as inside `dir`.
 func underDir(dir, path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if part == ".." {
+			return false
+		}
+	}
 	rel, err := filepath.Rel(dir, path)
-	if err != nil {
+	if err != nil || filepath.IsAbs(rel) {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 // inodeOf returns a file's inode number, or 0 when the platform's stat
