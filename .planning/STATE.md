@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 03
 current_phase_name: GSD Parser (Headless)
 status: executing
-stopped_at: Completed 03-02-PLAN.md
-last_updated: "2026-09-14T10:44:00.465Z"
+stopped_at: Completed 03-03-PLAN.md
+last_updated: "2026-09-14T11:05:36.854Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 03 execution started
-state_head: b4f4109ffe6a5aeae3cd6cb463f1f6b12994ee2d
+state_head: 2559cb04ceb226c2cb5529e461a929a41e9838e6
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 16
-  completed_plans: 13
+  completed_plans: 14
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-14)
 ## Current Position
 
 Phase: 03 (GSD Parser (Headless)) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-09-14 — Phase 03 execution started
 
@@ -72,6 +72,7 @@ Progress: [░░░░░░░░░░░░░░░░░░░░] 11/11 p
 | Phase 02 P06 | 24min | 3 tasks | 12 files |
 | Phase 03 P01 | 11min | 3 tasks | 26 files |
 | Phase 03 P02 | 18min | 3 tasks | 25 files |
+| Phase 03 P03 | 19min | 3 tasks | 24 files |
 
 ## Accumulated Context
 
@@ -133,6 +134,11 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 03]: sortPhases is the single []Phase sort call site (gsd.go, called once in parseTree); the old SortPhases call was removed from mergeInventory so one order is published
 - [Phase 03]: The full V9 SUMMARY shape decodes rather than its status alone; wave/autonomous are pointers so absence is null, and every empty list marshals [] never null
 - [Phase 03]: Summary.StatusClass stays empty until 03-03: derivation lives in phase.go and no internal/render code derives a status (D-01)
+- [Phase 03]: Every unknown value at every classification site owes exactly one low-severity vocabulary problem; an absent value is unclassified and owes none
+- [Phase 03]: The verified phase rung reads the raw status passed alone — the older verified spelling stays drift and never promotes
+- [Phase 03]: phaseFlags takes the phase's own problem slice; Phase carries no problem list, so the fourth counter cannot be derived from the phase alone
+- [Phase 03]: SeverityMedium is declared and ranked but emitted by no rule in this phase — reserved for the future dangling-reference rule, asserted by TestSeverityLadder
+- [Phase 03]: The ROADMAP checkbox status outranks the artifact-derived phase status in mergeInventory, so verified is not published for phases both sources name (deferred to a later plan)
 
 ### Pending Todos
 
@@ -161,6 +167,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T10:44:00.438Z
-Stopped at: Completed 03-02-PLAN.md
+Last session: 2026-09-14T11:05:36.828Z
+Stopped at: Completed 03-03-PLAN.md
 Resume file: None
