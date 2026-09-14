@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 13
+open_count: 17
 waived_count: 0
 fixed_count: 0
-total_count: 13
-last_updated: 2026-09-14T10:18:41.592Z
+total_count: 17
+last_updated: 2026-09-14T11:28:26.584Z
 ---
 
 # Broken Windows Ledger
@@ -28,6 +28,10 @@ last_updated: 2026-09-14T10:18:41.592Z
 | 11 | 02 | deviation | internal/tui/filter_test.go |  | Rule 2: added TestPromptLiteralTraversal after the task commits — the threat register's T-02-28 mitigation names this plan asserting the prompt path's literal behaviour ("." reaching a traversal under --fixed-strings); the earlier commits asserted only the grammar side | open |  | 2026-09-13T18:59:10.629Z |  |
 | 12 | 03 | stub | cmd/efx-next/main.go |  | writeRecapList prints a one-line-per-phase placeholder instead of the designed text mirror; 03-05 replaces it with render.WriteRecapText | open |  | 2026-09-14T10:18:37.605Z |  |
 | 13 | 03 | deviation | internal/gsd/gsd.go |  | Rule 3: Task 3 also touched internal/gsd/gsd.go (readRoadmap owns the root+milestone ROADMAP merge) outside its declared file list; the merge has no other call site | open |  | 2026-09-14T10:18:41.592Z |  |
+| 14 | 03 | deviation | internal/gsd/state.go |  | Rule 3: Task 1 also touched gsd.go/phase.go/state.go outside its declared file list — the corpus's malformed ROADMAP and STATE classes had no producer until classifyFrontmatterRegion was added and readRoadmap/readState called it | open |  | 2026-09-14T11:28:26.274Z |  |
+| 15 | 03 | deviation | internal/gsd/frontmatter.go |  | Rule 3: Task 2 also touched phase.go/scan.go/uat.go/verify.go outside its declared file list — the truncation-state contract had to be threaded through every reader of the shared bounded frontmatter read | open |  | 2026-09-14T11:28:26.376Z |  |
+| 16 | 03 | deviation | internal/gsd/verify.go |  | Rule 3: Task 3 also touched phase.go/uat.go/problems.go/uat_test.go outside its declared file list — the two-value findVerificationFile/findUAT signatures required call-site updates and every refusal had to be reported; problems.go gained File sanitization (ROBUST-03) | open |  | 2026-09-14T11:28:26.483Z |  |
+| 17 | 03 | deviation | .planning/phases/02-live-log-view/02-06-SUMMARY.md |  | Live-tree verification: recap --json on this repository reports one pre-existing high malformed-frontmatter problem (plain scalar starting with a backtick), present already at the plan base ebd4efb; deliberately not fixed (out of scope, and a rewrite would perturb phase 2's coverage fingerprint) | open |  | 2026-09-14T11:28:26.584Z |  |
 
 ````json
 [
@@ -186,6 +190,58 @@ last_updated: 2026-09-14T10:18:41.592Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-14T10:18:41.592Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 14,
+    "kind": "deviation",
+    "phase": "03",
+    "file": "internal/gsd/state.go",
+    "line": null,
+    "description": "Rule 3: Task 1 also touched gsd.go/phase.go/state.go outside its declared file list — the corpus's malformed ROADMAP and STATE classes had no producer until classifyFrontmatterRegion was added and readRoadmap/readState called it",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:28:26.274Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 15,
+    "kind": "deviation",
+    "phase": "03",
+    "file": "internal/gsd/frontmatter.go",
+    "line": null,
+    "description": "Rule 3: Task 2 also touched phase.go/scan.go/uat.go/verify.go outside its declared file list — the truncation-state contract had to be threaded through every reader of the shared bounded frontmatter read",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:28:26.376Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 16,
+    "kind": "deviation",
+    "phase": "03",
+    "file": "internal/gsd/verify.go",
+    "line": null,
+    "description": "Rule 3: Task 3 also touched phase.go/uat.go/problems.go/uat_test.go outside its declared file list — the two-value findVerificationFile/findUAT signatures required call-site updates and every refusal had to be reported; problems.go gained File sanitization (ROBUST-03)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:28:26.483Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 17,
+    "kind": "deviation",
+    "phase": "03",
+    "file": ".planning/phases/02-live-log-view/02-06-SUMMARY.md",
+    "line": null,
+    "description": "Live-tree verification: recap --json on this repository reports one pre-existing high malformed-frontmatter problem (plain scalar starting with a backtick), present already at the plan base ebd4efb; deliberately not fixed (out of scope, and a rewrite would perturb phase 2's coverage fingerprint)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:28:26.584Z",
     "resolved_at": null,
     "milestone": "v2.0.5"
   }

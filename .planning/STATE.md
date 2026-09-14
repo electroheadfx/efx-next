@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 03
 current_phase_name: GSD Parser (Headless)
 status: executing
-stopped_at: Completed 03-03-PLAN.md
-last_updated: "2026-09-14T11:05:36.854Z"
+stopped_at: Completed 03-04-PLAN.md
+last_updated: "2026-09-14T11:30:46.023Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 03 execution started
-state_head: 2559cb04ceb226c2cb5529e461a929a41e9838e6
+state_head: 6fda422a26e45e78536d08c25840bb190deef100
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 16
-  completed_plans: 14
+  completed_plans: 15
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-14)
 ## Current Position
 
 Phase: 03 (GSD Parser (Headless)) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-09-14 — Phase 03 execution started
 
@@ -73,6 +73,7 @@ Progress: [░░░░░░░░░░░░░░░░░░░░] 11/11 p
 | Phase 03 P01 | 11min | 3 tasks | 26 files |
 | Phase 03 P02 | 18min | 3 tasks | 25 files |
 | Phase 03 P03 | 19min | 3 tasks | 24 files |
+| Phase 03 P04 | 21min | 3 tasks | 17 files |
 
 ## Accumulated Context
 
@@ -139,6 +140,13 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 03]: phaseFlags takes the phase's own problem slice; Phase carries no problem list, so the fourth counter cannot be derived from the phase alone
 - [Phase 03]: SeverityMedium is declared and ranked but emitted by no rule in this phase — reserved for the future dangling-reference rule, asserted by TestSeverityLadder
 - [Phase 03]: The ROADMAP checkbox status outranks the artifact-derived phase status in mergeInventory, so verified is not published for phases both sources name (deferred to a later plan)
+- [Phase 03]: The live tree publishes one pre-existing malformed-frontmatter problem (02-06-SUMMARY.md, a backtick-leading plain scalar); proven identical at base ebd4efb, deliberately not fixed so phase 2's coverage fingerprint is not perturbed.
+- [Phase 03]: A zero-byte artifact is a readable empty file: its EOF folds into 'no frontmatter region' so it owes no problem, keeping the matrix's zero-byte rows state rather than damage.
+- [Phase 03]: A damaged STATE frontmatter degrades the extract to the empty State with exactly one problem, never publishing a body that may sit inside an unterminated region; the shared bounded reader classifies ROADMAP.md's region too.
+- [Phase 03]: RESEARCH A7 is discharged by measurement: the alias bomb decodes as rejected (one malformed@high naming the plan) in 0.01s under the 5s watchdog, so the bomb costs the plan its fields and never its place.
+- [Phase 03]: Phase-directory lookup was already canonical-key over the harvested listing; the rule is pinned by TestPhaseLookupNeverBuildsAPathFromRoadmapText rather than changed, and the walk stays on os.ReadDir with the refusal on the entry's own type.
+- [Phase 03]: os.Stat is kept for the .planning/ root itself: a linked planning directory is read deliberately, because D-05 forbids turning a readable project into an error.
+- [Phase 03]: Hostile planning payloads drop '*' and '|' (stripEmphasis and table-cell splitting would make the carriers unreachable) and the PLAN copy rides the never-decoded body title because yaml.v3 rejects raw control bytes in any scalar.
 
 ### Pending Todos
 
@@ -167,6 +175,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T11:05:36.828Z
-Stopped at: Completed 03-03-PLAN.md
+Last session: 2026-09-14T11:30:45.997Z
+Stopped at: Completed 03-04-PLAN.md
 Resume file: None

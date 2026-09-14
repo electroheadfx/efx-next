@@ -131,7 +131,7 @@ Plans:
   3. Decimal phases (`02.1`) order between 2 and 3, both plan filename conventions parse, and both `must_haves` shapes decode without failing the plan.
   4. Running the parser against real artifact trees (this repository and the efx-mux predecessor) yields the full phase/plan inventory for each.
 
-**Plans**: 3/5 plans executed
+**Plans**: 4/5 plans executed
 Plans:
 
 **Wave 1**
@@ -148,7 +148,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 03-04-PLAN.md — Tolerance and hardening: the degradation matrix over every damage class, the 64 KB frontmatter cap and its truncation semantics, the measured YAML alias limit, the walk's refusal of symlinks and root escapes, and the hostile `.planning/` inertness proof
+- [x] 03-04-PLAN.md — Tolerance and hardening: the degradation matrix over every damage class, the 64 KB frontmatter cap and its truncation semantics, the measured YAML alias limit, the walk's refusal of symlinks and root escapes, and the hostile `.planning/` inertness proof
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
@@ -197,6 +197,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
-| 3. GSD Parser (Headless) | 3/5 | In Progress|  |
+| 3. GSD Parser (Headless) | 4/5 | In Progress|  |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |
