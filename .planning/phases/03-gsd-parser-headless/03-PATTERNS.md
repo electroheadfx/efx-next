@@ -1,8 +1,9 @@
 # Phase 3: GSD Parser (Headless) - Pattern Map
 
 **Mapped:** 2026-09-14
-**Files analyzed:** 17 (12 new, 5 modified)
-**Analogs found:** 15 / 17 (2 partial — structural analog only, decode/ordering semantics come from RESEARCH patterns)
+**Revised:** 2026-09-14 — the five decode/derivation files split out of `phase.go` and `model.go` during planning (`verify.go`, `uat.go`, `vocabulary.go`, `flags.go`, `position.go`) are now classified and assigned; the original 17 rows are unchanged.
+**Files analyzed:** 22 (17 new, 5 modified)
+**Analogs found:** 20 / 22 (2 partial — structural analog only, decode/ordering semantics come from RESEARCH patterns)
 
 Every analog path below was verified git-tracked with `git ls-files -- <path>` (non-empty). No gitignored mirror paths are cited.
 
@@ -18,6 +19,11 @@ Every analog path below was verified git-tracked with `git ls-files -- <path>` (
 | `internal/gsd/phase.go` | service (aggregation) | file-I/O + transform | `internal/watch/watchset.go` + `internal/log/parse.go` | partial |
 | `internal/gsd/order.go` | utility | transform | `internal/log/window.go` (`Slice`, pure fn + table test) | partial (semantics port from gsd-core) |
 | `internal/gsd/problems.go` | model | transform | `internal/watch/watch.go` (typed error + sentinel block) | role-match |
+| `internal/gsd/verify.go` | parser | transform | `internal/log/parse.go` | role-match |
+| `internal/gsd/uat.go` | parser | transform | `internal/log/parse.go` | role-match |
+| `internal/gsd/vocabulary.go` | utility (classifier) | transform | `internal/log/parse.go` (named sets) + `internal/log/window.go` (`Slice`, pure fn) | role-match |
+| `internal/gsd/flags.go` | utility (derivation) | transform | `internal/log/window.go` (`Slice`, pure fn + table test) | role-match |
+| `internal/gsd/position.go` | utility (derivation) | transform | `internal/log/window.go` (`Slice`, pure fn + table test) | role-match |
 | `internal/gsd/testdata/**` | fixture | — | `internal/tui/testdata/*.golden` (directory convention) | role-match |
 | `internal/render/recap.go` | presenter | request-response | `internal/render/json.go` | exact |
 | `internal/render/recap_text.go` | presenter | request-response | `internal/render/text.go` | exact |
@@ -251,6 +257,28 @@ const graphAlphabet = `*|\/_ -.`
 ```
 
 `order.go` declares the token grammar (`\d+[A-Z]?(?:\.\d+)*`, phase-id.cjs:61) as a named constant with the same "this is the producer's own grammar" comment, and implements `Compare(a, b PhaseToken) int` with the absent-letter-sorts-first and 0-fill-decimal rules. Exported so the model sort, the JSON order and the text mirror all share one comparator (the `render.RelativeLabel` single-implementation precedent, `internal/render/text.go:87-92`).
+
+---
+
+### `internal/gsd/verify.go`, `internal/gsd/uat.go` (parser, transform)
+
+**Analog:** `internal/log/parse.go` — the same role-match as `roadmap.go`/`state.go`, applied to two more artifact families.
+
+These two files are deliberately the same idiom as the ROADMAP/STATE parsers rather than a second one: line-anchored scanning that **discards what does not match rather than erroring** (`internal/log/parse.go:60-110`), and a table decoded with rows matched to their columns **by header name, never by column count** — the "identified structurally, never by column counting or heuristics" contract `SplitLine` states for itself (`parse.go:34-48`), carried into Pitfall 9. Both are pure over bytes, with the `ParseWindow(lines []string, token string) Window` signature style noted in the `roadmap.go`/`state.go` assignment above, so their tests build artifact bodies from strings; only `scan.go` does I/O.
+
+The header token sets (`#`/`id`, `truth`/`observable`, `verdict`/`status`, `evidence`, `reason`; and `#`, `test`/`name`, `expected`, `result`, `notes`/`reason`) are declared as named package constants with a rationale comment, per the `graphAlphabet` precedent (`parse.go:21-32`) — where the comment's load-bearing content is what the set is *not* for.
+
+### `internal/gsd/vocabulary.go` (utility/classifier, transform)
+
+**Analogs:** `internal/log/parse.go:21-32` for the declaration style, `internal/log/window.go:21-38` for the function style.
+
+`knownVerificationStatus`, `knownUATStatus`, `knownUATResult`, `knownSummaryStatus` and the derived `verificationFailureStatus` are declared beside a comment naming the template each comes from — the `graphAlphabet` shape, where the comment states provenance and limits rather than restating the contents. `classify`, `verdictClass`, `resultHead` and `isBlockedResult` are pure and total, the `Slice` shape: no I/O, no shared state, deterministic, table-testable. The `verdictClass` ordering rule (failure before success before human before unknown) is a decision lock and belongs in the doc comment, the way `Slice` documents its clamping rule there.
+
+### `internal/gsd/flags.go`, `internal/gsd/position.go` (utility/derivation, transform)
+
+**Analogs:** `internal/log/window.go:21-38` (`Slice`) and `internal/render/text.go:87-92` (`RelativeLabel`).
+
+Both are a derivation over an already-collected set, never a reader — the `Slice` shape: pure, deterministic, documented for its nil contract, table-testable with one named case per rule (`internal/log/window_test.go:23-59`). Both are also the single implementation of a rule a later consumer reuses (`projectFlags` sums `phaseFlags`; Phase 4 renders `Project.Current`/`Project.LastComplete`), so they follow the `RelativeLabel` precedent: one exported rule, no second derivation anywhere, and the presenter only formats what it was handed. `position.go`'s distinction from `flags.go` is that its nil result is meaningful in three degenerate cases, so its doc comment carries that contract explicitly rather than only the "never nil" rule `Slice` states.
 
 ---
 
@@ -692,12 +720,12 @@ Files (or file-halves) with no close match in this repo; the planner should poin
 ## Pattern Mapping Complete
 
 **Phase:** 3 - GSD Parser (Headless)
-**Files classified:** 17 (12 new, 5 modified)
-**Analogs found:** 15 / 17
+**Files classified:** 22 (17 new, 5 modified)
+**Analogs found:** 20 / 22
 
 ### Coverage
 - Files with exact analog: 8 (`model.go`, `recap.go`, `recap_text.go`, `cmd/efx-next/main.go`, `cli_contract_test.go`, `readonly_test.go`, `hostile_test.go`, `internal/gsd/*_test.go`)
-- Files with role-match analog: 5 (`scan.go`, `roadmap.go`, `state.go`, `problems.go`, `testdata/`)
+- Files with role-match analog: 10 (`scan.go`, `roadmap.go`, `state.go`, `problems.go`, `testdata/`, `verify.go`, `uat.go`, `vocabulary.go`, `flags.go`, `position.go`)
 - Files with partial analog only: 4 (`frontmatter.go`, `phase.go`, `order.go`, and `order.go`'s semantics port)
 - Files with no analog at all: 1 (`go.mod`/`go.sum` — one pinned module, version verified offline)
 
@@ -708,6 +736,7 @@ Files (or file-halves) with no close match in this repo; the planner should poin
 - Degradation is data: `problems[]` always present and possibly empty, mirroring the `diagnostics []string` accumulator precedent in `internal/watch` — but stricter, in-band.
 - The walk is bounded and defensive: `os.ReadDir` descent, `os.Lstat` + `IsRegular` before every read, `..` rejected before `filepath.Rel`, caps as named constants (mirror of `watchset.go`).
 - Tests extend the existing suites rather than adding frameworks: table-driven in-memory parsers, `t.TempDir()` + `planningFixture` for the scanner, `digestTree`/`assertOneShotUntouched` for read-only, `assertNoControlRune` for hostile content, `-update` goldens only if the model gets a golden file.
+- The five decode/derivation files that planning separated out of `phase.go`/`model.go` are all one of two shapes and nothing else: a **pure parser** over bytes in `internal/log/parse.go`'s idiom (`verify.go`, `uat.go`), or a **pure derivation** over an already-collected set in `internal/log/window.go`'s `Slice` idiom (`vocabulary.go`'s functions, `flags.go`, `position.go`). Neither shape does I/O; `scan.go` remains the only reader.
 
 ### File Created
 `/Users/lmarques/Dev/efx-next/.planning/phases/03-gsd-parser-headless/03-PATTERNS.md`

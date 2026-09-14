@@ -504,23 +504,30 @@ if errors.Is(err, log.ErrTornRead) {
 
 **If this table is empty:** it is not — A1–A7 above need (at least) a discuss-phase/orchestrator nod before being treated as locked.
 
-## Open Questions
+## Open Questions (RESOLVED — closed by 03-01 … 03-05)
+
+All four below were settled during planning; the resolutions are recorded here so a reader of this
+research does not re-open them. See the per-question notes.
 
 1. **Do artifacts under `.planning/milestones/` count toward the "full phase/plan inventory"?**
    - What we know: criterion 4 pins the efx-mux inventory, and efx-mux's phases 01–10 exist ONLY under `milestones/v0.1.0-phases/` (top-level `phases/` holds 15–22).
    - What's unclear: nothing — research resolves this: yes, discovery must cover both roots; per-milestone `vX.Y.Z-ROADMAP.md` files are optional inputs, phase dirs are mandatory inputs.
    - Recommendation: `scan.go` walks `.planning/phases/*` and `.planning/milestones/*-phases/*`; milestone metadata stays minimal (label + source dir) until v2's LINK-01.
+   - **RESOLVED (03-01):** both roots are walked. The milestone-grouped layout `Layout` label is published on `Project`, and `test/live_tree_test.go` asserts an inventory spanning both roots in 03-05.
 
 2. **`state.json` exists in `.planning/` (this repo, motion-editor) — is it an input?**
    - What we know: D-03 names STATE.md only.
    - Recommendation: ignore in v1; note in the parser's doc comment as an additive-later candidate.
+   - **RESOLVED (03-01):** ignored by D-03. No plan reads it.
 
 3. **Exact envelope key names / schema-version value.**
    - Recommendation: planner locks; suggestions in Pattern 1. Keep the recap schema constant independent of `render.SchemaVersion` (log's).
+   - **RESOLVED (03-01):** the recap gets its own `recapSchemaVersion` constant and its own envelope type; key names are locked in 03-01's model spec and extended by 03-02/03-03/03-05.
 
 4. **Progress counters `percent` (STATE has one in-tree; template floor lacks it) — model or Phase 4?**
    - What we know: D-03 includes progress counters as a *raw source*; the precedence rule is Phase 4 (KPI-01).
    - Recommendation: carry State.Progress raw (map or struct with optional percent); no derived percent in Phase 3.
+   - **RESOLVED (03-01):** `State.Progress RawProgress` carries the counters raw. No percent is derived in Phase 3; the precedence rule stays Phase 4's KPI-01.
 
 5. **Text mirror's Attention section content beyond the mockup** (parse-problem lines, blocker lines) — the mockup shows `parse problems: none`; when problems exist, list up to N with file+kind.
    - Recommendation: fix N=3 in Phase 3 (D-09's phase-granularity spirit); Phase 4 owns richer attention.
