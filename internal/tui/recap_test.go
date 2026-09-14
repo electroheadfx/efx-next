@@ -319,6 +319,22 @@ func TestRecapEmptyState(t *testing.T) {
 	})
 }
 
+// recapOutsideRoot returns a real, empty temporary directory that carries no
+// `.planning/` at all: the outside-a-project state RECAP-05 names and the tree
+// the empty golden is rendered over.
+//
+// It is created under a fixed directory name because the frame's breadcrumb
+// band names the root the recap read, and a temp-directory accident there would
+// make every golden rendered from it unstable between runs.
+func recapOutsideRoot(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "efx-next")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("create the outside root: %v", err)
+	}
+	return root
+}
+
 // recapFixtureRoot copies the repository's fixture tree — stored flat, because a
 // second directory named `.planning/` inside this repository would be found by
 // every tool that walks it for planning state — into a fresh temporary
@@ -326,15 +342,10 @@ func TestRecapEmptyState(t *testing.T) {
 //
 // The copy is what keeps the fixture read-only in the repository: the tree is
 // only ever parsed where it was duplicated, so no test can write to package
-// testdata. It lands under a fixed directory name so the frame's breadcrumb
-// band, which names the root the recap read, is a fixture fact rather than a
-// temp-directory accident.
+// testdata.
 func recapFixtureRoot(t *testing.T) string {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "efx-next")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatalf("create the fixture root: %v", err)
-	}
+	root := recapOutsideRoot(t)
 	if err := os.CopyFS(filepath.Join(root, ".planning"),
 		os.DirFS(filepath.Join("testdata", "planning-fixture"))); err != nil {
 		t.Fatalf("copy the recap fixture into %s: %v", root, err)
@@ -452,4 +463,185 @@ func TestGoldenRecapRoot(t *testing.T) {
 	// Every declared pane size, the two the golden is not frozen at included:
 	// the body soft-wraps rather than being cut (D-04).
 	assertRecapFits(t, m)
+}
+
+// TestGoldenRecapEmpty freezes RECAP-05's outside-a-project frame at 80x24: a
+// root carrying no `.planning/` at all, read by the real parser, rendered
+// through the same seam every other recap golden goes through. The in-process
+// half of this state is TestRecapEmptyState's; the frozen bytes are what an
+// in-process assertion cannot give — the frame's stability across runs.
+func TestGoldenRecapEmpty(t *testing.T) {
+	root := recapOutsideRoot(t)
+	parsed, err := gsd.Parse(root)
+	if err != nil {
+		t.Fatalf("parse the outside root: %v", err)
+	}
+	if parsed.Project.HasPlanning {
+		t.Fatal("the outside root reports a `.planning/`, so the empty state would never render")
+	}
+	if len(parsed.Problems) != 0 {
+		t.Fatalf("the outside root raised %d problems: %+v", len(parsed.Problems), parsed.Problems)
+	}
+	m := newTestModel(render.Profile{})
+	m.width, m.height = 80, 24
+	m.recapParse = func() (gsd.Model, error) { return parsed, nil }
+	enterRecapView(t, m)
+
+	got := renderRecapFrame(t, m, 80, 24)
+	goldenBytes(t, "golden-recap-empty-80x24", got, render.Profile{})
+	if !strings.Contains(got, recapEmptyHeading) || !strings.Contains(got, "reads .planning/ROADMAP.md") {
+		t.Errorf("the frozen frame is not the outside-a-project state:\n%s", got)
+	}
+	// Colour is the designed overlay, never the designed content: asserted here
+	// as well as in goldenBytes, so a regeneration cannot write an escape byte
+	// into the monochrome fixture unnoticed.
+	if strings.ContainsRune(got, '\x1b') {
+		t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
+	}
+	// The same three pane sizes as every other recap frame: the body wraps.
+	assertRecapFits(t, m)
+}
+
+// TestRecapFixtureFacts asserts the fixture's facts from the real parse — never
+// from a hand-built model — so 04-02 and 04-05 inherit a tree whose claims are
+// already proven rather than a tree they must re-check.
+func TestRecapFixtureFacts(t *testing.T) {
+	m, parsed := recapFixtureModel(t)
+
+	if got := len(parsed.Phases); got != 2 {
+		t.Fatalf("the fixture parsed %d phases, want the two its ROADMAP names", got)
+	}
+	p1, p2 := parsed.Phases[0], parsed.Phases[1]
+
+	// The adjacency case (KPI-03): one phase carries all three attention facts
+	// at once, asserted at the phase level — a project total alone could not
+	// tell a real adjacency from three separate phases.
+	if p2.Flags.HumanCheckpoints != 1 {
+		t.Errorf("phase 2 counts %d human checkpoints, want 1 (its plan is autonomous: false)", p2.Flags.HumanCheckpoints)
+	}
+	if p2.Flags.VerificationFailures != 1 {
+		t.Errorf("phase 2 counts %d verification failures, want 1 (its status is gaps_found)", p2.Flags.VerificationFailures)
+	}
+	if p2.Flags.BlockedUAT != 1 {
+		t.Errorf("phase 2 counts %d blocked UAT items, want 1", p2.Flags.BlockedUAT)
+	}
+	if p2.Flags.UnknownValues != 0 {
+		t.Errorf("phase 2 counts %d unrecognised values, want 0: the fixture is problem-free", p2.Flags.UnknownValues)
+	}
+
+	// The roll-up is the phases' figures summed, with no deduplication between
+	// the three counts.
+	var sum gsd.Flags
+	for i := range parsed.Phases {
+		sum.HumanCheckpoints += parsed.Phases[i].Flags.HumanCheckpoints
+		sum.VerificationFailures += parsed.Phases[i].Flags.VerificationFailures
+		sum.BlockedUAT += parsed.Phases[i].Flags.BlockedUAT
+		sum.UnknownValues += parsed.Phases[i].Flags.UnknownValues
+	}
+	if parsed.Totals.Flags != sum {
+		t.Errorf("the project roll-up %+v is not the phases' sum %+v", parsed.Totals.Flags, sum)
+	}
+	if parsed.Totals.Flags != p2.Flags {
+		t.Errorf("the project roll-up is %+v, want phase 2's %+v: the fixture's other phase is quiet by design",
+			parsed.Totals.Flags, p2.Flags)
+	}
+
+	// Both sides of the divergence rule live in this one tree (T-04-26). Phase 1
+	// disagrees with its ROADMAP row, and the declared side arrives through the
+	// ROADMAP's own Progress row rather than a hand-set field.
+	if len(p1.Divergences) == 0 {
+		t.Fatal("phase 1 reports no divergence, so the diverging side is missing from the fixture")
+	}
+	var counts *gsd.Divergence
+	for i := range p1.Divergences {
+		d := &p1.Divergences[i]
+		if d.Source != ".planning/ROADMAP.md" {
+			t.Errorf("phase 1's %s divergence names %q as its source, want the ROADMAP", d.Kind, d.Source)
+		}
+		if d.Subject != "1" {
+			t.Errorf("phase 1's %s divergence is about %q, want the phase's own token", d.Kind, d.Subject)
+		}
+		if d.Kind == gsd.DivergenceCounts {
+			counts = d
+		}
+	}
+	if counts == nil {
+		t.Fatalf("phase 1's divergences carry no counts entry: %+v", p1.Divergences)
+	}
+	if counts.DerivedDone != 0 || counts.DerivedTotal != 1 {
+		t.Errorf("phase 1's derived pair is %d/%d, want the artifacts' 0/1", counts.DerivedDone, counts.DerivedTotal)
+	}
+	if counts.DeclaredDone != 2 || counts.DeclaredTotal != 2 {
+		t.Errorf("phase 1's declared pair is %d/%d, want its ROADMAP row's 2/2", counts.DeclaredDone, counts.DeclaredTotal)
+	}
+
+	// Phase 2 is the agreeing side: its declared counts match its artifacts, so
+	// the rule runs and reports nothing — a phase the rule never reached would
+	// be unclassified rather than agreeing.
+	if p2.DeclaredComplete != 0 || p2.DeclaredPlans != 1 {
+		t.Fatalf("phase 2's declared counts are %d/%d, want the agreeing 0/1 its Progress row writes",
+			p2.DeclaredComplete, p2.DeclaredPlans)
+	}
+	if p2.PlanCount != 1 || p2.SummaryCount != 0 {
+		t.Fatalf("phase 2's artifacts yield %d plans and %d summaries, want 1 and 0", p2.PlanCount, p2.SummaryCount)
+	}
+	if len(p2.Divergences) != 0 {
+		t.Errorf("phase 2 reports %d divergences, want none: its declared counts agree: %+v",
+			len(p2.Divergences), p2.Divergences)
+	}
+
+	// The project-level divergence exists for the same reason phase 1's does:
+	// STATE.md's declared counters disagree with the derived roll-up.
+	subjects := map[string]bool{}
+	for _, d := range parsed.Divergences {
+		subjects[d.Subject] = true
+		if d.Source != ".planning/STATE.md" {
+			t.Errorf("the project %s divergence names %q as its source, want STATE.md", d.Subject, d.Source)
+		}
+	}
+	for _, want := range []string{"phases", "plans"} {
+		if !subjects[want] {
+			t.Errorf("the fixture publishes no project-level %s divergence: %+v", want, parsed.Divergences)
+		}
+	}
+
+	// Re-asserted after the second phase's artifacts: the whole fixture parses
+	// with zero problems.
+	if parsed.Totals.Problems != 0 {
+		t.Errorf("the fixture reports %d problems: %+v", parsed.Totals.Problems, parsed.Problems)
+	}
+
+	// Provenance, the assertion that keeps this harness honest for the rest of
+	// the phase: the frame a golden is frozen from must come from a real parse of
+	// the fixture tree. A second parse, built here without the harness and read
+	// through the same production seam, must render the same bytes — and those
+	// bytes must be the ones on disk, so the chain runs from the frozen file back
+	// to the parse.
+	t.Run("the frozen root frame traces back to a real parse", func(t *testing.T) {
+		harness := renderRecapFrame(t, m, 80, 24)
+
+		parsedAgain, err := gsd.Parse(recapFixtureRoot(t))
+		if err != nil {
+			t.Fatalf("second parse of the fixture: %v", err)
+		}
+		if len(parsedAgain.Problems) != 0 {
+			t.Fatalf("the second parse raised %d problems: %+v", len(parsedAgain.Problems), parsedAgain.Problems)
+		}
+		m2 := newTestModel(render.Profile{})
+		m2.width, m2.height = 80, 24
+		m2.recapParse = func() (gsd.Model, error) { return parsedAgain, nil }
+		enterRecapView(t, m2)
+		if again := renderRecapFrame(t, m2, 80, 24); again != harness {
+			t.Fatalf("a second real parse of the fixture rendered different bytes, so the harness's model is not the parse:\n%s\n---\n%s",
+				again, harness)
+		}
+
+		raw, err := os.ReadFile(filepath.Join("testdata", "golden-recap-root-80x24.golden"))
+		if err != nil {
+			t.Fatalf("read the root golden: %v", err)
+		}
+		if frozen := strings.TrimSuffix(string(raw), "\n"); frozen != harness {
+			t.Fatalf("the frozen root frame is not what the fixture parses to:\n%s\n---\n%s", frozen, harness)
+		}
+	})
 }
