@@ -131,7 +131,28 @@ Plans:
   3. Decimal phases (`02.1`) order between 2 and 3, both plan filename conventions parse, and both `must_haves` shapes decode without failing the plan.
   4. Running the parser against real artifact trees (this repository and the efx-mux predecessor) yields the full phase/plan inventory for each.
 
-**Plans**: TBD
+**Plans**: 5 plans
+Plans:
+
+**Wave 1**
+
+- [ ] 03-01-PLAN.md — Decision gate on the phase's two one-way doors, then `recap --json` end to end: git-root discovery, the bounded read-only walk, the sanitized model, the guarded torn-read fallback, and both ROADMAP layouts (flat and milestone-grouped) in one JSON object (tracer)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 03-02-PLAN.md — Phase and plan inventory: the `plan-scan` pairing predicates across both filename conventions, superseded/blocked count semantics, per-plan frontmatter decode with both `must_haves` shapes, and canonical decimal phase ordering
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 03-03-PLAN.md — Verification, UAT and vocabulary: the VERIFICATION status/score/truth-table decode, the UAT item decode and filename ranking, the known-vocabulary sets with unknown values preserved raw at low severity, and the per-phase and project flag roll-ups
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 03-04-PLAN.md — Tolerance and hardening: the degradation matrix over every damage class, the 64 KB frontmatter cap and its truncation semantics, the measured YAML alias limit, the walk's refusal of symlinks and root escapes, and the hostile `.planning/` inertness proof
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 03-05-PLAN.md — The sectioned text mirror with the derived position, the CLI-contract and read-only rounds for the new subcommand, the offline dependency-graph check, and the two real-tree inventory runs (this repository and the efx-mux predecessor)
 
 ### Phase 4: Recap Dashboard & Derived KPIs
 
