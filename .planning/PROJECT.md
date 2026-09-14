@@ -25,14 +25,15 @@ The project's state — live commits and GSD progress — is always visible and 
 - ✓ Live arrivals never move the view: `+N new` counter with a one-action jump; relative labels stay fresh without git events — Phase 2
 - ✓ Search/filter over all history (message/author/path) routed server-side to git, with a live lens marker and a zero-match state; OSC 52 copy of the selected commit's full hash with in-frame confirmation — Phase 2
 - ✓ Terminal state always restored on quit and crash (SIGINT, panic) — Phase 2
+- ✓ `efx-next recap` deterministically parses `.planning/` (ROADMAP.md, STATE.md, phase PLAN/SUMMARY/VERIFICATION/UAT artifacts) into a recap model — no AI, no network, tolerant of torn/malformed artifacts — Phase 3
+- ✓ Scriptable `efx-next recap` subcommand: text mirror and `--json` envelope (the `efx-next log` half shipped in Phase 1) — Phase 3
 
 ### Active
 
-- [ ] User can open a GSD recap view that deterministically parses `.planning/` (ROADMAP.md, STATE.md, phase PLAN/SUMMARY/VERIFICATION/UAT artifacts) into waves → phases → plans drill-down
+- [ ] User can open a GSD recap view with waves → phases → plans drill-down (Enter/Esc) over the parsed model
 - [ ] User can see a KPI dashboard: progress (phases/plans complete), lines of code, error counts
 - [ ] Error KPIs: GSD verification failures (KO/blocked/human checkpoints) and git state refresh automatically; build/test errors compute on explicit key press via a per-project configurable command
 - [ ] Recap refreshes automatically when `.planning/` files change on disk (e.g. while Claude Code is executing a phase)
-- [ ] User can run the scriptable `efx-next recap` subcommand (the `efx-next log` half shipped in Phase 1)
 - [ ] Log follower works inside a linked worktree — refs written to the shared git common dir refresh, with the two-root layout (`.git` + common dir) and its containment rules — emerged in Phase 1
 
 ### Out of Scope
@@ -90,6 +91,10 @@ The project's state — live commits and GSD progress — is always visible and 
 | The filter is a lens, not a snapshot: the query spec lives on the follower's options and re-runs on every refresh; the marker always renders the reconstructed query | A snapshot would silently diverge from the live log the moment a commit arrives or a refresh lands | ✓ Phase 2 |
 | Pan is pad-to-pin: every content line is padded by the gutter width, so the maximum pan offset is by construction the true body overflow | The counter's M and the pan clamp derive from the same padded lines and cannot disagree | ✓ Phase 2 |
 | OSC 52 confirmation asserts emission, not delivery; it clears on state change and never on a timer | Clipboard delivery is environment-dependent (tmux/terminal policy); the real-pane paste is the manual UAT row, and a timer would make the confirmation stateful for no gain | ✓ Phase 2 |
+| The recap publishes its own `recapSchemaVersion 1`, never derived from `render.SchemaVersion`; every collection marshals as `[]`, never `null` | A scripted consumer needs a stable envelope independent of the renderer's version, and `[]`-never-null keeps jq/consumer code uniform | ✓ Phase 3 |
+| Every unknown value at every classification site owes exactly one low-severity vocabulary problem; an absent value is unclassified and owes none | Drift must be visible but never fatal — and absence is state, not damage | ✓ Phase 3 |
+| Derived state (plan status, phase completion, position) is computed exactly once inside `internal/gsd`; presenters derive nothing | One derivation site means the JSON envelope and the text mirror cannot disagree | ✓ Phase 3 |
+| The `.planning/` walk refuses symlinked entries, contains every read under the planning root, and caps artifacts at 64 KB | The parser reads untrusted trees; refusing symlinks and bounding size keeps every read inside the planning directory and every failure tolerant | ✓ Phase 3 |
 
 ## Evolution
 
@@ -109,4 +114,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-14 after Phase 02*
+*Last updated: 2026-09-14 after Phase 03*

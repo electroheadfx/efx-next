@@ -35,7 +35,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Headless Foundation** - Git seam, bounded-window data model and event-driven watcher, exposed as a scriptable `efx-next log` (completed 2026-09-13)
 - [x] **Phase 2: Live Log View** - Keyboard-driven, narrow-pane commit log that keeps itself current without relaunching (completed 2026-09-14)
-- [ ] **Phase 3: GSD Parser (Headless)** - Deterministic, tolerant parser for `.planning/` artifacts, exposed as `efx-next recap --json`
+- [x] **Phase 3: GSD Parser (Headless)** - Deterministic, tolerant parser for `.planning/` artifacts, exposed as `efx-next recap --json` (completed 2026-09-14)
 - [ ] **Phase 4: Recap Dashboard & Derived KPIs** - Waves → phases → plans drill-down, live `.planning/` refresh, progress and error KPIs from artifacts
 - [ ] **Phase 5: Measured KPIs & Hardening** - Lines of code, git state, on-demand build/test command with provenance, plus soak/leak guarantees
 
@@ -197,6 +197,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
-| 3. GSD Parser (Headless) | 5/5 | In Progress|  |
+| 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |
