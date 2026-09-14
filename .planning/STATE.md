@@ -1,17 +1,17 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.0.5
-current_phase: 02
-current_phase_name: Live Log View
-status: verifying
-stopped_at: Completed 02-06-PLAN.md
-last_updated: "2026-09-13T19:00:15.456Z"
-last_activity: 2026-09-13
-last_activity_desc: Phase 02 execution started
-state_head: fb0f47c5191666ea698c633c280edca07b365288
+current_phase: 3
+current_phase_name: GSD Parser (Headless)
+status: planning
+stopped_at: Phase 02 complete, ready to plan Phase 3
+last_updated: "2026-09-14T07:20:44.249Z"
+last_activity: 2026-09-14
+last_activity_desc: Phase 02 complete, transitioned to Phase 3
+state_head: 78afd5b743d8461fe3a188cda659677fbeeacb10
 progress:
   total_phases: 5
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 11
   completed_plans: 11
 ---
@@ -20,25 +20,25 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-13)
+See: .planning/PROJECT.md (updated 2026-09-14)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Phase 02 — Live Log View
+**Current focus:** Phase 3 — GSD Parser (Headless)
 
 ## Current Position
 
-Phase: 02 (Live Log View) — EXECUTING
-Plan: 6 of 6
-Status: Phase complete — ready for verification
-Last activity: 2026-09-13 - Completed quick task 260913-u1i: Fix LOG-08 freeze gap in Phase 2: a commit arriving while the user reads older history must not move the visible band.
+Phase: 3 — GSD Parser (Headless)
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-09-14 — Phase 02 complete, transitioned to Phase 3
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [░░░░░░░░░░░░░░░░░░░░] 11/11 plans
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 5
+- Total plans completed: 11
 - Average duration: 14 min
 - Total execution time: ~1.2 hours
 
@@ -47,6 +47,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01 | 5 | - | - |
+| 02 | 6 | - | - |
 
 **Recent Trend:**
 
@@ -129,9 +130,9 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 1, carried] Three parse-side data-quality warnings were accepted, not fixed: `graphAlphabet` in `internal/log/parse.go` omits `-` and `.` (wide octopus rows lose `graphPrefix`), the `0x1F` rejoin assumes only the subject is free-form, and dates bypass sanitization. Measured 0 ESC bytes; they will be visible once the Phase 2 view renders the graph.
+- [Phase 1, two of three closed by 02-02] Parse-side data-quality: `graphAlphabet` no longer omits `-`/`.` (widened to git's drawing set `*|\/_ -.`) and the surplus-`fieldSep` rejoin is anchored from the end — both fixed in Phase 2 with tests. Still accepted, not fixed: dates bypass sanitization (measured 0 ESC bytes).
 - Phase 5: on-demand build/test command config location unresolved — `.planning/config.json` is off-limits (read-only invariant); use a separate read-only project file.
-- Toolchain: Go 1.27.1 is now installed (the Phase 1 blocker — local 1.25.6 vs glamour's >= 1.25.8 — is resolved). `charm.land/*/v2` modules are still not in the local module cache, so Phase 2's first `go get` needs network.
+- Toolchain: Go 1.27.1 installed; the four `charm.land/*/v2` modules are pinned (bubbletea v2.0.9, bubbles v2.2.1, lipgloss v2.0.5, x/ansi v0.11.7) and resolve from the local cache — the offline `GOPROXY=off` build was verified in Phase 2.
 - Phase 3: real-world `VERIFICATION` status/`score` shapes and UAT vocabularies must be sampled before locking parse rules.
 
 ### Quick Tasks Completed
@@ -150,6 +151,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-13T19:00:15.429Z
-Stopped at: Completed 02-06-PLAN.md
+Last session: 2026-09-14T07:21:49Z
+Stopped at: Phase 02 complete, ready to plan Phase 3
 Resume file: None

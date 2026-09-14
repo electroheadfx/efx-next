@@ -19,13 +19,15 @@ The project's state — live commits and GSD progress — is always visible and 
 - ✓ Single self-contained static binary (`CGO_ENABLED=0`) with no runtime dependency beyond the system `git`; works in any terminal — Phase 1
 - ✓ Strictly read-only toward the repository and `.planning/` — no lock files, no index/HEAD movement, recursive `.planning/` digest byte-identical after every run path — Phase 1
 - ✓ Untrusted commit subjects and branch names cannot inject terminal escapes in either presenter — Phase 1
+- ✓ Interactive live git log: bare `efx-next` opens the alt-screen Log view by default from the bounded first window, with `?` help and a manual refresh key — Phase 2
+- ✓ Commit navigation: cursor steps, page/half-page jumps, `g`/`G`, return-to-HEAD, and paging back through the full history beyond the initial window — Phase 2
+- ✓ Narrow-pane readability: horizontal pan of the line body with the graph and selection pinned, explicit edge markers and a position counter; tiers from 80 columns down to the 24×4 floor with a guard message below it — Phase 2
+- ✓ Live arrivals never move the view: `+N new` counter with a one-action jump; relative labels stay fresh without git events — Phase 2
+- ✓ Search/filter over all history (message/author/path) routed server-side to git, with a live lens marker and a zero-match state; OSC 52 copy of the selected commit's full hash with in-frame confirmation — Phase 2
+- ✓ Terminal state always restored on quit and crash (SIGINT, panic) — Phase 2
 
 ### Active
 
-- [ ] User can open efx-next in any git repo pane and see a live git log that refreshes on new commits/checkouts (the watch/refresh contract is proven headlessly in Phase 1; the interactive view lands in Phase 2)
-- [ ] User can scroll vertically through commit history (older/newer commits beyond the initial window)
-- [ ] User can scroll horizontally to read long commit lines in a narrow pane (no truncation)
-- [ ] User can select a commit with the keyboard and see it highlighted
 - [ ] User can open a GSD recap view that deterministically parses `.planning/` (ROADMAP.md, STATE.md, phase PLAN/SUMMARY/VERIFICATION/UAT artifacts) into waves → phases → plans drill-down
 - [ ] User can see a KPI dashboard: progress (phases/plans complete), lines of code, error counts
 - [ ] Error KPIs: GSD verification failures (KO/blocked/human checkpoints) and git state refresh automatically; build/test errors compute on explicit key press via a per-project configurable command
@@ -83,6 +85,11 @@ The project's state — live commits and GSD progress — is always visible and 
 | Watch the git common dir as a second root for linked worktrees | Git writes a worktree's refs into the shared common dir, so a single-root watch silently misses them — discovered by code review in Phase 1 | ✓ Phase 1 |
 | A failed watch-set extension is watcher death, never a silently narrowed set | Degrading quietly would make the tool look live while it had stopped observing; the failure is loud instead | ✓ Phase 1 |
 | Watch coverage is repository-derived and bounded (`refs/`/`logs/` walked under `maxNamespaceDepth=8`) | Build-time-only coverage missed namespaces created at runtime; bounded breadth keeps the fd budget finite | ✓ Phase 1 |
+| lipgloss pinned to v2.0.5 (not v2.0.6) | The local module cache holds only the `.mod` of v2.0.6, so the pin keeps the `go get` offline-safe at the exact set the plans verify | ✓ Phase 2 |
+| New commits never move a scrolled-away view: the frozen band is compensated by the prepended rows, and the `+N new` counter invariant is enforced on every route back to the top, not only the `g` jump | Without the compensation a prepend shifts the visible band; without the invariant the counter lies after a non-`g` return | ✓ Phase 2 |
+| The filter is a lens, not a snapshot: the query spec lives on the follower's options and re-runs on every refresh; the marker always renders the reconstructed query | A snapshot would silently diverge from the live log the moment a commit arrives or a refresh lands | ✓ Phase 2 |
+| Pan is pad-to-pin: every content line is padded by the gutter width, so the maximum pan offset is by construction the true body overflow | The counter's M and the pan clamp derive from the same padded lines and cannot disagree | ✓ Phase 2 |
+| OSC 52 confirmation asserts emission, not delivery; it clears on state change and never on a timer | Clipboard delivery is environment-dependent (tmux/terminal policy); the real-pane paste is the manual UAT row, and a timer would make the confirmation stateful for no gain | ✓ Phase 2 |
 
 ## Evolution
 
@@ -102,4 +109,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-13 after Phase 01*
+*Last updated: 2026-09-14 after Phase 02*

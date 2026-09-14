@@ -9,7 +9,7 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### CLI
 
-- [ ] **CLI-01**: User can run `efx-next` inside any git repository and get the interactive TUI, with the Log view shown by default, a `?` help overlay, and a manual refresh key
+- [x] **CLI-01**: User can run `efx-next` inside any git repository and get the interactive TUI, with the Log view shown by default, a `?` help overlay, and a manual refresh key
 - [x] **CLI-02**: User can run scriptable subcommands (`efx-next log`, `efx-next recap`) with plain-text and JSON output usable outside a TTY (scripts, panes)
 - [x] **CLI-03**: Tool ships as a single self-contained binary with no runtime dependency beyond the system `git`
 
@@ -17,15 +17,15 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 - [x] **LOG-01**: Log view renders the repository's commit graph on launch from a bounded first window (never loads full history)
 - [x] **LOG-02**: Log refreshes automatically within ~1 s of a new commit, checkout, or branch change — zero polling, exactly one redraw per change, ~0 idle CPU
-- [ ] **LOG-03**: User can scroll back through the full history beyond the initial window (incremental paging)
-- [ ] **LOG-04**: User can navigate with a cursor: single steps, page/half-page jumps, `g`/`G`, and return-to-HEAD
-- [ ] **LOG-05**: User can scroll horizontally to read long commit lines; the commit graph and selection indicator stay pinned while only the line body pans
-- [ ] **LOG-06**: Truncation is explicit: edge markers show hidden content left/right and a position counter shows the horizontal offset
-- [ ] **LOG-07**: Layout stays usable in narrow panes (tiers: 45–80 default herdr, compact <45) with a hard floor of 24×4 and a guard message below it
-- [ ] **LOG-08**: When commits arrive while the user is reading older history, the view does not jump; an "N new commits" counter appears and jumping to them is a single action
-- [ ] **LOG-09**: Relative timestamps stay fresh without git events (label-only ticker with change comparison; absolute dates beyond a threshold)
-- [ ] **LOG-10**: User can search/filter the log (message, author, path) with results spanning all history — routed server-side to git, never an in-memory filter of the loaded window
-- [ ] **LOG-11**: User can copy the selected commit hash without a mouse (OSC 52) with visible confirmation
+- [x] **LOG-03**: User can scroll back through the full history beyond the initial window (incremental paging)
+- [x] **LOG-04**: User can navigate with a cursor: single steps, page/half-page jumps, `g`/`G`, and return-to-HEAD
+- [x] **LOG-05**: User can scroll horizontally to read long commit lines; the commit graph and selection indicator stay pinned while only the line body pans
+- [x] **LOG-06**: Truncation is explicit: edge markers show hidden content left/right and a position counter shows the horizontal offset
+- [x] **LOG-07**: Layout stays usable in narrow panes (tiers: 45–80 default herdr, compact <45) with a hard floor of 24×4 and a guard message below it
+- [x] **LOG-08**: When commits arrive while the user is reading older history, the view does not jump; an "N new commits" counter appears and jumping to them is a single action
+- [x] **LOG-09**: Relative timestamps stay fresh without git events (label-only ticker with change comparison; absolute dates beyond a threshold)
+- [x] **LOG-10**: User can search/filter the log (message, author, path) with results spanning all history — routed server-side to git, never an in-memory filter of the loaded window
+- [x] **LOG-11**: User can copy the selected commit hash without a mouse (OSC 52) with visible confirmation
 
 ### RECAP
 
@@ -46,7 +46,7 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### ROBUST
 
-- [ ] **ROBUST-01**: Terminal state is always restored on quit and crash (SIGINT, panics) — no mangled alt-screen
+- [x] **ROBUST-01**: Terminal state is always restored on quit and crash (SIGINT, panics) — no mangled alt-screen
 - [ ] **ROBUST-02**: No goroutine or file-descriptor leaks under soak (watcher and subprocess lifecycles are clean across repeated commits/checkouts)
 - [x] **ROBUST-03**: Untrusted content (commit messages, branch names, `.planning/` text) is sanitized at parse boundaries — terminal escape/OSC injection is neutralized
 - [x] **ROBUST-04**: Tool is strictly read-only toward the repository and `.planning/` (never creates locks; sets `GIT_OPTIONAL_LOCKS=0`)
@@ -96,20 +96,20 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| CLI-01 | Phase 2 | Gaps Found |
+| CLI-01 | Phase 2 | Complete |
 | CLI-02 | Phase 1 | Complete |
 | CLI-03 | Phase 1 | Complete |
 | LOG-01 | Phase 1 | Complete |
 | LOG-02 | Phase 1 | Complete |
-| LOG-03 | Phase 2 | Gaps Found |
-| LOG-04 | Phase 2 | Gaps Found |
-| LOG-05 | Phase 2 | Gaps Found |
-| LOG-06 | Phase 2 | Gaps Found |
-| LOG-07 | Phase 2 | Gaps Found |
-| LOG-08 | Phase 2 | Gaps Found |
-| LOG-09 | Phase 2 | Gaps Found |
-| LOG-10 | Phase 2 | Gaps Found |
-| LOG-11 | Phase 2 | Gaps Found |
+| LOG-03 | Phase 2 | Complete |
+| LOG-04 | Phase 2 | Complete |
+| LOG-05 | Phase 2 | Complete |
+| LOG-06 | Phase 2 | Complete |
+| LOG-07 | Phase 2 | Complete |
+| LOG-08 | Phase 2 | Complete |
+| LOG-09 | Phase 2 | Complete |
+| LOG-10 | Phase 2 | Complete |
+| LOG-11 | Phase 2 | Complete |
 | RECAP-01 | Phase 3 | Pending |
 | RECAP-02 | Phase 4 | Pending |
 | RECAP-03 | Phase 4 | Pending |
@@ -121,7 +121,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | KPI-04 | Phase 5 | Pending |
 | KPI-05 | Phase 5 | Pending |
 | KPI-06 | Phase 5 | Pending |
-| ROBUST-01 | Phase 2 | Gaps Found |
+| ROBUST-01 | Phase 2 | Complete |
 | ROBUST-02 | Phase 5 | Pending |
 | ROBUST-03 | Phase 1 | Complete |
 | ROBUST-04 | Phase 1 | Complete |
@@ -142,6 +142,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 **Note:** CLI-02 rides the shared subcommand seam: `efx-next log` ships in Phase 1, `efx-next recap` in Phase 3.
 
+**v2 requirements** (`ATTN-*`, `VIEW-*`, `LINK-*`, `HIST-*`, `WRIT-*`) are tracked under § v2 Requirements and are intentionally absent from this table — they map to no v1 phase. (A `phase.complete` scan flags them as "missing from Traceability"; that is expected, not drift.)
+
 ---
 *Requirements defined: 2026-09-12*
-*Last updated: 2026-09-12 after roadmap creation*
+*Last updated: 2026-09-14 after Phase 02*
