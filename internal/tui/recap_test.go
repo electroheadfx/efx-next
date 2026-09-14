@@ -211,6 +211,18 @@ func TestViewSwitchState(t *testing.T) {
 	})
 }
 
+// assertRecapFits sweeps the pane sizes Task 3's acceptance names and asserts
+// each frame is exactly its pane there. The resize goes through the model's own
+// tea.WindowSizeMsg path rather than assigning width/height by hand, so the
+// recap's viewport is re-cut the way a terminal re-cuts it.
+func assertRecapFits(t *testing.T, m *model) {
+	t.Helper()
+	for _, size := range []struct{ w, h int }{{80, 24}, {45, 24}, {30, 10}} {
+		m.Update(tea.WindowSizeMsg{Width: size.w, Height: size.h})
+		assertFrameFits(t, m.render(), size.w, size.h)
+	}
+}
+
 // TestRecapEmptyState is RECAP-05's in-process half (D-07): outside a GSD
 // project the recap opens on its own deliberate state — not on a zero-phase
 // report that would read as a broken project — and a `.planning/` that exists
@@ -255,7 +267,11 @@ func TestRecapEmptyState(t *testing.T) {
 				t.Errorf("the outside-a-project frame rendered the %q section:\n%s", absent, frame)
 			}
 		}
-		assertFrameFits(t, frame, 80, 24)
+		// Every declared width, not just the fixture's: the empty state wraps
+		// its body line and still measures exactly its pane at 80x24, 45x24 and
+		// 30x10 (Task 3's acceptance). The key-handling block below then runs at
+		// the smallest of them — a state, not a size, is what it asserts.
+		assertRecapFits(t, m)
 
 		// Key handling is the populated view's: the overlay opens over the
 		// empty state and closes back into it, and Tab still returns to the log.
@@ -296,6 +312,7 @@ func TestRecapEmptyState(t *testing.T) {
 		if strings.Contains(frame, recapEmptyHeading) {
 			t.Errorf("a `.planning/` that exists rendered the outside-a-project state:\n%s", frame)
 		}
-		assertFrameFits(t, frame, 80, 24)
+		// The ordinary report is exactly its pane at every declared width too.
+		assertRecapFits(t, m)
 	})
 }
