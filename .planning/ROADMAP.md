@@ -168,7 +168,7 @@ Plans:
   4. The dashboard shows project progress (phases/plans) under one documented precedence rule, and divergences between sources surface as diagnostics.
   5. Verification failures, human checkpoints (`autonomous: false`) and blocked UAT items are counted and refresh automatically with the recap.
 
-**Plans**: 5/6 plans executed
+**Plans**: 6/6 plans executed
 Plans:
 **Wave 1**
 
@@ -192,7 +192,7 @@ Plans:
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 04-05-PLAN.md — The KPI lines on every recap level: progress with inline divergence annotations, coverage, the three attention roll-ups and the reserved measured position
+- [x] 04-05-PLAN.md — The KPI lines on every recap level: progress with inline divergence annotations, coverage, the three attention roll-ups and the reserved measured position
 
 **UI hint**: yes
 
@@ -223,5 +223,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
-| 4. Recap Dashboard & Derived KPIs | 5/6 | In Progress|  |
+| 4. Recap Dashboard & Derived KPIs | 6/6 | In Progress|  |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |

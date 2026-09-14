@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v2.0.5
 current_phase: 04
 current_phase_name: Recap Dashboard & Derived KPIs
-status: executing
-stopped_at: Completed 04-04-PLAN.md
-last_updated: "2026-09-14T17:41:22.726Z"
+status: verifying
+stopped_at: Completed 04-05-PLAN.md
+last_updated: "2026-09-14T18:03:41.142Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 04 execution started
-state_head: ac13070317e1668e8f8051cb5c0d977d766ddd48
+state_head: c3297a82ca32be9d89e54a1dd918420b5e915e81
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 22
-  completed_plans: 21
+  completed_plans: 22
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-14)
 
 Phase: 04 (Recap Dashboard & Derived KPIs) — EXECUTING
 Plan: 6 of 6
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-14 — Phase 04 execution started
 
 Progress: [██████░░░░] 60%
@@ -81,6 +81,7 @@ Progress: [██████░░░░] 60%
 | Phase 04 P06 | 8min | 3 tasks | 9 files |
 | Phase 04 P02 | 26min | 3 tasks | 10 files |
 | Phase 04 P04 | 35min | 3 tasks | 11 files |
+| Phase 04 P05 | 18min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -186,6 +187,12 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 04]: A composed degraded banner never drops a fact: both clauses fit widest-first and the row floors at '! watchers degraded - r', which names both watchers and the single retry key without dressing a narrowed follower as a death
 - [Phase 04]: planningErr retires on a successful registration, never on a key press: the error describes the state at exit
 - [Phase 04]: The recap's ascent announcement clears in updateKey (so Tab retires it too), and a discarded parse neither re-anchors nor announces
+- [Phase 04]: The annotation renders inline, immediately behind the figure it contradicts, in the frame's dim register
+- [Phase 04]: The agreeing frame is 04-06's model seam (a real fixture parse with both divergence lists emptied), never a second tree or hand-built model; the cell-level diff is the assertion
+- [Phase 04]: The phase's KPI figures render on their own lines beneath its identity row, above the wave listing
+- [Phase 04]: The plan page states its coverage contribution in the page's own grammar with no percentage (D-12)
+- [Phase 04]: The reserved measured position is an empty helper whose only content is the Phase 5 comment (D-13)
+- [Phase 04]: Frames whose levels did not gain a line are pinned by a digest table instead of regenerated
 
 ### Pending Todos
 
@@ -213,6 +220,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T17:41:22.695Z
-Stopped at: Completed 04-04-PLAN.md
+Last session: 2026-09-14T18:03:41.109Z
+Stopped at: Completed 04-05-PLAN.md
 Resume file: None

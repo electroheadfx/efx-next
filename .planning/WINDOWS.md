@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 29
-waived_count: 0
+open_count: 32
+waived_count: 1
 fixed_count: 1
-total_count: 30
-last_updated: 2026-09-14T17:06:18.723Z
+total_count: 34
+last_updated: 2026-09-14T18:01:26.431Z
 ---
 
 # Broken Windows Ledger
@@ -45,6 +45,10 @@ last_updated: 2026-09-14T17:06:18.723Z
 | 28 | 04 | deviation | internal/tui/testdata/planning-fixture/ROADMAP.md |  | Phase 2's Progress row written 0/1 instead of the plan's literal 1/0 (phaseDivergences early-returns when DeclaredPlans <= 0) | open |  | 2026-09-14T16:38:38.335Z |  |
 | 29 | 04 | deviation | internal/tui/testdata/golden-recap-root-80x24.golden |  | Root golden re-frozen deliberately for exactly one line: the recap root now marks its selected row with the > gutter (identity re-applied to the root), so '  ▸ 01 Fixture Diverging  0/1 plans' became '> ▸ 01 Fixture Diverging  0/1 plans'; no other body or footer byte moved (04-02) | open |  | 2026-09-14T17:06:18.322Z |  |
 | 30 | 04 | deviation | internal/tui/keys.go |  | 04-02 Task 1 expanded the file set outside PLAN files_modified: keys.go (enterHint/escHint + the recap's Enter/Esc help group, D-08) and test/tui_pty_test.go (mark()/waitForOutputAfter, without which the ascent leg could pass on stale bytes) were required by the plan's own rules | open |  | 2026-09-14T17:06:18.723Z |  |
+| 31 | 04 | stub | internal/tui/recap.go |  | D-13's reserved measured-KPI position renders no rows by design (T-04-22): the slot exists in the report grammar with no label, no placeholder and no zero, and Phase 5 fills it | open |  | 2026-09-14T18:01:14.461Z |  |
+| 32 | 04 | stub | internal/tui/recap.go |  | D-13's reserved measured-KPI position renders no rows by design (T-04-22): the slot exists in the report grammar with no label, no placeholder and no zero; Phase 5 fills it | waived | duplicate of 31: the same reserved-position stub was appended twice by a retried call | 2026-09-14T18:01:18.106Z | 2026-09-14T18:01:26.431Z |
+| 33 | 04 | deviation | internal/tui/testdata/golden-recap-stale-80x24.golden |  | Rule 3: the stale and updating goldens were regenerated in Task 1 rather than Task 3 — Task 1's verify regex covered them and their single-line diffs (the root progress line gaining the two annotations) were read there; Task 3 re-asserts stability | open |  | 2026-09-14T18:01:18.207Z |  |
+| 34 | 04 | deviation | internal/tui/testdata/golden-recap-plan-80x24.golden |  | Planned regeneration turned out to be a no-op: the plan page's added coverage line sits in the summary block below the 80x24 band, so the frozen frame is byte-identical; asserted by the frozen-head check in TestRecapPlanPage and by the digest table in TestRecapKPIRules | open |  | 2026-09-14T18:01:18.307Z |  |
 
 ````json
 [
@@ -424,6 +428,58 @@ last_updated: 2026-09-14T17:06:18.723Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-14T17:06:18.723Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 31,
+    "kind": "stub",
+    "phase": "04",
+    "file": "internal/tui/recap.go",
+    "line": null,
+    "description": "D-13's reserved measured-KPI position renders no rows by design (T-04-22): the slot exists in the report grammar with no label, no placeholder and no zero, and Phase 5 fills it",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T18:01:14.461Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 32,
+    "kind": "stub",
+    "phase": "04",
+    "file": "internal/tui/recap.go",
+    "line": null,
+    "description": "D-13's reserved measured-KPI position renders no rows by design (T-04-22): the slot exists in the report grammar with no label, no placeholder and no zero; Phase 5 fills it",
+    "status": "waived",
+    "reason": "duplicate of 31: the same reserved-position stub was appended twice by a retried call",
+    "recorded_at": "2026-09-14T18:01:18.106Z",
+    "resolved_at": "2026-09-14T18:01:26.431Z",
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 33,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/tui/testdata/golden-recap-stale-80x24.golden",
+    "line": null,
+    "description": "Rule 3: the stale and updating goldens were regenerated in Task 1 rather than Task 3 — Task 1's verify regex covered them and their single-line diffs (the root progress line gaining the two annotations) were read there; Task 3 re-asserts stability",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T18:01:18.207Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 34,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/tui/testdata/golden-recap-plan-80x24.golden",
+    "line": null,
+    "description": "Planned regeneration turned out to be a no-op: the plan page's added coverage line sits in the summary block below the 80x24 band, so the frozen frame is byte-identical; asserted by the frozen-head check in TestRecapPlanPage and by the digest table in TestRecapKPIRules",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T18:01:18.307Z",
     "resolved_at": null,
     "milestone": "v2.0.5"
   }
