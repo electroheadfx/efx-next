@@ -503,24 +503,26 @@ func Run(ctx context.Context, roots watch.Roots, opts follow.Options, profile re
 | A5 | The recap's default (non-plan) detail rows follow the mirror's glyph set (`✓ ▸ ○`) for phase status markers | Code Examples / D-10 | Display-only; changing glyphs later is cheap, but golden fixtures churn |
 | A6 | `updating…`/`stale` sit *below* `copyConfirm`/`searching`/`filterMarker` in the state zone | Pattern 5 (state zone) | If the user wants `updating` louder than `copied`, the precedence flips — CONTEXT leaves this to discretion, D-16 fixes only updating>stale |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Where exactly do the new derived values live on the model?**
+All four questions below were resolved at planning time; each carries a one-line pointer to the task that implements its resolution. No question remains open, so no implementation may proceed on a different mechanism without revisiting the plan it points at.
+
+1. **Where exactly do the new derived values live on the model?** → RESOLVED in 04-03: `Coverage` and `Divergence` are typed structs of ints published on `Totals`/`Phase` by `RecomputeTotals`; the envelope's new keys are additive and asserted in `internal/render`.
    - What we know: D-12 requires `internal/gsd` ownership; `Totals` has room; the JSON envelope grows additively.
    - What's unclear: field shapes — a `Divergence` struct per phase vs booleans; whether the coverage figure is `Percent int` + reused `Plans`/`Summaries`, or a formatted string.
    - Recommendation: publish numbers (ints) and let the view format; keep every new JSON key optional/additive and assert them in `internal/render` tests. Decide in planning, implement once.
 
-2. **Hard cut vs word wrap in the recap body.**
+2. **Hard cut vs word wrap in the recap body?** → RESOLVED in 04-01 (the wrap-everywhere viewport, D-04) and 04-02 (the wrapped-line-unit cursor-follow math): `SoftWrap=true` with the offset table built from the same wrapped strings the viewport receives. No custom wrapper.
    - What we know: `SoftWrap` cuts mid-word; `ansi.Wordwrap` exists and is ANSI-aware; D-04 only requires that text is never hidden.
    - What's unclear: whether mid-word cuts are acceptable aesthetically in a 45-cell pane (the user's "Wrap partout" choice came with a reference card, not a text sample).
    - Recommendation: ship `SoftWrap=true` first (simpler, offset math consistent); if golden frames read poorly, add the `ansi.Wordwrap` pre-pass as a follow-up plan task. Do not build a custom wrapper.
 
-3. **Planning-watcher failure surface: banner row or state zone?**
+3. **Planning-watcher failure surface: banner row or state zone?** → RESOLVED in 04-04: the banner band, with a width-keyed literal pair naming the planning directory and the refresh key; the state zone keeps the two transient freshness literals only.
    - What we know: Phase 1 D-12 and the Phase 2 banner vocabulary are the precedent; CONTEXT leaves the mapping to discretion.
    - What's unclear: whether a recap-watcher death should reuse `bannerLong/Short` literals (new pair) or the state zone.
    - Recommendation: the banner — it is the frame's "always loud" band and the state zone is explicitly quiet-by-default; add a width-keyed literal pair, e.g. "planning watcher stopped - r restarts it".
 
-4. **Does the headless text mirror grow the coverage / blocked-UAT lines in this phase?**
+4. **Does the headless text mirror grow the coverage / blocked-UAT lines in this phase?** → RESOLVED in 04-03's third task: both lines are added additively, with every pre-existing mirror assertion passing unmodified.
    - What we know: additive-only is allowed; the mirror is a published surface; D-10 wants one grammar.
    - What's unclear: whether mirror parity is a success criterion of this phase or a nice-to-have.
    - Recommendation: grow the mirror's Attention line with blocked UAT (one line, additive, mirror test updated) and the coverage line (one line) — cheap parity, and it keeps the "whoever reads one can read the other" property true.
