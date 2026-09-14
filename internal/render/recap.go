@@ -180,26 +180,29 @@ type jsonRecapDivergence struct {
 }
 
 type jsonRecapPhase struct {
-	ID               string                 `json:"id"`
-	Num              string                 `json:"num"`
-	Slug             string                 `json:"slug"`
-	Name             string                 `json:"name"`
-	Dir              string                 `json:"dir"`
-	Milestone        string                 `json:"milestone"`
-	Status           string                 `json:"status"`
-	Goal             string                 `json:"goal"`
-	Mode             string                 `json:"mode"`
-	Plans            []jsonRecapPlan        `json:"plans"`
-	PlanCount        int                    `json:"planCount"`
-	SummaryCount     int                    `json:"summaryCount"`
-	DeclaredPlans    int                    `json:"declaredPlans"`
-	DeclaredComplete int                    `json:"declaredComplete"`
-	Coverage         jsonRecapCoverage      `json:"coverage"`
-	Requirements     []string               `json:"requirements"`
-	SuccessCriteria  []string               `json:"successCriteria"`
-	Verification     *jsonRecapVerification `json:"verification"`
-	UAT              *jsonRecapUAT          `json:"uat"`
-	Flags            jsonRecapFlags         `json:"flags"`
+	ID               string            `json:"id"`
+	Num              string            `json:"num"`
+	Slug             string            `json:"slug"`
+	Name             string            `json:"name"`
+	Dir              string            `json:"dir"`
+	Milestone        string            `json:"milestone"`
+	Status           string            `json:"status"`
+	Goal             string            `json:"goal"`
+	Mode             string            `json:"mode"`
+	Plans            []jsonRecapPlan   `json:"plans"`
+	PlanCount        int               `json:"planCount"`
+	SummaryCount     int               `json:"summaryCount"`
+	DeclaredPlans    int               `json:"declaredPlans"`
+	DeclaredComplete int               `json:"declaredComplete"`
+	Coverage         jsonRecapCoverage `json:"coverage"`
+	// Divergences is the phase's D-09 list: present always, empty rather than
+	// null when the sources agree or the ROADMAP declared nothing.
+	Divergences     []jsonRecapDivergence  `json:"divergences"`
+	Requirements    []string               `json:"requirements"`
+	SuccessCriteria []string               `json:"successCriteria"`
+	Verification    *jsonRecapVerification `json:"verification"`
+	UAT             *jsonRecapUAT          `json:"uat"`
+	Flags           jsonRecapFlags         `json:"flags"`
 }
 
 // jsonRecapUAT is the phase's decoded UAT artifact. Like the verification
@@ -367,6 +370,7 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 			DeclaredPlans:    p.DeclaredPlans,
 			DeclaredComplete: p.DeclaredComplete,
 			Coverage:         recapCoverage(p.Coverage),
+			Divergences:      recapDivergences(p.Divergences),
 			Requirements:     nonNil(p.RequirementsList),
 			SuccessCriteria:  nonNil(p.SuccessCriteria),
 			Verification:     recapVerification(p.Verification),

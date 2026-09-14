@@ -203,6 +203,54 @@ func newDivergence(kind, subject, source string, derivedDone, derivedTotal, decl
 	}, true
 }
 
+// phaseDivergences compares one phase's ROADMAP-declared claims against the
+// numbers its artifacts yield, in this order: the declared plan counts against
+// the artifact-derived counts, then the declared completion claim against the
+// derived Complete fact. The returned slice is always non-nil: an agreeing
+// phase and a phase the ROADMAP declares nothing about both publish [].
+//
+// Phase.Status is deliberately not read. The merge lets a display field sourced
+// from the ROADMAP outrank the one an artifact produced, so Status is not a
+// derivation of the state on disk; a rule built on it would dress a declared
+// value up as a derived one and report a disagreement between two claims. The
+// completion question is therefore answered from the counts: the ROADMAP claims
+// a phase is complete when its declared complete count equals its declared plan
+// count.
+//
+// The declared side exists only while the ROADMAP declared a plan count —
+// DeclaredPlans > 0 is that flag, the same zero-is-absence spelling mergeInventory
+// uses. A phase with no declared side is unclassified: no divergence to publish
+// and no problem to raise, never a fabricated zero-versus-zero pair.
+func phaseDivergences(p Phase) []Divergence {
+	out := make([]Divergence, 0, 2)
+	if p.DeclaredPlans <= 0 {
+		return out
+	}
+
+	// The counts question: the pair the artifacts yield is (summaries, plans),
+	// the same spelling the project-level rule gives the plan ratio.
+	if d, differs := newDivergence(DivergenceCounts, p.ID, sourceRoadmapFile,
+		p.SummaryCount, p.PlanCount, p.DeclaredComplete, p.DeclaredPlans); differs {
+		out = append(out, d)
+	}
+
+	// The completion question. Both sides are booleans, so each is spelled as a
+	// count over the one answer that exists: derived 1/1 against declared 0/1
+	// reads "the artifacts say complete, the claim does not", and the reverse.
+	derived, declared := 0, 0
+	if p.Complete {
+		derived = 1
+	}
+	if p.DeclaredComplete == p.DeclaredPlans {
+		declared = 1
+	}
+	if d, differs := newDivergence(DivergenceCompletion, p.ID, sourceRoadmapFile,
+		derived, 1, declared, 1); differs {
+		out = append(out, d)
+	}
+	return out
+}
+
 // projectDivergences compares STATE.md's declared counters against the derived
 // roll-up: one divergence per ratio whose two sides differ, in the fixed order
 // phases then plans.

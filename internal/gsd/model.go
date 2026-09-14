@@ -91,6 +91,14 @@ type Phase struct {
 	// recognised and every one of them has a countable summary (#2349). A phase
 	// with no plan files is never vacuously complete.
 	Complete bool
+	// Divergences is this phase's D-09 list: the ROADMAP-declared claims that
+	// disagree with the numbers the artifacts above yield — the declared counts
+	// first, then the declared completion claim — each carrying both pairs. It is
+	// empty, never nil, when the sources agree or when the ROADMAP declared no
+	// counts at all, so "no divergence" marshals as [] and never null. It is
+	// settled by RecomputeTotals in the same walk that writes Complete and
+	// Coverage, and it never reads Status: see phaseDivergences.
+	Divergences []Divergence
 	// Unsummarized and OrphanSummaries are the two halves of a pairing that did
 	// not join: plan files with no summary of their stem, and summaries with no
 	// plan. Both are pre-execution or stray-artifact state, never damage, and
@@ -404,11 +412,12 @@ type Totals struct {
 // that mutates the inventory re-derives rather than patches.
 //
 // It is also where the derived metrics settle: each phase's coverage figure and
-// the project's coverage and divergence list are computed in the same single
-// walk that accumulates the counts, so there is no second pass over the phases
-// and no presenter ever runs a rule (D-12). The declared-counter *parse* is
-// deliberately not here — RecomputeTotals runs twice on the torn path and
-// AddProblem does not deduplicate, so the parse lives in parseTree.
+// divergence list, and the project's coverage and divergence list, are computed
+// in the same single walk that accumulates the counts, so there is no second
+// pass over the phases and no presenter ever runs a rule (D-12). The
+// declared-counter *parse* is deliberately not here — RecomputeTotals runs twice
+// on the torn path and AddProblem does not deduplicate, so the parse lives in
+// parseTree.
 func (m *Model) RecomputeTotals() {
 	t := Totals{
 		Phases:   len(m.Phases),
@@ -417,8 +426,8 @@ func (m *Model) RecomputeTotals() {
 	t.ProblemsLow, t.ProblemsMedium, t.ProblemsHigh = severityCounts(m.Problems)
 	t.Flags = projectFlags(m.Phases)
 	// The walk is an index loop rather than a range over values: the per-phase
-	// coverage figure is written back onto the phase here, and a value copy
-	// would publish nothing.
+	// coverage figure and divergence list are written back onto the phase here,
+	// and a value copy would publish nothing.
 	for i := range m.Phases {
 		p := &m.Phases[i]
 		t.Plans += p.PlanCount
@@ -427,6 +436,7 @@ func (m *Model) RecomputeTotals() {
 			t.CompletePhases++
 		}
 		p.Coverage = coverageOf(p.PlanCount, p.SummaryCount)
+		p.Divergences = phaseDivergences(*p)
 	}
 	t.Coverage = coverageOf(t.Plans, t.Summaries)
 	m.Totals = t

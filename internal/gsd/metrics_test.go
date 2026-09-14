@@ -222,6 +222,168 @@ func TestProjectDivergences(t *testing.T) {
 	})
 }
 
+// phaseDivergenceRoadmap declares counts for both phases: phase 1's claim
+// matches its artifacts — one plan and the summary that pairs with it — while
+// phase 2 is presented as finished (1/1 plans) over a directory that holds a
+// plan and no summary. That second pair is the mid-execution window D-09 exists
+// for, and the fixture that decides this test.
+const phaseDivergenceRoadmap = "# Roadmap\n\n## Phases\n\n" +
+	"- [x] Phase 1: Alpha (1/1 plans)\n" +
+	"- [ ] Phase 2: Bravo (1/1 plans)\n"
+
+// TestPhaseDivergences pins the per-phase D-09 rule: counts first then the
+// completion claim, both compared against the artifact-derived figures and never
+// against Phase.Status, and a phase the ROADMAP declares nothing about
+// publishing nothing at all.
+func TestPhaseDivergences(t *testing.T) {
+	t.Run("agreeing sources publish an empty list", func(t *testing.T) {
+		ds := phaseDivergences(Phase{
+			ID: "3", DeclaredPlans: 2, DeclaredComplete: 2,
+			PlanCount: 2, SummaryCount: 2, Complete: true,
+		})
+		if ds == nil {
+			t.Fatal("divergences is nil, want an empty slice (a nil marshals as null)")
+		}
+		if len(ds) != 0 {
+			t.Errorf("divergences = %+v, want none while the sources agree", ds)
+		}
+	})
+
+	t.Run("a disagreeing count pair names the ROADMAP and both pairs", func(t *testing.T) {
+		// The ROADMAP claims 1 of 3 plans done; the artifacts hold 2 of 3, so the
+		// completion question agrees (neither side calls the phase complete) and
+		// only the counts are in dispute.
+		ds := phaseDivergences(Phase{
+			ID: "2", DeclaredPlans: 3, DeclaredComplete: 1,
+			PlanCount: 3, SummaryCount: 2,
+		})
+		if len(ds) != 1 {
+			t.Fatalf("divergences = %+v, want exactly the count pair's one entry", ds)
+		}
+		want := Divergence{
+			Kind:          DivergenceCounts,
+			Subject:       "2",
+			Source:        ".planning/ROADMAP.md",
+			DerivedDone:   2,
+			DerivedTotal:  3,
+			DeclaredDone:  1,
+			DeclaredTotal: 3,
+		}
+		if ds[0] != want {
+			t.Errorf("divergences[0] = %+v, want %+v", ds[0], want)
+		}
+	})
+
+	t.Run("a claimed-complete phase with no summaries publishes the completion divergence", func(t *testing.T) {
+		// The window D-09 exists for: the ROADMAP presents phase 2 as finished
+		// while its directory holds a plan and no summary.
+		ds := phaseDivergences(Phase{
+			ID: "2", DeclaredPlans: 1, DeclaredComplete: 1,
+			PlanCount: 1, SummaryCount: 0,
+		})
+		if len(ds) != 2 {
+			t.Fatalf("divergences = %+v, want the counts entry then the completion entry", ds)
+		}
+		if ds[0].Kind != DivergenceCounts {
+			t.Errorf("divergences[0].Kind = %q, want the counts question first", ds[0].Kind)
+		}
+		got := ds[1]
+		if got.Kind != DivergenceCompletion || got.Subject != "2" || got.Source != ".planning/ROADMAP.md" {
+			t.Errorf("divergences[1] = %+v, want the completion question against the ROADMAP", got)
+		}
+		// The derived side is Complete's own value — the artifact-derived fact —
+		// and never the ROADMAP's claim wearing a derived name.
+		if got.DerivedDone != 0 || got.DerivedTotal != 1 {
+			t.Errorf("the derived side = %d/%d, want the derived 0/1 (not complete)",
+				got.DerivedDone, got.DerivedTotal)
+		}
+		if got.DeclaredDone != 1 || got.DeclaredTotal != 1 {
+			t.Errorf("the declared side = %d/%d, want the ROADMAP's written 1/1",
+				got.DeclaredDone, got.DeclaredTotal)
+		}
+	})
+
+	t.Run("a phase the ROADMAP declares nothing about publishes nothing", func(t *testing.T) {
+		// A directory with a plan and no summary, and no declared counts anywhere:
+		// absence is unclassified, so there is no declared side to disagree with
+		// and no zero-versus-zero pair is fabricated in its place.
+		ds := phaseDivergences(Phase{ID: "2", PlanCount: 1, SummaryCount: 0})
+		if ds == nil {
+			t.Fatal("divergences is nil, want an empty slice")
+		}
+		if len(ds) != 0 {
+			t.Errorf("divergences = %+v, want none for an undeclared phase", ds)
+		}
+	})
+
+	t.Run("Phase.Status never enters the rule", func(t *testing.T) {
+		// The same phase under every ROADMAP-declared status: the answer must not
+		// move. The ROADMAP's own status outranks an artifact-derived one in the
+		// merge, so Status is not a derivation of the state on disk — a completion
+		// divergence built on it would be one declared value measured against
+		// another. Here the counts claim 1 of 3 plans while the artifacts hold 2,
+		// so exactly the counts divergence is owed whatever Status says.
+		for _, status := range []string{"", "planned", "complete"} {
+			ds := phaseDivergences(Phase{
+				ID: "2", Status: status, DeclaredPlans: 3, DeclaredComplete: 1,
+				PlanCount: 3, SummaryCount: 2,
+			})
+			if len(ds) != 1 || ds[0].Kind != DivergenceCounts {
+				t.Errorf("status %q: divergences = %+v, want exactly the counts entry", status, ds)
+			}
+		}
+	})
+
+	t.Run("RecomputeTotals settles each phase's list", func(t *testing.T) {
+		files := metricsFiles()
+		files["STATE.md"] = stateDeclaring("", "", "", "")
+		root := writePlanning(t, phaseDivergenceRoadmap, files)
+
+		m, err := Parse(root)
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if n := len(m.Problems); n != 0 {
+			t.Fatalf("Problems = %+v, want none: a divergence is data, not damage", m.Problems)
+		}
+
+		// Phase 1's claim and its artifacts agree; phase 2's do not.
+		one, ok := phaseByID(m.Phases, "1")
+		if !ok {
+			t.Fatal("phase 1 is not in the inventory")
+		}
+		if one.Divergences == nil {
+			t.Fatal("phase 1's divergences is nil, want an empty slice")
+		}
+		if len(one.Divergences) != 0 {
+			t.Errorf("phase 1's divergences = %+v, want none: the sources agree", one.Divergences)
+		}
+
+		two, ok := phaseByID(m.Phases, "2")
+		if !ok {
+			t.Fatal("phase 2 is not in the inventory")
+		}
+		if len(two.Divergences) != 2 {
+			t.Fatalf("phase 2's divergences = %+v, want the counts and completion entries", two.Divergences)
+		}
+		want := Divergence{
+			Kind:          DivergenceCounts,
+			Subject:       "2",
+			Source:        ".planning/ROADMAP.md",
+			DerivedDone:   0,
+			DerivedTotal:  1,
+			DeclaredDone:  1,
+			DeclaredTotal: 1,
+		}
+		if two.Divergences[0] != want {
+			t.Errorf("phase 2's counts entry = %+v, want %+v", two.Divergences[0], want)
+		}
+		if two.Divergences[1].Kind != DivergenceCompletion || two.Divergences[1].DerivedDone != 0 {
+			t.Errorf("phase 2's completion entry = %+v, want the derived 0/1 against the claim", two.Divergences[1])
+		}
+	})
+}
+
 // TestDeclaredCounter pins the declared-counter rules per case: absent is
 // unclassified, present-and-readable is compared, and present-but-unreadable is
 // exactly one low-severity problem and no divergence — never a silent zero.

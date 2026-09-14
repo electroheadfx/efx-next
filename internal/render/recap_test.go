@@ -525,13 +525,19 @@ func TestRecapEnvelopeProjectsUAT(t *testing.T) {
 // carries the four counters as plain integers, a phase that counted nothing
 // still publishes the four zeroes rather than `null` or a missing key, and the
 // project's totals carry the same four numbers beside the three severity
-// counters, which always add up to `problems`.
+// counters, which always add up to `problems`. The phase object's D-09 list is
+// pinned here too: it is a key in the inventory, populated or not, and a nil
+// model-side slice is projected as `[]` rather than as `null`.
 func TestRecapEnvelopeProjectsFlags(t *testing.T) {
 	model := gsd.Model{
 		Phases: []gsd.Phase{
 			{
 				ID:    "3",
 				Flags: gsd.Flags{HumanCheckpoints: 1, VerificationFailures: 1, BlockedUAT: 2, UnknownValues: 3},
+				Divergences: []gsd.Divergence{{
+					Kind: "counts", Subject: "3", Source: ".planning/ROADMAP.md",
+					DerivedDone: 1, DerivedTotal: 2, DeclaredDone: 2, DeclaredTotal: 2,
+				}},
 			},
 			// Nothing counted: the four zeroes are an answer, not an absence.
 			{ID: "4"},
@@ -563,8 +569,20 @@ func TestRecapEnvelopeProjectsFlags(t *testing.T) {
 	if !jsonKeySetIs(first,
 		"id", "num", "slug", "name", "dir", "milestone", "status", "goal", "mode",
 		"plans", "planCount", "summaryCount", "declaredPlans", "declaredComplete",
-		"coverage", "requirements", "successCriteria", "verification", "uat", "flags") {
-		t.Errorf("phase keys = [%s], want the inventory keys plus coverage and flags", keyNames(first))
+		"coverage", "divergences", "requirements", "successCriteria", "verification", "uat", "flags") {
+		t.Errorf("phase keys = [%s], want the inventory keys plus coverage, divergences and flags", keyNames(first))
+	}
+	divergences := jsonArrayAt(t, first["divergences"], "phases[0].divergences")
+	if len(divergences) != 1 {
+		t.Fatalf("phases[0].divergences = %#v, want the model's one entry as a list", first["divergences"])
+	}
+	divergence := jsonObjectAt(t, divergences[0], "phases[0].divergences[0]")
+	if divergence["kind"] != "counts" || divergence["subject"] != "3" || divergence["source"] != ".planning/ROADMAP.md" {
+		t.Errorf("phases[0].divergences[0] = %v, want the model's kind, subject and source verbatim", divergence)
+	}
+	if divergence["derivedDone"] != 1.0 || divergence["derivedTotal"] != 2.0 ||
+		divergence["declaredDone"] != 2.0 || divergence["declaredTotal"] != 2.0 {
+		t.Errorf("phases[0].divergences[0] pairs = %v, want the model's four numbers", divergence)
 	}
 	flags := jsonObjectAt(t, first["flags"], "phases[0].flags")
 	if !jsonKeySetIs(flags, "humanCheckpoints", "verificationFailures", "blockedUat", "unknownValues") {
@@ -581,6 +599,13 @@ func TestRecapEnvelopeProjectsFlags(t *testing.T) {
 		if v, ok := empty[key]; !ok || v != 0.0 {
 			t.Errorf("phases[1].flags[%s] = %#v, want a present zero rather than an omission", key, v)
 		}
+	}
+	// A phase with nothing in dispute still carries the key, as an empty list:
+	// the nil the model leaves behind is the projection's [] and never `null`.
+	if v, ok := second["divergences"]; !ok || v == nil {
+		t.Errorf("phases[1].divergences = %#v, want present and an empty list rather than null", v)
+	} else if ds := jsonArrayAt(t, v, "phases[1].divergences"); len(ds) != 0 {
+		t.Errorf("phases[1].divergences = %#v, want an empty list", v)
 	}
 
 	totals := jsonObjectAt(t, got["totals"], "totals")
