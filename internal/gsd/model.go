@@ -27,6 +27,14 @@ type Project struct {
 	// below is the last snapshot, published with a `torn` problem instead of an
 	// error (D-05).
 	Torn bool
+	// Current and LastComplete are the derived position (D-01): the first phase
+	// that is not complete in canonical order, and the last phase that is. Both
+	// are nil when no phase satisfies them — see derivePosition — and both alias
+	// elements of Phases, so a presenter compares them by pointer identity and
+	// never re-runs the rule. They are derived, not declared: State carries
+	// STATE.md's own claim beside them.
+	Current      *Phase
+	LastComplete *Phase
 }
 
 // Phase is one inventoried phase. A phase may be sourced from the ROADMAP (a

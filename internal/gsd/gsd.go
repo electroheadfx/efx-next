@@ -125,6 +125,10 @@ func parseTree(root string) (Model, error) {
 	// archived away.
 	m.Phases = applyProgress(mergeInventory(scan.Phases, rm.Phases), rm.Rows)
 	sortPhases(m.Phases)
+	// The derived position is computed here, once, after the canonical order is
+	// final: every consumer — the text mirror, the JSON envelope, Phase 4's view
+	// — reads these two pointers rather than rederiving them from the inventory.
+	m.Project.Current, m.Project.LastComplete = derivePosition(m.Phases)
 	m.RecomputeTotals()
 	return m, nil
 }

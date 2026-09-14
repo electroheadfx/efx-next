@@ -231,7 +231,7 @@ func runLog(args []string) int {
 func runRecap(args []string) int {
 	fs := flag.NewFlagSet("recap", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	asJSON := fs.Bool("json", false, "print one JSON envelope instead of the text listing")
+	asJSON := fs.Bool("json", false, "print one JSON envelope instead of the text report")
 	colorMode := fs.String("color", "auto", "colour output: auto, always or never")
 	if err := fs.Parse(args); err != nil {
 		// The flag package already names the offending flag on stderr; the
@@ -280,47 +280,11 @@ func runRecap(args []string) int {
 		return exitOK
 	}
 
-	if err := writeRecapList(os.Stdout, m, profile); err != nil {
+	if err := render.WriteRecapText(os.Stdout, m, profile); err != nil {
 		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
 		return exitFailure
 	}
 	return exitOK
-}
-
-// writeRecapList is this plan's text mode: a header naming the tool, then one
-// line per phase carrying the phase's token as the model spells it, its name
-// and its plan count.
-//
-// It is deliberately not the designed report: 03-05 replaces this function with
-// the sectioned mirror (render.WriteRecapText) and deletes it. It exists so the
-// subcommand is honest in both modes from the tracer commit on, rather than
-// printing nothing when --json is absent.
-func writeRecapList(w io.Writer, m gsd.Model, p render.Profile) error {
-	header := "efx-next recap"
-	if m.Project.Milestone != "" {
-		header += " · milestone " + m.Project.Milestone
-	}
-	if _, err := fmt.Fprintln(w, render.Style(header, render.SGRBoldYellow, p.Enabled)); err != nil {
-		return err
-	}
-	if len(m.Phases) == 0 {
-		_, err := fmt.Fprintln(w, "  no phases")
-		return err
-	}
-	for _, ph := range m.Phases {
-		name := ph.Name
-		if name == "" {
-			name = "(unnamed)"
-		}
-		count := "0 plans"
-		if ph.PlanCount > 0 {
-			count = fmt.Sprintf("%d/%d plans", ph.SummaryCount, ph.PlanCount)
-		}
-		if _, err := fmt.Fprintf(w, "  %s %s - %s\n", ph.Num, name, count); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // runFollow wires D-11's three --follow surfaces and D-12's watcher-death
