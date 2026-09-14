@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 04
 current_phase_name: Recap Dashboard & Derived KPIs
 status: executing
-stopped_at: Completed 04-02-PLAN.md
-last_updated: "2026-09-14T17:06:57.445Z"
+stopped_at: Completed 04-04-PLAN.md
+last_updated: "2026-09-14T17:41:22.726Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 04 execution started
-state_head: 7658525ef3b77e115dc2dcd5ddf1eedd805374de
+state_head: ac13070317e1668e8f8051cb5c0d977d766ddd48
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 22
-  completed_plans: 20
+  completed_plans: 21
 ---
 
 # Project State
@@ -80,6 +80,7 @@ Progress: [██████░░░░] 60%
 | Phase 04 P03 | 14min | 3 tasks | 9 files |
 | Phase 04 P06 | 8min | 3 tasks | 9 files |
 | Phase 04 P02 | 26min | 3 tasks | 10 files |
+| Phase 04 P04 | 35min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -180,6 +181,11 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 04]: 04-02: each level's cursor and offset live in map[string]recapOffset keyed by slot (root, phase:<id>, plan:<id>) so ascending restores rather than recomputes (D-06)
 - [Phase 04]: 04-02: recapPhaseBody/recapPlanBody return []recapRow (kind + id + text), not []string — the key router needs the kind and the follow math needs the identity; the strings are derived once in recapLines
 - [Phase 04]: 04-02: the breadcrumb orders line + path + milestone and drops the milestone clause first when the band does not fit — the path is what the band carries (D-01)
+- [Phase 04]: The recap's freshness pair (updating…/stale) heads the state zone, above the copy confirmation and the search prompt: the pair describes the frame's currentness, so a transient view-local literal must not hide that the picture is behind (D-16 leaves the position to discretion)
+- [Phase 04]: The planning banner is drawn only while the recap is the drawn view, while planningDegraded survives the switch: outside the recap there is no planning source to name and r retries nothing, and no key press may silently clear the verdict
+- [Phase 04]: A composed degraded banner never drops a fact: both clauses fit widest-first and the row floors at '! watchers degraded - r', which names both watchers and the single retry key without dressing a narrowed follower as a death
+- [Phase 04]: planningErr retires on a successful registration, never on a key press: the error describes the state at exit
+- [Phase 04]: The recap's ascent announcement clears in updateKey (so Tab retires it too), and a discarded parse neither re-anchors nor announces
 
 ### Pending Todos
 
@@ -207,6 +213,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T17:06:57.412Z
-Stopped at: Completed 04-02-PLAN.md
+Last session: 2026-09-14T17:41:22.695Z
+Stopped at: Completed 04-04-PLAN.md
 Resume file: None
