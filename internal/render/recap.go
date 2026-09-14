@@ -154,6 +154,31 @@ type jsonRecapFlags struct {
 	UnknownValues        int `json:"unknownValues"`
 }
 
+// jsonRecapCoverage is the plan-coverage figure at the wire: the two halves and
+// the percentage, all three read off the model's own Coverage and never divided
+// here. It is a value type rather than a pointer, so an entity with no plans
+// still marshals the three numbers — the zero-plan figure is 100 over `(0/0)`,
+// which is an answer, not an absence.
+type jsonRecapCoverage struct {
+	Plans     int `json:"plans"`
+	Summaries int `json:"summaries"`
+	Percent   int `json:"percent"`
+}
+
+// jsonRecapDivergence is one D-09 disagreement at the wire: which question, the
+// subject, the artifact the declared side was written in, and both pairs. All
+// four numbers are published, because the annotation a consumer renders names
+// the declared pair beside the figure it contradicts.
+type jsonRecapDivergence struct {
+	Kind          string `json:"kind"`
+	Subject       string `json:"subject"`
+	Source        string `json:"source"`
+	DerivedDone   int    `json:"derivedDone"`
+	DerivedTotal  int    `json:"derivedTotal"`
+	DeclaredDone  int    `json:"declaredDone"`
+	DeclaredTotal int    `json:"declaredTotal"`
+}
+
 type jsonRecapPhase struct {
 	ID               string                 `json:"id"`
 	Num              string                 `json:"num"`
@@ -169,6 +194,7 @@ type jsonRecapPhase struct {
 	SummaryCount     int                    `json:"summaryCount"`
 	DeclaredPlans    int                    `json:"declaredPlans"`
 	DeclaredComplete int                    `json:"declaredComplete"`
+	Coverage         jsonRecapCoverage      `json:"coverage"`
 	Requirements     []string               `json:"requirements"`
 	SuccessCriteria  []string               `json:"successCriteria"`
 	Verification     *jsonRecapVerification `json:"verification"`
@@ -217,10 +243,17 @@ type jsonRecapVerificationTruth struct {
 }
 
 type jsonRecapTotals struct {
-	Phases    int `json:"phases"`
-	Plans     int `json:"plans"`
-	Summaries int `json:"summaries"`
-	Problems  int `json:"problems"`
+	Phases int `json:"phases"`
+	// CompletePhases is the derived numerator of the `phases N/M` line, so the
+	// envelope can publish the same figure the screen does rather than leaving a
+	// consumer to recount the phase list.
+	CompletePhases int `json:"completePhases"`
+	Plans          int `json:"plans"`
+	Summaries      int `json:"summaries"`
+	// Coverage is the project-level plan-coverage figure, settled in
+	// internal/gsd beside the counts it derives from.
+	Coverage jsonRecapCoverage `json:"coverage"`
+	Problems int               `json:"problems"`
 	// The three severity counters make the D-06 ladder readable without
 	// reducing the problem list, and they always add up to `problems`.
 	ProblemsLow    int            `json:"problemsLow"`
@@ -237,17 +270,20 @@ type jsonRecapProblem struct {
 }
 
 type recapEnvelope struct {
-	SchemaVersion int                `json:"schemaVersion"`
-	Project       jsonRecapProject   `json:"project"`
-	State         jsonRecapState     `json:"state"`
-	Roadmap       jsonRecapRoadmap   `json:"roadmap"`
-	Phases        []jsonRecapPhase   `json:"phases"`
-	Totals        jsonRecapTotals    `json:"totals"`
-	Problems      []jsonRecapProblem `json:"problems"`
+	SchemaVersion int              `json:"schemaVersion"`
+	Project       jsonRecapProject `json:"project"`
+	State         jsonRecapState   `json:"state"`
+	Roadmap       jsonRecapRoadmap `json:"roadmap"`
+	Phases        []jsonRecapPhase `json:"phases"`
+	Totals        jsonRecapTotals  `json:"totals"`
+	// Divergences is the project-level D-09 list: empty rather than null when
+	// the declared counters and the artifacts agree.
+	Divergences []jsonRecapDivergence `json:"divergences"`
+	Problems    []jsonRecapProblem    `json:"problems"`
 }
 
 // WriteRecapEnvelope writes one JSON envelope object: schemaVersion, project,
-// state, roadmap, phases, totals and problems.
+// state, roadmap, phases, totals, divergences and problems.
 //
 // encoding/json does the escaping — hand-rolled JSON is how injection bugs ship
 // — with SetEscapeHTML(false), so hostile-but-legal artifact text stays
@@ -295,15 +331,18 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 		Phases: make([]jsonRecapPhase, 0, len(m.Phases)),
 		Totals: jsonRecapTotals{
 			Phases:         m.Totals.Phases,
+			CompletePhases: m.Totals.CompletePhases,
 			Plans:          m.Totals.Plans,
 			Summaries:      m.Totals.Summaries,
+			Coverage:       recapCoverage(m.Totals.Coverage),
 			Problems:       m.Totals.Problems,
 			ProblemsLow:    m.Totals.ProblemsLow,
 			ProblemsMedium: m.Totals.ProblemsMedium,
 			ProblemsHigh:   m.Totals.ProblemsHigh,
 			Flags:          recapFlags(m.Totals.Flags),
 		},
-		Problems: make([]jsonRecapProblem, 0, len(m.Problems)),
+		Divergences: recapDivergences(m.Divergences),
+		Problems:    make([]jsonRecapProblem, 0, len(m.Problems)),
 	}
 	for _, ms := range m.Roadmap.Milestones {
 		out.Roadmap.Milestones = append(out.Roadmap.Milestones, jsonRecapMilestone{
@@ -327,6 +366,7 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 			SummaryCount:     p.SummaryCount,
 			DeclaredPlans:    p.DeclaredPlans,
 			DeclaredComplete: p.DeclaredComplete,
+			Coverage:         recapCoverage(p.Coverage),
 			Requirements:     nonNil(p.RequirementsList),
 			SuccessCriteria:  nonNil(p.SuccessCriteria),
 			Verification:     recapVerification(p.Verification),
@@ -358,6 +398,37 @@ func recapFlags(f gsd.Flags) jsonRecapFlags {
 		BlockedUAT:           f.BlockedUAT,
 		UnknownValues:        f.UnknownValues,
 	}
+}
+
+// recapCoverage mirrors one coverage figure. It is an explicit field-by-field
+// projection rather than a conversion, so a field added to the domain type is a
+// deliberate decision here — and a wire key — rather than arriving on the
+// contract by accident.
+func recapCoverage(c gsd.Coverage) jsonRecapCoverage {
+	return jsonRecapCoverage{
+		Plans:     c.Plans,
+		Summaries: c.Summaries,
+		Percent:   c.Percent,
+	}
+}
+
+// recapDivergences mirrors a divergence list, never returning nil: an agreeing
+// project or phase publishes `[]`, which is the published spelling of "the
+// sources agree" and is never confused with "the key is absent".
+func recapDivergences(ds []gsd.Divergence) []jsonRecapDivergence {
+	out := make([]jsonRecapDivergence, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, jsonRecapDivergence{
+			Kind:          d.Kind,
+			Subject:       d.Subject,
+			Source:        d.Source,
+			DerivedDone:   d.DerivedDone,
+			DerivedTotal:  d.DerivedTotal,
+			DeclaredDone:  d.DeclaredDone,
+			DeclaredTotal: d.DeclaredTotal,
+		})
+	}
+	return out
 }
 
 // recapVerification mirrors the phase's decoded verification, nil in for nil

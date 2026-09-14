@@ -563,8 +563,8 @@ func TestRecapEnvelopeProjectsFlags(t *testing.T) {
 	if !jsonKeySetIs(first,
 		"id", "num", "slug", "name", "dir", "milestone", "status", "goal", "mode",
 		"plans", "planCount", "summaryCount", "declaredPlans", "declaredComplete",
-		"requirements", "successCriteria", "verification", "uat", "flags") {
-		t.Errorf("phase keys = [%s], want the inventory keys plus flags", keyNames(first))
+		"coverage", "requirements", "successCriteria", "verification", "uat", "flags") {
+		t.Errorf("phase keys = [%s], want the inventory keys plus coverage and flags", keyNames(first))
 	}
 	flags := jsonObjectAt(t, first["flags"], "phases[0].flags")
 	if !jsonKeySetIs(flags, "humanCheckpoints", "verificationFailures", "blockedUat", "unknownValues") {
@@ -585,9 +585,9 @@ func TestRecapEnvelopeProjectsFlags(t *testing.T) {
 
 	totals := jsonObjectAt(t, got["totals"], "totals")
 	if !jsonKeySetIs(totals,
-		"phases", "plans", "summaries", "problems",
+		"phases", "completePhases", "plans", "summaries", "coverage", "problems",
 		"problemsLow", "problemsMedium", "problemsHigh", "flags") {
-		t.Errorf("totals keys = [%s], want the counts, the three severities and flags", keyNames(totals))
+		t.Errorf("totals keys = [%s], want the counts, coverage, the three severities and flags", keyNames(totals))
 	}
 	totalFlags := jsonObjectAt(t, totals["flags"], "totals.flags")
 	if !jsonKeySetIs(totalFlags, "humanCheckpoints", "verificationFailures", "blockedUat", "unknownValues") {

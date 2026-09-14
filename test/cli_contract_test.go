@@ -32,17 +32,40 @@ type contractEnvelope struct {
 	Commits       []json.RawMessage `json:"commits"`
 }
 
+// recapCoverage is the published coverage figure: the two halves and the
+// percentage derived from them inside internal/gsd. It is a value type on
+// purpose — an entity with no plans still publishes the three numbers, because
+// the zero-plan figure is 100 over (0/0 plans) rather than an absence.
+type recapCoverage struct {
+	Plans     int `json:"plans"`
+	Summaries int `json:"summaries"`
+	Percent   int `json:"percent"`
+}
+
+// recapDivergence is one published D-09 disagreement: which question, what it
+// is about, the artifact the declared side was written in, and both pairs.
+type recapDivergence struct {
+	Kind          string `json:"kind"`
+	Subject       string `json:"subject"`
+	Source        string `json:"source"`
+	DerivedDone   int    `json:"derivedDone"`
+	DerivedTotal  int    `json:"derivedTotal"`
+	DeclaredDone  int    `json:"declaredDone"`
+	DeclaredTotal int    `json:"declaredTotal"`
+}
+
 // recapPhase is the published per-phase projection, narrowed to the fields the
 // contract and the live-tree inventories assert.
 type recapPhase struct {
-	ID           string `json:"id"`
-	Num          string `json:"num"`
-	Name         string `json:"name"`
-	Dir          string `json:"dir"`
-	Milestone    string `json:"milestone"`
-	Status       string `json:"status"`
-	PlanCount    int    `json:"planCount"`
-	SummaryCount int    `json:"summaryCount"`
+	ID           string        `json:"id"`
+	Num          string        `json:"num"`
+	Name         string        `json:"name"`
+	Dir          string        `json:"dir"`
+	Milestone    string        `json:"milestone"`
+	Status       string        `json:"status"`
+	PlanCount    int           `json:"planCount"`
+	SummaryCount int           `json:"summaryCount"`
+	Coverage     recapCoverage `json:"coverage"`
 }
 
 // recapProblem is the published problem record: a kind, a severity, a
@@ -86,16 +109,22 @@ type recapContractEnvelope struct {
 		Blockers     []string `json:"blockers"`
 	} `json:"state"`
 	Totals struct {
-		Phases         int `json:"phases"`
-		Plans          int `json:"plans"`
-		Summaries      int `json:"summaries"`
-		Problems       int `json:"problems"`
-		ProblemsLow    int `json:"problemsLow"`
-		ProblemsMedium int `json:"problemsMedium"`
-		ProblemsHigh   int `json:"problemsHigh"`
+		Phases         int           `json:"phases"`
+		CompletePhases int           `json:"completePhases"`
+		Plans          int           `json:"plans"`
+		Summaries      int           `json:"summaries"`
+		Coverage       recapCoverage `json:"coverage"`
+		Problems       int           `json:"problems"`
+		ProblemsLow    int           `json:"problemsLow"`
+		ProblemsMedium int           `json:"problemsMedium"`
+		ProblemsHigh   int           `json:"problemsHigh"`
 	} `json:"totals"`
-	Phases   []recapPhase   `json:"phases"`
-	Problems []recapProblem `json:"problems"`
+	Phases []recapPhase `json:"phases"`
+	// Divergences is typed rather than a count: JSON null decodes to nil while
+	// [] decodes to an empty slice, so the contract can tell the two apart — the
+	// same reason the log's commits list is a slice.
+	Divergences []recapDivergence `json:"divergences"`
+	Problems    []recapProblem    `json:"problems"`
 }
 
 // containsAnyGlyph reports whether s carries at least one of the text report's
@@ -512,4 +541,147 @@ func TestCLIContract(t *testing.T) {
 			t.Error("the envelope holds no commits; the fixture or the default limit is broken")
 		}
 	})
+}
+
+// TestRecapJSONDivergence is KPI-01's end-to-end leg: one run of the built
+// binary against a real repository whose STATE.md declares progress the
+// artifacts contradict. It proves the whole route in one pass — derivation in
+// internal/gsd, projection in internal/render, publication through the CLI —
+// and it asserts the precedence rule's direction: the derived pair is the
+// artifact-derived figure, never the declared number wearing its name (D-09).
+func TestRecapJSONDivergence(t *testing.T) {
+	repo := newTempRepo(t)
+	writeRecapFixture(t, repo, recapDivergingState())
+
+	stdout, stderr, code := runEf(t, repo, "recap", "--json")
+	if code != 0 {
+		t.Fatalf("recap --json: exit code %d, want 0; stderr: %s", code, stderr)
+	}
+	if len(stderr) != 0 {
+		t.Errorf("recap --json wrote to stderr: %q", stderr)
+	}
+	if bytes.Contains(stdout, []byte(`"divergences":null`)) {
+		t.Fatalf("divergences marshalled as null, want [] or the entries: %s", stdout)
+	}
+
+	var env recapContractEnvelope
+	if err := json.Unmarshal(stdout, &env); err != nil {
+		t.Fatalf("stdout does not parse as one JSON object: %v", err)
+	}
+
+	// The artifacts: two phases, one complete, one summary over two plans.
+	if env.Totals.Phases != 2 || env.Totals.CompletePhases != 1 ||
+		env.Totals.Plans != 2 || env.Totals.Summaries != 1 {
+		t.Errorf("totals = %d phases (%d complete) / %d plans (%d summaries), want the counted 2 (1) / 2 (1)",
+			env.Totals.Phases, env.Totals.CompletePhases, env.Totals.Plans, env.Totals.Summaries)
+	}
+	if want := (recapCoverage{Plans: 2, Summaries: 1, Percent: 50}); env.Totals.Coverage != want {
+		t.Errorf("totals.coverage = %+v, want %+v (the floor of 1 over 2)", env.Totals.Coverage, want)
+	}
+
+	// The per-phase figure rides the phase object, so a reader never reduces the
+	// plan list to find it.
+	if len(env.Phases) != 2 {
+		t.Fatalf("phases = %d, want the 2 inventoried", len(env.Phases))
+	}
+	for _, tc := range []struct {
+		id   string
+		want recapCoverage
+	}{
+		{"1", recapCoverage{Plans: 1, Summaries: 1, Percent: 100}},
+		{"2", recapCoverage{Plans: 1, Summaries: 0, Percent: 0}},
+	} {
+		found := false
+		for _, p := range env.Phases {
+			if p.ID != tc.id {
+				continue
+			}
+			found = true
+			if p.Coverage != tc.want {
+				t.Errorf("phase %s coverage = %+v, want %+v", tc.id, p.Coverage, tc.want)
+			}
+		}
+		if !found {
+			t.Errorf("phase %s is not in the published inventory", tc.id)
+		}
+	}
+
+	// STATE.md claims 4 of 5 phases and 8 of 9 plans; the artifacts hold 1 of 2
+	// and 1 of 2. Both ratios are published, phases first, with the declared side
+	// carried verbatim.
+	want := []recapDivergence{
+		{
+			Kind: "counts", Subject: "phases", Source: ".planning/STATE.md",
+			DerivedDone: 1, DerivedTotal: 2, DeclaredDone: 4, DeclaredTotal: 5,
+		},
+		{
+			Kind: "counts", Subject: "plans", Source: ".planning/STATE.md",
+			DerivedDone: 1, DerivedTotal: 2, DeclaredDone: 8, DeclaredTotal: 9,
+		},
+	}
+	if len(env.Divergences) != len(want) {
+		t.Fatalf("divergences = %+v, want the two disagreeing ratios", env.Divergences)
+	}
+	for i, w := range want {
+		if env.Divergences[i] != w {
+			t.Errorf("divergences[%d] = %+v, want %+v", i, env.Divergences[i], w)
+		}
+	}
+
+	// The agreement arm: the same tree with a STATE.md that matches its
+	// artifacts publishes an empty list and never a null.
+	writeRecapFixture(t, repo, recapAgreeingState())
+	stdout, stderr, code = runEf(t, repo, "recap", "--json")
+	if code != 0 {
+		t.Fatalf("recap --json after the agreeing rewrite: exit code %d, want 0; stderr: %s", code, stderr)
+	}
+	if !bytes.Contains(stdout, []byte(`"divergences":[]`)) {
+		t.Errorf("an agreeing project does not publish divergences:[]: %s", stdout)
+	}
+	if err := json.Unmarshal(stdout, &env); err != nil {
+		t.Fatalf("stdout does not parse as one JSON object: %v", err)
+	}
+	if env.Divergences == nil || len(env.Divergences) != 0 {
+		t.Errorf("divergences = %#v, want an empty non-nil list", env.Divergences)
+	}
+}
+
+// writeRecapFixture plants a two-phase `.planning/` tree in repo, replacing any
+// tree already there. Phase 1 is complete, phase 2 is mid-execution; the
+// STATE.md is the caller's, because that is the only half the divergence tests
+// vary.
+func writeRecapFixture(t *testing.T, repo, state string) {
+	t.Helper()
+	files := map[string]string{
+		".planning/ROADMAP.md":                       "# Roadmap\n\n## Phases\n\n- [ ] Phase 1: Alpha\n- [ ] Phase 2: Bravo\n",
+		".planning/STATE.md":                         state,
+		".planning/phases/01-alpha/01-01-PLAN.md":    "# Plan\n",
+		".planning/phases/01-alpha/01-01-SUMMARY.md": "# Summary\n",
+		".planning/phases/02-bravo/02-01-PLAN.md":    "# Plan\n",
+	}
+	for rel, content := range files {
+		path := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir for %s: %v", rel, err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+}
+
+// recapDivergingState is STATE.md claiming more progress than the artifacts
+// hold: 4 of 5 phases and 8 of 9 plans against the derived 1 of 2 and 1 of 2.
+func recapDivergingState() string {
+	return "---\nstatus: executing\nprogress:\n" +
+		"  total_phases: 5\n  completed_phases: 4\n  total_plans: 9\n  completed_plans: 8\n" +
+		"---\n\n# Project State\n"
+}
+
+// recapAgreeingState is the same file declaring exactly what the artifacts
+// yield: 1 of 2 phases and 1 of 2 plans.
+func recapAgreeingState() string {
+	return "---\nstatus: executing\nprogress:\n" +
+		"  total_phases: 2\n  completed_phases: 1\n  total_plans: 2\n  completed_plans: 1\n" +
+		"---\n\n# Project State\n"
 }

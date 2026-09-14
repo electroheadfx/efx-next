@@ -110,6 +110,17 @@ func parseTree(root string) (Model, error) {
 		m.AddProblem(p)
 	}
 
+	// STATE.md's declared counters are parsed exactly once, here: the raw
+	// strings keep their place on State.Progress and the parsed form is
+	// published beside them for the divergence rule to compare against. This is
+	// the only call site in the package, which is what keeps a torn tree — whose
+	// parse runs twice — from reporting the same vocabulary problem twice.
+	declared, declaredProblems := parseDeclaredProgress(state, filepath.Join(planningDir(root), stateFile))
+	m.State.DeclaredProgress = declared
+	for _, p := range declaredProblems {
+		m.AddProblem(p)
+	}
+
 	rm := readRoadmap(root)
 	m.Roadmap.Layout = rm.Layout
 	m.Roadmap.PhaseIDs = rm.PhaseIDs

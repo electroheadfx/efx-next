@@ -7,12 +7,18 @@ package gsd
 // `null` and `[]` are different JSON, and D-04 requires `problems` to be
 // present even when there is nothing to report.
 type Model struct {
-	Project  Project
-	State    State
-	Roadmap  Roadmap
-	Phases   []Phase
-	Totals   Totals
-	Problems []Problem
+	Project Project
+	State   State
+	Roadmap Roadmap
+	Phases  []Phase
+	Totals  Totals
+	// Divergences is the project-level half of the D-09 rule: one entry per
+	// STATE.md counter ratio that disagrees with the derived roll-up, in the
+	// fixed order phases then plans. It is empty — never nil — when the sources
+	// agree, so "no divergence" is published as [] rather than as null, and it
+	// is settled by RecomputeTotals beside the totals it compares against.
+	Divergences []Divergence
+	Problems    []Problem
 }
 
 // Project is the discovered project identity. Root is the absolute working-tree
@@ -76,6 +82,11 @@ type Phase struct {
 	// point of the recap is that a claim and a derivation can disagree.
 	DeclaredPlans    int
 	DeclaredComplete int
+	// Coverage is this phase's own plan-coverage figure, derived from the two
+	// counts above by RecomputeTotals' single walk (D-12). It is the per-phase
+	// half of the project percentage, and it is stored rather than recomputed so
+	// no presenter ever divides.
+	Coverage Coverage
 	// Complete is the derived completion fact: at least one plan file was
 	// recognised and every one of them has a countable summary (#2349). A phase
 	// with no plan files is never vacuously complete.
@@ -318,6 +329,11 @@ type State struct {
 	PendingTodos []string
 	ResumeFile   string
 	Progress     RawProgress
+	// DeclaredProgress is RawProgress parsed: the same four counters, each
+	// carrying its present/readable distinction. It is filled exactly once per
+	// parse by parseDeclaredProgress, beside the raw strings rather than in
+	// place of them, and it is what the divergence rule compares against.
+	DeclaredProgress DeclaredProgress
 }
 
 // Position is the Current Position block's four lines, kept as display data:
@@ -365,7 +381,12 @@ type Totals struct {
 	CompletePhases int
 	Plans          int
 	Summaries      int
-	Problems       int
+	// Coverage is the project-level plan-coverage figure, derived from the two
+	// counts on either side of it in the same pass that accumulates them: one
+	// derivation, published whole, so the percentage on a screen and the
+	// fraction in parentheses cannot come from two divisions.
+	Coverage Coverage
+	Problems int
 	// ProblemsLow, ProblemsMedium and ProblemsHigh are the same problem list
 	// counted by severity, so the D-06 ladder is readable at the top of the
 	// envelope rather than only by reducing the list. They always add up to
@@ -381,6 +402,13 @@ type Totals struct {
 // RecomputeTotals derives the roll-up from the inventory and the problem list
 // and returns it. It is a pure function of the model's own fields, so a caller
 // that mutates the inventory re-derives rather than patches.
+//
+// It is also where the derived metrics settle: each phase's coverage figure and
+// the project's coverage and divergence list are computed in the same single
+// walk that accumulates the counts, so there is no second pass over the phases
+// and no presenter ever runs a rule (D-12). The declared-counter *parse* is
+// deliberately not here — RecomputeTotals runs twice on the torn path and
+// AddProblem does not deduplicate, so the parse lives in parseTree.
 func (m *Model) RecomputeTotals() {
 	t := Totals{
 		Phases:   len(m.Phases),
@@ -388,12 +416,19 @@ func (m *Model) RecomputeTotals() {
 	}
 	t.ProblemsLow, t.ProblemsMedium, t.ProblemsHigh = severityCounts(m.Problems)
 	t.Flags = projectFlags(m.Phases)
-	for _, p := range m.Phases {
+	// The walk is an index loop rather than a range over values: the per-phase
+	// coverage figure is written back onto the phase here, and a value copy
+	// would publish nothing.
+	for i := range m.Phases {
+		p := &m.Phases[i]
 		t.Plans += p.PlanCount
 		t.Summaries += p.SummaryCount
 		if p.Complete {
 			t.CompletePhases++
 		}
+		p.Coverage = coverageOf(p.PlanCount, p.SummaryCount)
 	}
+	t.Coverage = coverageOf(t.Plans, t.Summaries)
 	m.Totals = t
+	m.Divergences = projectDivergences(m.State.DeclaredProgress, t)
 }
