@@ -268,6 +268,15 @@ func decodePhaseDir(dir string) (Phase, []Problem) {
 	}
 	phase.pairSummaries(decoded)
 
+	// The verification artifact is optional: no VERIFICATION.md is the normal
+	// pre-verification state, never a problem. The lookup is the named predicate
+	// rather than a glob, so the discovery rule is stated once.
+	if path := findVerificationFile(dir, token); path != "" {
+		verification, vprobs := decodeVerification(path)
+		problems = append(problems, vprobs...)
+		phase.Verification = &verification
+	}
+
 	for i := range phase.Plans {
 		phase.Plans[i].Status = derivePlanStatus(phase.Plans[i].Status, phase.Plans[i].Summary)
 	}

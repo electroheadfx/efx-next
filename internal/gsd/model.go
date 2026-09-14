@@ -85,6 +85,54 @@ type Phase struct {
 	Mode             string
 	SuccessCriteria  []string
 	RequirementsList []string
+	// Verification is the phase's decoded VERIFICATION.md, nil when the
+	// directory holds none — the normal pre-verification state, which is never a
+	// problem entry.
+	Verification *Verification
+}
+
+// Verification is one decoded VERIFICATION.md: the frontmatter's own status and
+// score, an additive integer pair derived from a fraction-shaped score, and the
+// report's truth list, merged from the document's list form and its verdict
+// table.
+type Verification struct {
+	// File is the artifact's inventory spelling: its base filename.
+	File string
+	// Status is the frontmatter's own `status` scalar, sanitized. It is stored
+	// raw and unclassified; 03-03's classifier fills StatusClass beside it.
+	Status string
+	// StatusClass is the classification derived from Status; empty means
+	// unclassified.
+	StatusClass string
+	// Score is the frontmatter's `score` text preserved exactly as written. The
+	// field is free text by nature, so the raw string is the published field and
+	// ScoreNum/ScoreDen are an addition to it, never a re-serialisation of it.
+	Score string
+	// ScoreNum and ScoreDen are the best-effort integers: non-nil only when the
+	// score text begins with an `N/M` fraction. A nil pair is a free-text score,
+	// not damage.
+	ScoreNum *int
+	ScoreDen *int
+	// Truths is the report's truth list, never nil: an empty list marshals to [].
+	Truths []VerificationTruth
+	// Unread records that the frontmatter could not be decoded: the file keeps
+	// its identity, but the fields above are unavailable and the model says so
+	// rather than publishing an empty decode as truth.
+	Unread bool
+}
+
+// VerificationTruth is one truth of a verification report: its text and the
+// verdict cell exactly as written.
+type VerificationTruth struct {
+	// Text is the truth's text: the document's list item when it has one, the
+	// table's truth column otherwise.
+	Text string
+	// Verdict is the verdict cell raw, sanitized. Like Status it is stored
+	// unclassified; 03-03's classifier fills VerdictClass beside it.
+	Verdict string
+	// VerdictClass is the classification derived from Verdict; empty means
+	// unclassified.
+	VerdictClass string
 }
 
 // Plan is one plan artifact, decoded from its frontmatter and joined to the

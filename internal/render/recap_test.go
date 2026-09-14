@@ -374,6 +374,86 @@ func TestRecapEnvelopeProjectsPlans(t *testing.T) {
 	}
 }
 
+// TestRecapEnvelopeProjectsVerification pins the verification projection at the
+// wire: the decoded artifact lands whole — the raw score beside its additive
+// integer pair, the truth list with its verdicts — legal HTML characters in a
+// truth cell survive unescaped, and a phase with no verification marshals
+// `null`, because "not verified yet" is never flattened into an empty object.
+func TestRecapEnvelopeProjectsVerification(t *testing.T) {
+	num, den := 12, 12
+	model := gsd.Model{
+		Phases: []gsd.Phase{
+			{
+				ID: "1",
+				Verification: &gsd.Verification{
+					File:     "01-VERIFICATION.md",
+					Status:   "passed",
+					Score:    "12/12 must-haves verified",
+					ScoreNum: &num,
+					ScoreDen: &den,
+					Truths: []gsd.VerificationTruth{
+						{Text: "`W<24 & H>=4` renders only the guard", Verdict: "✓ VERIFIED", VerdictClass: "success"},
+						{Text: "the compound verdict keeps its raw text", Verdict: "VERIFIED (code) / ? (runtime)"},
+					},
+				},
+			},
+			// No verification artifact: the normal pre-verification state.
+			{ID: "2"},
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := WriteRecapEnvelope(&buf, model); err != nil {
+		t.Fatalf("WriteRecapEnvelope: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "W<24 & H>=4") {
+		t.Errorf("legal HTML characters were escaped in the verification projection: %q", out)
+	}
+	assertNoControlByteExceptNewline(t, "recap envelope", out)
+
+	var got map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	phases := jsonArrayAt(t, got["phases"], "phases")
+	if len(phases) != 2 {
+		t.Fatalf("len(phases) = %d, want 2", len(phases))
+	}
+
+	first := jsonObjectAt(t, phases[0], "phases[0]")
+	verification := jsonObjectAt(t, first["verification"], "phases[0].verification")
+	if !jsonKeySetIs(verification, "status", "statusClass", "score", "scoreNum", "scoreDen", "truths") {
+		t.Errorf("verification keys = [%s], want the six named keys", keyNames(verification))
+	}
+	if verification["status"] != "passed" || verification["score"] != "12/12 must-haves verified" {
+		t.Errorf("verification = %v, want the raw status and score preserved", verification)
+	}
+	if verification["scoreNum"] != float64(12) || verification["scoreDen"] != float64(12) {
+		t.Errorf("scoreNum/scoreDen = %v/%v, want the derived integers 12/12",
+			verification["scoreNum"], verification["scoreDen"])
+	}
+	truths := jsonArrayAt(t, verification["truths"], "phases[0].verification.truths")
+	if len(truths) != 2 {
+		t.Fatalf("len(truths) = %d, want 2", len(truths))
+	}
+	truth := jsonObjectAt(t, truths[0], "verification.truths[0]")
+	if !jsonKeySetIs(truth, "text", "verdict", "verdictClass") {
+		t.Errorf("truth keys = [%s], want text/verdict/verdictClass", keyNames(truth))
+	}
+	if truth["text"] != "`W<24 & H>=4` renders only the guard" {
+		t.Errorf("truths[0].text = %v, want the cell preserved whole", truth["text"])
+	}
+	if truth["verdict"] != "✓ VERIFIED" || truth["verdictClass"] != "success" {
+		t.Errorf("truths[0] = %v, want the verdict and its class", truth)
+	}
+
+	second := jsonObjectAt(t, phases[1], "phases[1]")
+	if v, ok := second["verification"]; !ok || v != nil {
+		t.Errorf("phases[1].verification = %#v, want present and null for a phase with no VERIFICATION.md", v)
+	}
+}
+
 // jsonObjectAt decodes one JSON object node, failing with its path rather than
 // panicking.
 func jsonObjectAt(t *testing.T, v any, what string) map[string]any {

@@ -143,22 +143,44 @@ type jsonRecapSummaryKeyFiles struct {
 }
 
 type jsonRecapPhase struct {
-	ID               string          `json:"id"`
-	Num              string          `json:"num"`
-	Slug             string          `json:"slug"`
-	Name             string          `json:"name"`
-	Dir              string          `json:"dir"`
-	Milestone        string          `json:"milestone"`
-	Status           string          `json:"status"`
-	Goal             string          `json:"goal"`
-	Mode             string          `json:"mode"`
-	Plans            []jsonRecapPlan `json:"plans"`
-	PlanCount        int             `json:"planCount"`
-	SummaryCount     int             `json:"summaryCount"`
-	DeclaredPlans    int             `json:"declaredPlans"`
-	DeclaredComplete int             `json:"declaredComplete"`
-	Requirements     []string        `json:"requirements"`
-	SuccessCriteria  []string        `json:"successCriteria"`
+	ID               string                 `json:"id"`
+	Num              string                 `json:"num"`
+	Slug             string                 `json:"slug"`
+	Name             string                 `json:"name"`
+	Dir              string                 `json:"dir"`
+	Milestone        string                 `json:"milestone"`
+	Status           string                 `json:"status"`
+	Goal             string                 `json:"goal"`
+	Mode             string                 `json:"mode"`
+	Plans            []jsonRecapPlan        `json:"plans"`
+	PlanCount        int                    `json:"planCount"`
+	SummaryCount     int                    `json:"summaryCount"`
+	DeclaredPlans    int                    `json:"declaredPlans"`
+	DeclaredComplete int                    `json:"declaredComplete"`
+	Requirements     []string               `json:"requirements"`
+	SuccessCriteria  []string               `json:"successCriteria"`
+	Verification     *jsonRecapVerification `json:"verification"`
+}
+
+// jsonRecapVerification is the phase's decoded VERIFICATION.md. The pointer in
+// jsonRecapPhase is the published "no verification artifact" spelling: a nil
+// value marshals `null` and is never flattened into an empty object, because
+// "not verified yet" and "verified with nothing to report" are different states.
+type jsonRecapVerification struct {
+	Status      string                       `json:"status"`
+	StatusClass string                       `json:"statusClass"`
+	Score       string                       `json:"score"`
+	ScoreNum    *int                         `json:"scoreNum"`
+	ScoreDen    *int                         `json:"scoreDen"`
+	Truths      []jsonRecapVerificationTruth `json:"truths"`
+}
+
+// jsonRecapVerificationTruth is one truth row: the text, the verdict cell raw,
+// and the classification derived from it.
+type jsonRecapVerificationTruth struct {
+	Text         string `json:"text"`
+	Verdict      string `json:"verdict"`
+	VerdictClass string `json:"verdictClass"`
 }
 
 type jsonRecapTotals struct {
@@ -264,6 +286,7 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 			DeclaredComplete: p.DeclaredComplete,
 			Requirements:     nonNil(p.RequirementsList),
 			SuccessCriteria:  nonNil(p.SuccessCriteria),
+			Verification:     recapVerification(p.Verification),
 		})
 	}
 	for _, p := range m.Problems {
@@ -277,6 +300,33 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(out)
+}
+
+// recapVerification mirrors the phase's decoded verification, nil in for nil
+// out: the pointer is the "no VERIFICATION.md" state and the projection must
+// not synthesise a zero object in its place. The score's integer pair keeps its
+// pointers for the same reason — a free-text score marshals null for both, and
+// that is not `0`.
+func recapVerification(v *gsd.Verification) *jsonRecapVerification {
+	if v == nil {
+		return nil
+	}
+	out := &jsonRecapVerification{
+		Status:      v.Status,
+		StatusClass: v.StatusClass,
+		Score:       v.Score,
+		ScoreNum:    v.ScoreNum,
+		ScoreDen:    v.ScoreDen,
+		Truths:      make([]jsonRecapVerificationTruth, 0, len(v.Truths)),
+	}
+	for _, t := range v.Truths {
+		out.Truths = append(out.Truths, jsonRecapVerificationTruth{
+			Text:         t.Text,
+			Verdict:      t.Verdict,
+			VerdictClass: t.VerdictClass,
+		})
+	}
+	return out
 }
 
 // recapPlans mirrors a phase's plan inventory, never returning nil.
