@@ -523,7 +523,7 @@ func (m *model) recapPublish() {
 	lines := m.recapLines(rows, m.recap.selectedID)
 	m.recap.vp.SetContentLines(lines)
 	m.recap.vp.SetYOffset(m.recapStored())
-	m.recapFollow(rows, lines)
+	m.recapFollowCursor(rows, lines)
 	m.recapStore()
 }
 
@@ -579,7 +579,7 @@ func recapBodyWidth(vp viewport.Model) int {
 	return max(0, vp.Width()-vp.Style.GetHorizontalFrameSize()-gutter)
 }
 
-// recapFollow scrolls the viewport so the selected row is inside its band, in
+// recapFollowCursor scrolls the viewport so the selected row is inside its band, in
 // the viewport's own wrapped-line unit. It moves the offset only when the row
 // is outside the band, so a reader's scroll survives every publish that does
 // not move the cursor.
@@ -587,7 +587,7 @@ func recapBodyWidth(vp viewport.Model) int {
 // A row taller than the band cannot show both of its ends. Its tail is what the
 // band aligns to — the selection ends where the row does — which is also what
 // makes the offset advance *within* one row on a very long line.
-func (m *model) recapFollow(rows []recapRow, lines []string) {
+func (m *model) recapFollowCursor(rows []recapRow, lines []string) {
 	index := recapRowIndex(rows, m.recap.selectedID)
 	height := m.recap.vp.Height()
 	if index < 0 || height <= 0 {
@@ -654,11 +654,11 @@ func (m *model) recapRows() []recapRow {
 	switch m.recap.level {
 	case recapLevelPhase:
 		if i := m.recapPhaseIndex(); i >= 0 {
-			return m.recapPhaseRows(m.recap.model, &m.recap.model.Phases[i], m.recap.collapsed)
+			return m.recapPhaseBody(m.recap.model, &m.recap.model.Phases[i], m.recap.collapsed)
 		}
 	case recapLevelPlan:
 		if i := m.recapPlanIndex(); i >= 0 {
-			return m.recapPlanRows(m.recap.model.Phases[m.recapPhaseIndex()].Plans[i])
+			return m.recapPlanBody(m.recap.model.Phases[m.recapPhaseIndex()].Plans[i])
 		}
 	}
 	return m.recapRootRows()
@@ -823,7 +823,7 @@ func (m *model) recapRootRows() []recapRow {
 	return rows
 }
 
-// recapPhaseRows is the phase level: the phase's own row — the mirror's, so the
+// recapPhaseBody is the phase level: the phase's own row — the mirror's, so the
 // page opens on the same line the root showed — and then its plans grouped by
 // the wave their own frontmatter declares (D-02). Each wave header is a
 // selectable row carrying the phase-scoped wave key as its identity; each plan
@@ -833,23 +833,16 @@ func (m *model) recapRootRows() []recapRow {
 // ROADMAP's prose, never a plan's position in the list. Groups ascend by wave
 // number and the plans inside a group keep the model's canonical order, because
 // a stable order is what makes cursor-follow predictable across refreshes.
-func (m *model) recapPhaseRows(mdl gsd.Model, phase *gsd.Phase, collapsed map[string]bool) []recapRow {
+func (m *model) recapPhaseBody(mdl gsd.Model, phase *gsd.Phase, collapsed map[string]bool) []recapRow {
 	rows := recapTextRows(m.recapPhaseRow(phase, render.RecapCountColumn(mdl)), "")
 	if len(phase.Plans) == 0 {
 		return append(rows, recapTextRows(render.Style(recapNoPlans, render.SGRDim, m.profile.Enabled))...)
 	}
 	for _, group := range recapWaves(phase.Plans) {
 		key := recapWaveKey(phase.ID, group.wave)
-		fold := recapFoldOpen
-		if collapsed[key] {
-			fold = recapFoldClosed
-		}
-		rows = append(rows, recapRow{
-			kind: recapRowWave,
-			id:   key,
-			text: render.RecapIndent + fold + " " + recapWaveLabel(group),
-		})
-		if collapsed[key] {
+		folded := collapsed[key]
+		rows = append(rows, recapWaveHeader(key, group, folded))
+		if folded {
 			continue
 		}
 		for _, plan := range group.plans {
@@ -857,6 +850,21 @@ func (m *model) recapPhaseRows(mdl gsd.Model, phase *gsd.Phase, collapsed map[st
 		}
 	}
 	return rows
+}
+
+// recapWaveHeader is the wave group's own selectable row: the fold glyph in the
+// column the mirror's phase glyphs occupy, then the header text — the wave number
+// and the group's plan count, always both, folded or not (D-02).
+func recapWaveHeader(key string, group recapWaveGroup, folded bool) recapRow {
+	fold := recapFoldOpen
+	if folded {
+		fold = recapFoldClosed
+	}
+	return recapRow{
+		kind: recapRowWave,
+		id:   key,
+		text: render.RecapIndent + fold + " " + recapWaveLabel(group),
+	}
 }
 
 // recapWaveGroup is one wave's plans: the wave number the frontmatter declared
@@ -930,11 +938,11 @@ func recapPlanRow(plan gsd.Plan) string {
 	return text
 }
 
-// recapPlanRows is the plan page: the complete plan of D-03, section by
+// recapPlanBody is the plan page: the complete plan of D-03, section by
 // section. Every line is a published field formatted for reading — the page
 // recomputes no status, no count and no flag, and an absent optional renders as
 // its absence rather than as a default that would read as a claim (T-04-07).
-func (m *model) recapPlanRows(plan gsd.Plan) []recapRow {
+func (m *model) recapPlanBody(plan gsd.Plan) []recapRow {
 	lines := m.recapPlanIdentity(plan)
 	lines = append(lines, "")
 	lines = append(lines, m.recapPlanExecution(plan)...)

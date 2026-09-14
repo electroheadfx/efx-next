@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/render"
@@ -1080,4 +1081,430 @@ func TestRecapPhaseBody(t *testing.T) {
 			t.Errorf("the collapsed frame still shows the plan row:\n%s", collapsed)
 		}
 	})
+}
+
+// enterFixturePlan drives the fixture model onto a plan's page: the root, the
+// phase and then the plan row, each with the key a user presses.
+func enterFixturePlan(t *testing.T, m *model, phaseID, planID string) {
+	t.Helper()
+	enterFixturePhase(t, m, phaseID)
+	stepTo(t, m, planID)
+	pressKey(m, enterMsg())
+	if m.recap.level != recapLevelPlan || m.recap.phaseID != phaseID || m.recap.planID != planID {
+		t.Fatalf("Enter left the recap at level %v phase %q plan %q, want the page for %s/%s",
+			m.recap.level, m.recap.phaseID, m.recap.planID, phaseID, planID)
+	}
+}
+
+// planPageFixture is the in-process plan the page's blocks are asserted against
+// field by field: all four must_haves lists populated, a two-entry dependency
+// list whose entries are long enough to wrap in a narrow pane, an explicit
+// `autonomous: false` — the human-checkpoint signal the page must state as a
+// fact — and a summary whose status, coverage and key files are all present.
+func planPageFixture() gsd.Model {
+	wave, autonomous := 2, false
+	m := gsd.Model{
+		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true},
+		Phases: []gsd.Phase{{
+			ID: "1", Num: "01", Name: "Page", PlanCount: 1,
+			Plans: []gsd.Plan{{
+				ID:          "01-01",
+				File:        "01-01-PLAN.md",
+				Wave:        &wave,
+				Autonomous:  &autonomous,
+				DependsOn:   []string{"internal/tui/recap.go", "internal/very/long/and/quite/deep/path/to/a/package/file.go"},
+				Status:      "complete",
+				MustHaves: gsd.MustHaves{
+					Truths: []string{"the page renders every published field"},
+					Artifacts: []gsd.MustHaveItem{
+						{Path: "internal/tui/recap.go", Provides: "the plan page"},
+					},
+					KeyLinks: []gsd.MustHaveItem{
+						{From: "Plan.MustHaves", To: "the page's blocks", Via: "recapMustHaves"},
+					},
+					Prohibitions: []string{"the page never evaluates a prohibition"},
+				},
+				Summary: &gsd.Summary{
+					Status: "complete",
+					Coverage: []gsd.SummaryCoverage{
+						{ID: "T1", Description: "the page renders"},
+					},
+					KeyFiles: gsd.SummaryKeyFiles{
+						Created:  []string{"internal/tui/recap.go"},
+						Modified: []string{"internal/tui/model.go"},
+					},
+				},
+			}},
+		}},
+	}
+	m.Project.Current = &m.Phases[0]
+	m.RecomputeTotals()
+	return m
+}
+
+// planAbsentFixture is the other half of T-04-07: a plan that declares no wave,
+// no autonomy, no must_haves and no summary. Every one of those absences must
+// read as an absence — never as 0, false or an empty list that would tell the
+// reader the artifact says something it does not.
+func planAbsentFixture() gsd.Model {
+	m := gsd.Model{
+		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true},
+		Phases: []gsd.Phase{{
+			ID: "1", Num: "01", Name: "Bare", PlanCount: 1,
+			Plans: []gsd.Plan{{ID: "01-01", File: "01-01-PLAN.md"}},
+		}},
+	}
+	m.Project.Current = &m.Phases[0]
+	m.RecomputeTotals()
+	return m
+}
+
+// planPageModel drives an in-process model onto its single phase's single plan's
+// page, through the keys rather than by writing the level.
+func planPageModel(t *testing.T, fixture gsd.Model) *model {
+	t.Helper()
+	if len(fixture.Phases) != 1 || len(fixture.Phases[0].Plans) != 1 {
+		t.Fatalf("the fixture must carry exactly one phase with one plan")
+	}
+	m := switchTestModel(t, 24)
+	m.recapParse = func() (gsd.Model, error) { return fixture, nil }
+	enterRecapView(t, m)
+	pressKey(m, enterMsg())
+	if m.recap.level != recapLevelPhase {
+		t.Fatalf("Enter left the recap at level %v, want the phase page", m.recap.level)
+	}
+	stepTo(t, m, fixture.Phases[0].Plans[0].ID)
+	pressKey(m, enterMsg())
+	if m.recap.level != recapLevelPlan {
+		t.Fatalf("Enter left the recap at level %v, want the plan page", m.recap.level)
+	}
+	return m
+}
+
+// TestRecapPlanPage is D-03's in-process proof: the third level renders the
+// complete plan — identity, execution, must_haves and summary — from published
+// fields alone, an absent optional as an absence rather than a default, and
+// nothing the parse boundary did not sanitize.
+func TestRecapPlanPage(t *testing.T) {
+	t.Run("every block of the fixture plan is on the page", func(t *testing.T) {
+		m, parsed := recapFixtureModel(t)
+		enterFixturePlan(t, m, "2", "02-01")
+
+		// The page's rows, whole: the frame at 24 rows shows the head of a page
+		// this long, so the sections are asserted where they are all present.
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+		for _, want := range []string{
+			"Plan 02-01",
+			"file: 02-01-PLAN.md",
+			"status: ",
+			"wave: 2",
+			"depends_on:",
+			"- 01-01",
+			"- 01-02",
+			"autonomous: false",
+			"must_haves:",
+			"truths:",
+			"artifacts:",
+			"key_links:",
+			"prohibitions:",
+			"summary: " + recapNone,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the plan page lacks %q:\n%s", want, body)
+			}
+		}
+		// The status is the model's derived one, never a re-derived spelling.
+		plan := parsed.Phases[1].Plans[0]
+		if !strings.Contains(body, "status: "+plan.Status) {
+			t.Errorf("the page does not carry the model's derived status %q:\n%s", plan.Status, body)
+		}
+		// The page restates the root's sections nowhere.
+		if strings.Contains(body, render.RecapHeadingPosition) {
+			t.Errorf("the plan page carries the root's Position section:\n%s", body)
+		}
+	})
+
+	t.Run("the whole page is reachable in the pane", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		enterFixturePlan(t, m, "2", "02-01")
+
+		// The page is longer than the band, so the tail is reached by scrolling —
+		// and it is reached: nothing on the page is unreachable at 80x24.
+		for i := 0; i < 20 && !m.recap.vp.AtBottom(); i++ {
+			pressKey(m, tea.KeyPressMsg{Code: tea.KeyPgDown})
+		}
+		if !m.recap.vp.AtBottom() {
+			t.Fatal("the plan page never reached its bottom in a 24-row pane")
+		}
+		frame := m.render()
+		for _, want := range []string{"prohibitions:", "summary: " + recapNone} {
+			if !strings.Contains(frame, want) {
+				t.Errorf("scrolling to the bottom did not reach %q:\n%s", want, frame)
+			}
+		}
+		// The scroll went through the recap's own viewport and nowhere else (D-04).
+		if m.recap.vp.XOffset() != 0 {
+			t.Errorf("the plan page's viewport carries a horizontal offset %d", m.recap.vp.XOffset())
+		}
+	})
+
+	t.Run("the plan frame is frozen at 80x24", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		enterFixturePlan(t, m, "2", "02-01")
+
+		got := renderRecapFrame(t, m, 80, 24)
+		goldenBytes(t, "golden-recap-plan-80x24", got, render.Profile{})
+
+		for _, want := range []string{
+			"recap > efx-next > 02 Fixture Phase > 02-01",
+			"Plan 02-01",
+			"file: 02-01-PLAN.md",
+			"wave: 2",
+			"depends_on:",
+			"autonomous: false",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the frozen plan frame lacks %q:\n%s", want, got)
+			}
+		}
+		if strings.ContainsRune(got, '\x1b') {
+			t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
+		}
+		assertRecapFits(t, m)
+	})
+
+	t.Run("a summary's status, coverage and key files are rendered", func(t *testing.T) {
+		m := planPageModel(t, planPageFixture())
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+
+		for _, want := range []string{
+			"summary:",
+			"status: complete",
+			"coverage:",
+			"T1 — the page renders",
+			"key files created:",
+			"- internal/tui/recap.go",
+			"key files modified:",
+			"- internal/tui/model.go",
+			"truths:",
+			"- the page renders every published field",
+			"artifacts:",
+			"internal/tui/recap.go — the plan page",
+			"key_links:",
+			"Plan.MustHaves -> the page's blocks via recapMustHaves",
+			"prohibitions:",
+			"- the page never evaluates a prohibition",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the plan page lacks %q:\n%s", want, body)
+			}
+		}
+	})
+
+	t.Run("an absent wave and autonomy read as absent, not as defaults", func(t *testing.T) {
+		m := planPageModel(t, planAbsentFixture())
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+
+		for _, want := range []string{
+			"status: " + recapAbsent,
+			"wave: " + recapAbsent,
+			"autonomous: " + recapAbsent,
+			"depends_on: " + recapNone,
+			"summary: " + recapNone,
+			"truths: " + recapNone,
+			"artifacts: " + recapNone,
+			"key_links: " + recapNone,
+			"prohibitions: " + recapNone,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the bare plan's page lacks %q:\n%s", want, body)
+			}
+		}
+		// The other side of T-04-07: an unknown must not render as the value a
+		// default would have produced.
+		for _, absent := range []string{"wave: 0", "autonomous: true", "autonomous: false"} {
+			if strings.Contains(body, absent) {
+				t.Errorf("the bare plan's page reads %q, which claims what the artifact does not say:\n%s", absent, body)
+			}
+		}
+		// An explicit false is the human checkpoint and renders as the fact it is.
+		withFalse := strings.Join(rowTexts(planPageModel(t, planPageFixture()).recapBody()), "\n")
+		if !strings.Contains(withFalse, "autonomous: false") {
+			t.Errorf("a declared false autonomy does not render:\n%s", withFalse)
+		}
+	})
+
+	t.Run("hostile frontmatter reaches the page sanitized", func(t *testing.T) {
+		root := recapOutsideRoot(t)
+		writeHostilePlan(t, root)
+		parsed, err := gsd.Parse(root)
+		if err != nil {
+			t.Fatalf("parse the hostile tree: %v", err)
+		}
+		if len(parsed.Phases) != 1 || len(parsed.Phases[0].Plans) != 1 {
+			t.Fatalf("the hostile tree parsed %d phases, want one phase with one plan", len(parsed.Phases))
+		}
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.recapParse = func() (gsd.Model, error) { return parsed, nil }
+		enterRecapView(t, m)
+		enterFixturePlan(t, m, parsed.Phases[0].ID, parsed.Phases[0].Plans[0].ID)
+
+		frame := m.render()
+		// T-04-06: the parse boundary is the sanitizer, so what reaches the frame is
+		// already inert. The escape's *text* survives — it is printable, and dropping
+		// it would be an invention — but the byte that would drive the terminal does
+		// not.
+		if strings.ContainsRune(frame, '\x1b') {
+			t.Errorf("a hostile plan put an ESC byte in the frame:\n%q", frame)
+		}
+		if strings.ContainsRune(frame, '\x07') {
+			t.Errorf("a hostile plan put a BEL byte in the frame:\n%q", frame)
+		}
+		if !strings.Contains(frame, "[31m") {
+			t.Errorf("the hostile dependency did not reach the page as text:\n%q", frame)
+		}
+		if !strings.Contains(frame, "tab separated") {
+			t.Errorf("the hostile dependency's tab did not become a space:\n%q", frame)
+		}
+	})
+}
+
+// writeHostilePlan writes the smallest planning tree whose one plan carries an
+// escape sequence, a bell and a tab in the fields the page renders. It is a real
+// tree read by the real gsd.Parse on purpose: the sanitizing boundary under test
+// is the parser's, so a hand-built model would test nothing.
+func writeHostilePlan(t *testing.T, root string) {
+	t.Helper()
+	phase := filepath.Join(root, ".planning", "phases", "01-hostile")
+	if err := os.MkdirAll(phase, 0o755); err != nil {
+		t.Fatalf("create %s: %v", phase, err)
+	}
+	roadmap := "# Roadmap\n\n- [ ] **Phase 1: Hostile**\n"
+	if err := os.WriteFile(filepath.Join(root, ".planning", "ROADMAP.md"), []byte(roadmap), 0o644); err != nil {
+		t.Fatalf("write ROADMAP.md: %v", err)
+	}
+	// The escapes are YAML's own (ESC, BEL, TAB), so the frontmatter decodes and
+	// the hostile bytes are what the parser hands on: a file YAML refused would
+	// test the decoder's tolerance instead of the sanitizer's.
+	plan := "---\nphase: 01-hostile\nplan: 01\nwave: 1\n" +
+		`depends_on: ["\x1b[31mred\x1b[0m", "tab\tseparated", "\x07bell"]` + "\n" +
+		"autonomous: false\n---\n\n<objective>\nHostile.\n</objective>\n"
+	if err := os.WriteFile(filepath.Join(phase, "01-01-PLAN.md"), []byte(plan), 0o644); err != nil {
+		t.Fatalf("write the hostile plan: %v", err)
+	}
+}
+
+// TestRecapRoundTrip is D-06's proof at the walk's full depth: root -> phase ->
+// plan -> phase -> root leaves the root's cursor and its scroll exactly where
+// they were, so the ascent restores a level rather than recomputing it. The
+// narrow-pane leg is D-04's: the plan page's longest lines wrap at 45 cells, and
+// a fragment only a wrapped tail can carry is what proves it.
+func TestRecapRoundTrip(t *testing.T) {
+	t.Run("the walk leaves the root's cursor and scroll unchanged", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+
+		// Establish a root the walk has something to lose from: eight rows make the
+		// report overflow, so the root has a scroll position of its own.
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 8})
+		pressKey(m, keyMsg('j')) // onto the second phase
+		wantCursor := m.recapResolved(m.recapBody())
+		wantOffset := m.recap.vp.YOffset()
+		if wantCursor != "2" {
+			t.Fatalf("the root cursor is on %q, want the second phase", wantCursor)
+		}
+		if wantOffset == 0 {
+			t.Fatal("the root sits at offset 0, so the restore assertion would be vacuous")
+		}
+
+		enterFixturePlan(t, m, "2", "02-01")
+		assertFrameFits(t, m.render(), 80, 8)
+
+		pressKey(m, escMsg())
+		pressKey(m, escMsg())
+		if m.recap.level != recapLevelRoot {
+			t.Fatalf("the ascent left the recap at level %v, want the root", m.recap.level)
+		}
+		if got := m.recapResolved(m.recapBody()); got != wantCursor {
+			t.Errorf("the root's cursor came back on %q, want %q", got, wantCursor)
+		}
+		if got := m.recap.vp.YOffset(); got != wantOffset {
+			t.Errorf("the root's scroll came back at %d, want %d", got, wantOffset)
+		}
+	})
+
+	t.Run("the plan page wraps rather than cutting at 45 cells", func(t *testing.T) {
+		m := planPageModel(t, planPageFixture())
+		// A window resize goes through the model's own path, the way a terminal
+		// re-cuts the frame.
+		m.Update(tea.WindowSizeMsg{Width: 45, Height: 24})
+		frame := m.render()
+		assertFrameFits(t, frame, 45, 24)
+
+		// The tails: a fragment that only survives if the line wrapped. The long
+		// dependency's tail and the summary's longest path both have to be on
+		// screen, at the far end of lines far wider than the pane.
+		for _, want := range []string{"package/file.go", "the page renders every published field"} {
+			if !strings.Contains(frame, want) {
+				t.Errorf("the 45-cell plan frame cut %q:\n%s", want, frame)
+			}
+		}
+		// Nothing panned, because nothing can (D-04).
+		if got := m.recap.vp.XOffset(); got != 0 {
+			t.Errorf("the plan page panned to %d at 45 cells", got)
+		}
+	})
+}
+
+// TestRecapNoPan is the audit D-04's prohibition demands: the recap names no pan
+// binding in any ladder, any footer zone or any help group, and its viewport is
+// never given a horizontal offset. The log's own pan ladder is asserted beside
+// it, so a shared key-routing change that stripped the log's pan would fail here
+// rather than pass by omission (T-04-09).
+func TestRecapNoPan(t *testing.T) {
+	km := defaultKeyMap()
+	panKeys := map[string]bool{"h": true, "left": true, "l": true, "right": true, "0": true}
+
+	for name, ladder := range map[string][][]key.Binding{
+		"ladder":    km.hintLadder(viewRecap),
+		"full help": km.fullHelp(viewRecap),
+	} {
+		for _, rung := range ladder {
+			for _, binding := range rung {
+				for _, k := range binding.Keys() {
+					if panKeys[k] {
+						t.Errorf("the recap's %s names the pan key %q", name, k)
+					}
+				}
+			}
+		}
+	}
+	// The log keeps its pan: the same audit over its own groups must find it, or
+	// this test's silence would mean nothing.
+	found := false
+	for _, group := range km.fullHelp(viewLog) {
+		for _, binding := range group {
+			for _, k := range binding.Keys() {
+				if panKeys[k] {
+					found = true
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("the log's groups no longer name a pan key, so the recap's silence is not a contrast")
+	}
+
+	// The viewport itself: no recap frame of any level, at any tier, may carry a
+	// horizontal offset.
+	m, _ := recapFixtureModel(t)
+	for _, size := range []struct{ w, h int }{{80, 24}, {45, 24}, {30, 10}} {
+		m.Update(tea.WindowSizeMsg{Width: size.w, Height: size.h})
+		for _, key := range []rune{'h', 'l', '0'} {
+			pressKey(m, keyMsg(key))
+		}
+		if got := m.recap.vp.XOffset(); got != 0 {
+			t.Errorf("a pan key moved the recap's viewport to %d at %dx%d", got, size.w, size.h)
+		}
+	}
 }
