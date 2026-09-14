@@ -170,7 +170,8 @@ Each task was committed atomically:
 1. **Task 1: Tab reaches a recap rendered from the parsed project root** - `6dd23d8` (feat, 11 files)
 2. **Task 2: Repair the Wave 0 live-tree literals** - `17131a9` (test, 1 file)
 3. **Task 3: The intentional empty state, the per-view ladders, the help groups** - `4ffc022` (feat, 9 files) and `20cd339` (test, the three-size frame sweep Task 3's acceptance names)
-4. **Plan metadata:** the final `docs(04-01): complete …` commit (this SUMMARY + STATE.md + ROADMAP.md + REQUIREMENTS.md + WINDOWS.md)
+
+**Plan metadata:** `d7d4c65` (docs: this SUMMARY + STATE.md + ROADMAP.md + REQUIREMENTS.md + WINDOWS.md + deferred-items.md)
 
 _Note: Task 3 spans two commits by design: the feature commit and the follow-up test commit that completed the acceptance sweep (the feature commit's test asserted only 80x24)._
 
@@ -254,7 +255,7 @@ None - no external service configuration required.
 
 - Created files verified on disk: `internal/tui/recap.go`, `internal/tui/recap_test.go`, `test/recap_pty_test.go` — FOUND.
 - Task commits verified in `git log`: `6dd23d8`, `17131a9`, `4ffc022`, `20cd339` — FOUND.
-- Measured commit count from the plan ledger (`7faaf47c79ac12282dc298c4f22ada14284c244a..HEAD`): 4 — matches `actuals.commits`.
+- `actuals.commits: 4` is the ledger measurement taken at SUMMARY-write time — `git rev-list --count 7faaf47c79ac12282dc298c4f22ada14284c244a..HEAD` over the four task commits (`6dd23d8`, `17131a9`, `4ffc022`, `20cd339`), before the plan-metadata commit `d7d4c65` that carries this file.
 
 ## Self-Check: PASSED
 
