@@ -852,17 +852,27 @@ func (m *model) recapRootRows() []recapRow {
 }
 
 // recapPhaseBody is the phase level: the phase's own row — the mirror's, so the
-// page opens on the same line the root showed — and then its plans grouped by
-// the wave their own frontmatter declares (D-02). Each wave header is a
-// selectable row carrying the phase-scoped wave key as its identity; each plan
-// row carries the plan's ID.
+// page opens on the same line the root showed, followed by its own inline dim
+// annotations when the ROADMAP's declared counts disagree with its artifacts —
+// then the phase's own figures, and then its plans grouped by the wave their own
+// frontmatter declares (D-02). Each wave header is a selectable row carrying the
+// phase-scoped wave key as its identity; each plan row carries the plan's ID.
+//
+// The figures block is this phase's own: its coverage line and its three
+// attention roll-ups, read from Phase.Coverage and Phase.Flags and spelled by
+// the same two formatters the root uses, so one form carries both levels. They
+// live here because a phase can be in trouble while the project total reads
+// zero — a reader on the phase's page must not have to ascend to learn it.
 //
 // The grouping reads Plan.Wave and nothing else: never a re-parse of the
 // ROADMAP's prose, never a plan's position in the list. Groups ascend by wave
 // number and the plans inside a group keep the model's canonical order, because
 // a stable order is what makes cursor-follow predictable across refreshes.
 func (m *model) recapPhaseBody(mdl gsd.Model, phase *gsd.Phase, collapsed map[string]bool) []recapRow {
-	rows := recapTextRows(m.recapPhaseRow(phase, render.RecapCountColumn(mdl)), "")
+	identity := m.recapPhaseRow(phase, render.RecapCountColumn(mdl)) + m.recapAnnotations(phase.Divergences)
+	rows := recapTextRows(identity, "")
+	rows = append(rows, recapTextRows(render.RecapIndent+recapCoverageLine(phase.Coverage))...)
+	rows = append(rows, recapTextRows(recapAttentionLine(phase.Flags)...)...)
 	if len(phase.Plans) == 0 {
 		return append(rows, recapTextRows(render.Style(recapNoPlans, render.SGRDim, m.profile.Enabled))...)
 	}
@@ -1096,17 +1106,18 @@ func recapMustHaveItem(item gsd.MustHaveItem) string {
 	return item.Raw
 }
 
-// recapSummaryBlock is the plan's summary section: the summary's status, its
-// coverage entries and the key files it says it created and modified. No
-// summary renders as `summary: none` — a state, not a blank band — and a
-// summary whose frontmatter could not be decoded says so rather than rendering
-// its empty decode as truth.
+// recapSummaryBlock is the plan's summary section: the plan's own coverage
+// contribution, then the summary's status, its coverage entries and the key
+// files it says it created and modified. No summary renders as `summary: none`
+// — a state, not a blank band — and a summary whose frontmatter could not be
+// decoded says so rather than rendering its empty decode as truth.
 func (m *model) recapSummaryBlock(plan gsd.Plan) []string {
+	lines := []string{render.RecapIndent + "coverage: " + recapPlanCoverage(plan)}
 	if plan.Summary == nil {
-		return []string{render.RecapIndent + "summary: " + recapNone}
+		return append(lines, render.RecapIndent+"summary: "+recapNone)
 	}
 	summary := plan.Summary
-	lines := []string{render.RecapIndent + "summary:"}
+	lines = append(lines, render.RecapIndent+"summary:")
 	if summary.Unread {
 		return append(lines, recapIndent2+"unread - the frontmatter could not be decoded")
 	}
@@ -1119,6 +1130,20 @@ func (m *model) recapSummaryBlock(plan gsd.Plan) []string {
 	lines = append(lines, recapEntries(recapIndent2, "key files created", summary.KeyFiles.Created)...)
 	lines = append(lines, recapEntries(recapIndent2, "key files modified", summary.KeyFiles.Modified)...)
 	return lines
+}
+
+// recapPlanCoverage is the plan page's coverage contribution: the coverage
+// figure counts plans that carry a summary, and one plan is one unit of it, so
+// the page states which of the two states this plan is in — the counted one or
+// the uncounted one. The fraction's unit is the plan itself; a per-plan
+// percentage would be a figure the model does not publish (D-12), and the
+// flagged ordering rule places coverage percentages in the position grammar
+// alone.
+func recapPlanCoverage(plan gsd.Plan) string {
+	if plan.Summary == nil {
+		return "0/1 plan"
+	}
+	return "1/1 plan"
 }
 
 // recapCoverageEntries is the summary's coverage list as lines: each entry's id
@@ -1169,6 +1194,20 @@ func (m *model) recapProgressLine(mdl gsd.Model) string {
 	return fmt.Sprintf("%sphases %d/%d%s · plans %d/%d%s", render.RecapIndent,
 		mdl.Totals.CompletePhases, mdl.Totals.Phases, m.recapFigureAnnotations(mdl.Divergences, "phases"),
 		mdl.Totals.Summaries, mdl.Totals.Plans, m.recapFigureAnnotations(mdl.Divergences, "plans"))
+}
+
+// recapAnnotations is a divergence list as the inline dim run a row carries:
+// every entry the model published about the row's figure, in the model's own
+// order — the fixed counts-then-completion order phaseDivergences writes. An
+// empty list produces no bytes at all, which is what makes the phase row's
+// annotation visibility structural: a phase whose declared counts agree renders
+// the bare row (T-04-21).
+func (m *model) recapAnnotations(divergences []gsd.Divergence) string {
+	var b strings.Builder
+	for _, d := range divergences {
+		b.WriteString(m.recapDivergenceAnnotation(d))
+	}
+	return b.String()
 }
 
 // recapFigureAnnotations is one figure's annotation run: every divergence the

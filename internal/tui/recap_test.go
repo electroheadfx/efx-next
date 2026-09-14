@@ -1259,6 +1259,123 @@ func TestRecapKPIAnnotation(t *testing.T) {
 	}
 }
 
+// TestRecapKPILevels is D-09's level rule: a divergence is annotated at the
+// level whose figure it contradicts, and a phase's own figures are its own. The
+// fixture's phase 1 declares counts its artifacts do not match, so its page
+// carries the annotation naming the ROADMAP as the declaring source; phase 2's
+// declared counts agree, so its page carries no annotation — both read from the
+// real parse, never from the rendered bytes alone.
+func TestRecapKPILevels(t *testing.T) {
+	t.Run("the phase's divergences annotate its own row, naming the declaring source", func(t *testing.T) {
+		m, parsed := recapFixtureModel(t)
+		if len(parsed.Phases[0].Divergences) == 0 {
+			t.Fatal("the fixture's diverging phase publishes no divergence, so the assertion would be vacuous")
+		}
+		enterFixturePhase(t, m, "1")
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+
+		for _, d := range parsed.Phases[0].Divergences {
+			if annotation := m.recapDivergenceAnnotation(d); !strings.Contains(body, annotation) {
+				t.Errorf("the phase's page lacks the annotation %q for %+v:\n%s", annotation, d, body)
+			}
+		}
+		// The declaring source is named, and both of the phase's divergences are
+		// the ROADMAP's: the phase-level half of the rule the project level proves
+		// against STATE.md.
+		for _, want := range []string{"(ROADMAP: 2/2)", "(ROADMAP: 1/1)"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the phase's page lacks the ROADMAP-sourced annotation %q:\n%s", want, body)
+			}
+		}
+		if strings.Contains(body, "(state: ") {
+			t.Errorf("the phase's page names STATE.md, which publishes no phase-level divergence:\n%s", body)
+		}
+
+		// The agreeing phase: same tree, no annotation anywhere on its page.
+		agreeing, agreeingModel := recapFixtureModel(t)
+		if len(agreeingModel.Phases[1].Divergences) != 0 {
+			t.Fatalf("the fixture's agreeing phase publishes %d divergences", len(agreeingModel.Phases[1].Divergences))
+		}
+		enterFixturePhase(t, agreeing, "2")
+		agreeingBody := strings.Join(rowTexts(agreeing.recapBody()), "\n")
+		for _, absent := range []string{"(ROADMAP: ", "(state: "} {
+			if strings.Contains(agreeingBody, absent) {
+				t.Errorf("the agreeing phase's page carries annotation copy %q:\n%s", absent, agreeingBody)
+			}
+		}
+	})
+
+	t.Run("the phase's own figures, zeros included, render on its page", func(t *testing.T) {
+		m, parsed := recapFixtureModel(t)
+		flags := parsed.Phases[1].Flags
+		if flags.HumanCheckpoints == 0 || flags.VerificationFailures == 0 || flags.BlockedUAT == 0 {
+			t.Fatalf("the fixture's phase 2 no longer carries all three facts: %+v", flags)
+		}
+		enterFixturePhase(t, m, "2")
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+
+		for _, want := range []string{
+			recapCoverageLine(parsed.Phases[1].Coverage),
+			"- verification: 1 gaps, 1 human checkpoints",
+			"- blocked UAT: 1",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the phase's page lacks its own figure %q:\n%s", want, body)
+			}
+		}
+
+		// The other direction: the fixture's phase 1 carries no facts at all, and
+		// its page prints all three zeros rather than an empty figures block.
+		zero, zeroModel := recapFixtureModel(t)
+		if zf := zeroModel.Phases[0].Flags; zf != (gsd.Flags{}) {
+			t.Fatalf("the fixture's zero phase no longer carries zero flags: %+v", zf)
+		}
+		enterFixturePhase(t, zero, "1")
+		zeroBody := strings.Join(rowTexts(zero.recapBody()), "\n")
+		for _, want := range []string{
+			"- verification: 0 gaps, 0 human checkpoints",
+			"- blocked UAT: 0",
+		} {
+			if !strings.Contains(zeroBody, want) {
+				t.Errorf("the zero phase's page lacks %q:\n%s", want, zeroBody)
+			}
+		}
+	})
+
+	t.Run("a phase's figures are visible where the project total reads zero", func(t *testing.T) {
+		// The literal case is inexpressible in one fixture tree — the project
+		// total is the phase-wise sum — so it is exercised through the model seam,
+		// the mechanism the annotation's agreeing frame established: a real parse
+		// with Totals.Flags zeroed and nothing else touched. RecomputeTotals is
+		// deliberately not called afterwards; it refills the field from the
+		// phases, and the un-refilled state is the case.
+		_, parsed := recapFixtureModel(t)
+		if parsed.Totals.Flags == (gsd.Flags{}) {
+			t.Fatal("the fixture's project total is already zero, so the case would be vacuous")
+		}
+		seam := parsed
+		seam.Totals.Flags = gsd.Flags{}
+
+		root := renderRecapModel(t, seam)
+		rootBody := strings.Join(rowTexts(root.recapBody()), "\n")
+		if !strings.Contains(rootBody, "- verification: 0 gaps, 0 human checkpoints") {
+			t.Errorf("the zeroed project total did not render its zeros:\n%s", rootBody)
+		}
+
+		phase := renderRecapModel(t, seam)
+		enterFixturePhase(t, phase, "2")
+		phaseBody := strings.Join(rowTexts(phase.recapBody()), "\n")
+		for _, want := range []string{
+			"- verification: 1 gaps, 1 human checkpoints",
+			"- blocked UAT: 1",
+		} {
+			if !strings.Contains(phaseBody, want) {
+				t.Errorf("the phase's page lost its own figure %q behind the zeroed project total:\n%s", want, phaseBody)
+			}
+		}
+	})
+}
+
 // enterMsg and escMsg are the presses a terminal sends for the two keys the
 // drill-down is made of.
 func enterMsg() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyEnter} }
@@ -1454,6 +1571,9 @@ func TestRecapPhaseBody(t *testing.T) {
 		assertRows(t, rows, []wantRow{
 			{recapRowText, ""}, // the mirror's phase row
 			{recapRowText, ""}, // the blank separator under it
+			{recapRowText, ""}, // the phase's own coverage line
+			{recapRowText, ""}, // the phase's own attention roll-ups
+			{recapRowText, ""}, // ...
 			{recapRowWave, "1/wave:1"},
 			{recapRowPlan, "01-02"},
 			{recapRowPlan, "01-01"},
@@ -1468,13 +1588,28 @@ func TestRecapPhaseBody(t *testing.T) {
 		if rows[1].text != "" {
 			t.Errorf("the separator row under the identity row reads %q, want a blank line", rows[1].text)
 		}
+		// The phase's own figures sit between the separator and its plans: its
+		// coverage line and its three roll-ups, read from the phase's own fields.
+		// This hand-built fixture sets no per-phase Flags (the parse path writes
+		// them; this model skips the parse), so all three figures read zero here —
+		// the non-zero phase-level figures are asserted against the real fixture
+		// parse in TestRecapKPILevels.
+		for i, want := range map[int]string{
+			2: "coverage 0% (0/5 plans)",
+			3: "- verification: 0 gaps, 0 human checkpoints",
+			4: "- blocked UAT: 0",
+		} {
+			if text := rows[i].text; !strings.Contains(text, want) {
+				t.Errorf("the phase's figure row %d reads %q, want it to state %q", i, text, want)
+			}
+		}
 		// Each header states its own wave and its own magnitude, and the plans that
 		// declared no wave are named rather than folded into wave 0 or wave 1.
 		for i, want := range map[int]string{
-			2: "Wave 1 · 2 plans",
-			5: "Wave 2 · 1 plan",
-			7: "Wave 3 · 1 plan",
-			9: "Wave not declared · 1 plan",
+			5:  "Wave 1 · 2 plans",
+			8:  "Wave 2 · 1 plan",
+			10: "Wave 3 · 1 plan",
+			12: "Wave not declared · 1 plan",
 		} {
 			if text := rows[i].text; !strings.Contains(text, want) {
 				t.Errorf("the header at row %d reads %q, want it to state %q", i, text, want)
@@ -1482,7 +1617,7 @@ func TestRecapPhaseBody(t *testing.T) {
 		}
 		// The plan rows carry the status the model derived and the ID the model
 		// published, in the order the model lists them.
-		if text := rows[3].text; !strings.Contains(text, "01-02") {
+		if text := rows[6].text; !strings.Contains(text, "01-02") {
 			t.Errorf("wave 1's first plan row reads %q", text)
 		}
 		// The identity row is the mirror's phase row, glyph and all, so the page
@@ -1506,7 +1641,7 @@ func TestRecapPhaseBody(t *testing.T) {
 		if len(after) != len(before)-2 {
 			t.Fatalf("folding wave 1 left %d rows, want %d:\n%q", len(after), len(before)-2, rowTexts(after))
 		}
-		folded := after[2]
+		folded := after[5]
 		if !strings.Contains(folded.text, recapFoldClosed) {
 			t.Errorf("the folded header does not show the closed fold glyph: %q", folded.text)
 		}
@@ -1578,8 +1713,8 @@ func TestRecapPhaseBody(t *testing.T) {
 				m.recap.level, m.recap.phaseID)
 		}
 		rows := m.recapBody()
-		if len(rows) != 3 || rows[2].text != recapNoPlans {
-			t.Fatalf("the empty phase's page is %q, want the identity row, the separator and the zero in one line", rowTexts(rows))
+		if len(rows) != 6 || rows[5].text != recapNoPlans {
+			t.Fatalf("the empty phase's page is %q, want the identity row, the separator, the figures and the zero in one line", rowTexts(rows))
 		}
 		if frame := m.render(); !strings.Contains(frame, recapNoPlans) {
 			t.Errorf("the empty phase's frame does not state the zero:\n%s", frame)
@@ -1818,6 +1953,7 @@ func TestRecapPlanPage(t *testing.T) {
 			"artifacts:",
 			"key_links:",
 			"prohibitions:",
+			"coverage: 0/1 plan",
 			"summary: " + recapNone,
 		} {
 			if !strings.Contains(body, want) {
@@ -1848,7 +1984,7 @@ func TestRecapPlanPage(t *testing.T) {
 			t.Fatal("the plan page never reached its bottom in a 24-row pane")
 		}
 		frame := m.render()
-		for _, want := range []string{"prohibitions:", "summary: " + recapNone} {
+		for _, want := range []string{"prohibitions:", "coverage: 0/1 plan", "summary: " + recapNone} {
 			if !strings.Contains(frame, want) {
 				t.Errorf("scrolling to the bottom did not reach %q:\n%s", want, frame)
 			}
@@ -1881,6 +2017,14 @@ func TestRecapPlanPage(t *testing.T) {
 		if strings.ContainsRune(got, '\x1b') {
 			t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
 		}
+		// The coverage statement this task added sits in the summary block at the
+		// page's tail, below the 80x24 band: the frozen head is byte-identical to
+		// 04-02's frame and the line is reached by scrolling (asserted in the
+		// reachability leg). A frozen head that suddenly carried it would mean the
+		// page's blocks moved, which this plan did not do.
+		if strings.Contains(got, "coverage: 0/1 plan") {
+			t.Errorf("the coverage line reached the frozen page head, which this plan did not move:\n%s", got)
+		}
 		assertRecapFits(t, m)
 	})
 
@@ -1889,6 +2033,7 @@ func TestRecapPlanPage(t *testing.T) {
 		body := strings.Join(rowTexts(m.recapBody()), "\n")
 
 		for _, want := range []string{
+			"coverage: 1/1 plan",
 			"summary:",
 			"status: complete",
 			"coverage:",
@@ -1921,6 +2066,7 @@ func TestRecapPlanPage(t *testing.T) {
 			"wave: " + recapAbsent,
 			"autonomous: " + recapAbsent,
 			"depends_on: " + recapNone,
+			"coverage: 0/1 plan",
 			"summary: " + recapNone,
 			"truths: " + recapNone,
 			"artifacts: " + recapNone,
@@ -2368,17 +2514,17 @@ func TestRecapWrapFollow(t *testing.T) {
 		enterFixturePhase(t, m, "2")
 
 		rows := m.recapBody()
-		if index := recapRowIndex(rows, m.recap.selectedID); index != 2 {
-			t.Fatalf("the phase page's cursor is on row %d, want the first wave header at row 2", index)
+		if index := recapRowIndex(rows, m.recap.selectedID); index != 5 {
+			t.Fatalf("the phase page's cursor is on row %d, want the first wave header at row 5", index)
 		}
 		heights := recapWrappedHeights(m.recapLines(rows, m.recap.selectedID), recapBodyWidth(m.recap.vp))
 		if heights[0] <= band {
 			t.Fatalf("the identity row occupies %d wrapped lines, so a %d-row band makes the wrap arithmetic unobservable",
 				heights[0], band)
 		}
-		want := heights[0] + heights[1] - band + 1
+		want := heights[0] + heights[1] + heights[2] + heights[3] + heights[4] - band + 1
 		if got := m.recap.vp.YOffset(); got != want {
-			t.Errorf("the phase page opened at offset %d, want %d: the identity row's %d wrapped lines plus its separator, less the %d-row band",
+			t.Errorf("the phase page opened at offset %d, want %d: the identity row's %d wrapped lines, its separator and the phase's figure rows, less the %d-row band",
 				got, want, heights[0], band)
 		}
 		// The discriminator, stated: a follow counting rows would have computed
