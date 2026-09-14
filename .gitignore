@@ -1,1 +1,4 @@
 .planning/research/.cache/
+# GSD local tool state — regenerated machine bookkeeping, never shared artifacts
+.gsd/
+.planning/state.json
