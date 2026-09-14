@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
 	"github.com/lmarques/efx-next/internal/render"
 )
@@ -16,10 +17,15 @@ import (
 // overflow row in the UI-SPEC (LOG-06/LOG-07, T-02-19).
 func TestFooterZones(t *testing.T) {
 	h := newTestModel(render.Profile{}).help
-	ladder := defaultKeyMap().hintLadder()
+	ladder := defaultKeyMap().hintLadder(viewLog)
 
 	t.Run("a wide pane composes all three zones", func(t *testing.T) {
-		got := footerZones(80, "[ ]0/52[>]", headNotLoaded, ladder, h)
+		// 88 is the first width at which the log's widest rung — which now
+		// carries the switch, D-08 — still fits beside the whole state and the
+		// counter: 10 counter + 2 gap + 29 state + 2 gap + 45 hints. Below it
+		// the ladder outranks the state and the state tail-truncates into what
+		// is left instead (the subtest below).
+		got := footerZones(88, "[ ]0/52[>]", headNotLoaded, ladder, h)
 		for _, want := range []string{"[ ]0/52[>]", headNotLoaded, "j/k move", "? help"} {
 			if !strings.Contains(got, want) {
 				t.Fatalf("the footer lost %q: %q", want, got)
@@ -27,6 +33,26 @@ func TestFooterZones(t *testing.T) {
 		}
 		if strings.ContainsRune(got, '\n') {
 			t.Fatalf("the footer is more than one row: %q", got)
+		}
+	})
+
+	t.Run("the switch rides the widest rung where the state truncates", func(t *testing.T) {
+		// The deliberate cost of D-08 at the 80-cell pane: the ladder outranks
+		// the state, so the widest rung (which carries `tab recap`) is kept and
+		// the state tail-truncates into the 21 cells left of it — never the
+		// other way round, and never at the counter's or `? help`'s expense.
+		got := footerZones(80, "[ ]0/52[>]", headNotLoaded, ladder, h)
+		if !strings.Contains(got, "tab recap") || !strings.Contains(got, "? help") {
+			t.Fatalf("the switch or `? help` was dropped: %q", got)
+		}
+		if !strings.HasPrefix(got, "[ ]0/52[>]"+zoneGap) {
+			t.Fatalf("the counter was truncated: %q", got)
+		}
+		if want := truncateCells(headNotLoaded, 21); !strings.Contains(got, want) {
+			t.Fatalf("the state zone is not the truncated %q: %q", want, got)
+		}
+		if w := lipgloss.Width(got); w != 80 {
+			t.Fatalf("the footer measured %d cells at 80: %q", w, got)
 		}
 	})
 
@@ -89,10 +115,13 @@ func TestFooterZones(t *testing.T) {
 // order at each of them: the footer is exactly one unwrapped row everywhere,
 // `j/k move` is the first group to go, `y copy` next and `/ search` after it,
 // while `? help` and the counter survive at the 24-cell floor (LOG-07,
-// Copywriting Contract's Footer hints row, T-02-19).
+// Copywriting Contract's Footer hints row, T-02-19). It then pins D-08's
+// per-view ladders: each names the view its own tab goes to and keeps `? help`
+// last, so the never-dropped rung is the one that always names the way out.
 func TestHintLadder(t *testing.T) {
+	km := defaultKeyMap()
 	h := newTestModel(render.Profile{}).help
-	ladder := defaultKeyMap().hintLadder()
+	ladder := km.hintLadder(viewLog)
 	// A counter from a real frame at 80 cells: eleven cells wide, so the sweep
 	// exercises the ladder and not the counter's own width.
 	const counter = "[ ] 0/69[>]"
@@ -102,10 +131,12 @@ func TestHintLadder(t *testing.T) {
 		want   []string
 		absent []string
 	}{
-		{80, []string{"j/k move", "/ search", "y copy", "? help"}, nil},
-		{44, []string{"/ search", "y copy", "? help"}, []string{"j/k move"}},
-		{30, []string{"/ search", "? help"}, []string{"j/k move", "y copy"}},
-		{24, []string{"? help"}, []string{"j/k move", "y copy", "/ search"}},
+		// The switch rides the widest rung, so 80 names it and every narrower
+		// sweep below is the UI-SPEC's own rung, untouched.
+		{80, []string{"j/k move", "/ search", "y copy", "tab recap", "? help"}, nil},
+		{44, []string{"/ search", "y copy", "? help"}, []string{"j/k move", "tab recap"}},
+		{30, []string{"/ search", "? help"}, []string{"j/k move", "y copy", "tab recap"}},
+		{24, []string{"? help"}, []string{"j/k move", "y copy", "/ search", "tab recap"}},
 	}
 	for _, tc := range cases {
 		t.Run(strconv.Itoa(tc.width), func(t *testing.T) {
@@ -128,6 +159,47 @@ func TestHintLadder(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("each ladder names its own switch and keeps help last", func(t *testing.T) {
+		// D-08: the log's ladder says `tab recap`, the recap's says `tab log`,
+		// and `? help` ends every rung of both, so the rung the width ladder
+		// keeps is the one that still names its view's way out.
+		ladders := []struct {
+			name   string
+			ladder [][]key.Binding
+			dest   string
+		}{
+			{"log", km.hintLadder(viewLog), "recap"},
+			{"recap", km.hintLadder(viewRecap), "log"},
+		}
+		for _, tc := range ladders {
+			t.Run(tc.name, func(t *testing.T) {
+				present := false
+				for _, entry := range tc.ladder {
+					if len(entry) == 0 {
+						t.Fatal("the ladder carries an empty rung")
+					}
+					if last := entry[len(entry)-1].Help(); last.Key != km.Help.Help().Key || last.Desc != km.Help.Help().Desc {
+						t.Fatalf("a rung does not end in `? help`: %+v", last)
+					}
+					for _, b := range entry {
+						if help := b.Help(); help.Key == "tab" && help.Desc == tc.dest {
+							present = true
+						}
+					}
+				}
+				if !present {
+					t.Fatalf("the %s ladder never names `tab %s`", tc.name, tc.dest)
+				}
+			})
+		}
+		// The recap's 24-cell footer has no counter, so its narrowest rung is
+		// the whole tail: the return switch and help both survive there.
+		got := footerZones(24, "", "", km.hintLadder(viewRecap), h)
+		if !strings.Contains(got, "? help") || !strings.Contains(got, "tab log") {
+			t.Fatalf("the recap's 24-cell footer lost its way back: %q", got)
+		}
+	})
 }
 
 // TestTruncateCells pins the state zone's cut: the head survives, an ASCII

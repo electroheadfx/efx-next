@@ -1059,8 +1059,12 @@ func TestHeadJump(t *testing.T) {
 		if got, want := m.state, headNotLoaded; got != want {
 			t.Fatalf("footer state = %q, want %q", got, want)
 		}
-		if !strings.Contains(m.render(), headNotLoaded) {
-			t.Fatalf("the footer does not show the state:\n%s", m.render())
+		// The 80-cell footer spends 45 cells on the ladder's widest rung (which
+		// now carries the switch, D-08) and 9 on the counter, so the state
+		// tail-truncates into the 22 cells between them — the state zone is what
+		// gives way, never the counter or the hints.
+		if want := truncateCells(headNotLoaded, 22); !strings.Contains(m.render(), want) {
+			t.Fatalf("the footer does not show the truncated state %q:\n%s", want, m.render())
 		}
 
 		// The next movement clears it (D-14's quiet default).
@@ -1640,8 +1644,11 @@ func TestPrompt(t *testing.T) {
 		if got, want := m.filterMarker, "path:internal/log fix"; got != want {
 			t.Fatalf("the arrival changed the marker to %q", got)
 		}
-		if frame := m.render(); !strings.Contains(frame, filterPrefix+"path:internal/log fix") {
-			t.Fatalf("the settled frame lacks the filter marker:\n%s", frame)
+		// At 80 cells the ladder's widest rung (the one carrying the switch,
+		// D-08) leaves the state zone 22 cells, so the marker shows its head and
+		// the lens stays legible — the settled frame proves the filter is on.
+		if want := truncateCells(filterPrefix+"path:internal/log fix", 22); !strings.Contains(m.render(), want) {
+			t.Fatalf("the settled frame lacks the filter marker %q:\n%s", want, m.render())
 		}
 	})
 
@@ -1683,11 +1690,13 @@ func TestFilterMarker(t *testing.T) {
 		frame := m.render()
 		// The marker is fitted twice on purpose: fitMarker bounds it to the
 		// state zone's budget, then footerZones' own zone algebra (02-04) re-cuts
-		// it into whatever the widest surviving hint ladder leaves. What must
-		// survive is the prefix and the head of the query, so the view never
-		// looks unfiltered.
-		if !strings.Contains(frame, filterPrefix+"path:internal/log/dir") {
-			t.Fatalf("the frame lacks the marker's head %q:\n%s", filterPrefix+"path:internal/log/dir", frame)
+		// it into whatever the widest surviving hint ladder leaves. Since D-08
+		// that widest rung carries the switch, so 22 cells remain at 80 and the
+		// surviving head is the prefix plus the query's first characters. What
+		// must survive is the prefix and the head, so the view never looks
+		// unfiltered.
+		if want := truncateCells(filterPrefix+long, 22); !strings.Contains(frame, want) {
+			t.Fatalf("the frame lacks the marker's head %q:\n%s", want, frame)
 		}
 		if !strings.Contains(frame, "? help") {
 			t.Fatalf("the marker cost `? help`:\n%s", frame)

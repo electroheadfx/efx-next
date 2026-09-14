@@ -97,31 +97,75 @@ func defaultKeyMap() KeyMap {
 }
 
 // ShortHelp is the footer's hint ladder entry point: the widest set the footer
-// tries to render. The ladder itself lives in hintLadder.
+// tries to render. It names the log's ladder because the interface it satisfies
+// takes no view argument; the footer itself reads the active view's ladder
+// through hintLadder.
 func (k KeyMap) ShortHelp() []key.Binding {
-	return k.hintLadder()[0]
+	return k.hintLadder(viewLog)[0]
 }
 
-// FullHelp returns the `?` overlay's binding groups in the UI-SPEC's declared
-// order: Move / Page / Pan / Search / View / Copy / Quit.
+// FullHelp returns the `?` overlay's binding groups for the log, the shape the
+// help component's interface expects; the overlay itself reads the active
+// view's groups through fullHelp.
 func (k KeyMap) FullHelp() [][]key.Binding {
+	return k.fullHelp(viewLog)
+}
+
+// switchHint returns the Switch binding worded for the view that is rendering
+// it: D-08's `tab recap` in the log, `tab log` in the recap. There is still one
+// binding — D-05's one key cycling both ways — and only the help text differs,
+// chosen here because the ladder and the overlay are what render it.
+func (k KeyMap) switchHint(to string) key.Binding {
+	hint := k.Switch
+	hint.SetHelp("tab", to)
+	return hint
+}
+
+// fullHelp returns the `?` overlay's groups for one view. The log's groups are
+// the UI-SPEC's seven in their declared order — Move / Page / Pan / Search /
+// View / Copy / Quit — with the view switch in the View group; the recap
+// documents its own keys only, because the log's search, copy and pan bindings
+// mean nothing in a view with no filter, no commit selection and no horizontal
+// pan (D-04).
+func (k KeyMap) fullHelp(view viewKind) [][]key.Binding {
+	if view == viewRecap {
+		return [][]key.Binding{
+			{k.Up, k.Down},
+			{k.PageDown, k.PageUp, k.HalfDown, k.HalfUp},
+			{k.switchHint("log")},
+			{k.Help, k.Quit, k.Interrupt},
+		}
+	}
 	return [][]key.Binding{
 		{k.Up, k.Down},
 		{k.PageDown, k.PageUp, k.HalfDown, k.HalfUp},
 		{k.Left, k.Right, k.Zero},
 		{k.Search},
-		{k.Top, k.Bottom, k.Head, k.Refresh, k.Help},
+		{k.Top, k.Bottom, k.Head, k.Refresh, k.Switch, k.Help},
 		{k.Copy},
 		{k.Quit, k.Interrupt},
 	}
 }
 
-// hintLadder is the footer's documented drop order, widest first: the whole
-// hint set, then `j/k move` dropped, then `y copy`, then `/ search`. `? help`
-// is never dropped — the last entry always fits a pane at or above the 24-cell
-// floor (Copywriting Contract).
-func (k KeyMap) hintLadder() [][]key.Binding {
+// hintLadder is the footer's documented drop order, widest first, one ladder
+// per view (D-08). The log's is the UI-SPEC's with the recap-switch entry in a
+// new widest rung: the switch drops before every other group, and every rung
+// the UI-SPEC pinned — and every width it was pinned at — is untouched. `?
+// help`, never dropped, keeps naming the switch through the overlay at every
+// width. The recap's own ladder carries the return switch and the keys the
+// recap actually honours. `? help` is the last binding of every entry of both
+// ladders, so the tail the width ladder keeps is the one that names its own
+// view's way out.
+func (k KeyMap) hintLadder(view viewKind) [][]key.Binding {
+	if view == viewRecap {
+		return [][]key.Binding{
+			{k.Down, k.switchHint("log"), k.Help},
+			{k.switchHint("log"), k.Help},
+			{k.Help},
+		}
+	}
 	return [][]key.Binding{
+		{k.Down, k.Search, k.Copy, k.Switch, k.Help},
 		{k.Down, k.Search, k.Copy, k.Help},
 		{k.Search, k.Copy, k.Help},
 		{k.Search, k.Help},

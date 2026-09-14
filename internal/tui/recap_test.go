@@ -129,8 +129,14 @@ func TestViewSwitchState(t *testing.T) {
 		if !strings.Contains(helpFrame, "recap > efx-next") {
 			t.Errorf("the overlay left the recap view:\n%s", helpFrame)
 		}
-		if !strings.Contains(helpFrame, "search  /") {
-			t.Errorf("the overlay did not render its help body:\n%s", helpFrame)
+		// The overlay lists the recap's own keys: the return switch is named,
+		// and the log's search grammar — which documents a key the recap does
+		// not honour — is not (D-08).
+		if !strings.Contains(helpFrame, "tab log") {
+			t.Errorf("the overlay did not render the recap's own groups:\n%s", helpFrame)
+		}
+		if strings.Contains(helpFrame, helpGrammarLine) {
+			t.Errorf("the recap's overlay carries the log's search grammar:\n%s", helpFrame)
 		}
 		assertFrameFits(t, helpFrame, 80, 24)
 
@@ -202,5 +208,94 @@ func TestViewSwitchState(t *testing.T) {
 		if got := m.recap.vp.YOffset(); got != wantRecapOffset {
 			t.Errorf("the recap was reset on re-entry: offset %d, want %d", got, wantRecapOffset)
 		}
+	})
+}
+
+// TestRecapEmptyState is RECAP-05's in-process half (D-07): outside a GSD
+// project the recap opens on its own deliberate state — not on a zero-phase
+// report that would read as a broken project — and a `.planning/` that exists
+// without artifacts still renders the ordinary report. The third edge this
+// plan's assumptions flag — a directory outside any repository never reaches
+// the recap at all, because the CLI's discovery guard refuses first — is the
+// test package's assertion (TestTUINonTTYRefusal's guard-order subtest), never
+// an in-process one: this package cannot reach the program before its guards.
+func TestRecapEmptyState(t *testing.T) {
+	t.Run("outside a project the recap names what it reads and stays usable", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		m.recapParse = func() (gsd.Model, error) {
+			outside := gsd.Model{
+				Project: gsd.Project{Root: "/tmp/nowhere", HasPlanning: false},
+				State:   gsd.State{Status: "no state"},
+			}
+			outside.RecomputeTotals()
+			return outside, nil
+		}
+		enterRecapView(t, m)
+
+		// The state itself, unwrapped: the heading, then the body line whole.
+		// This is the copy's own contract, independent of any pane width.
+		if lines := m.recapEmptyState(); len(lines) != 2 || lines[0] != recapEmptyHeading || lines[1] != recapEmptyBody {
+			t.Fatalf("the empty state is not the heading-plus-body pair: %q", lines)
+		}
+
+		frame := m.render()
+		if !strings.Contains(frame, recapEmptyHeading) {
+			t.Errorf("the frame lacks the %q heading:\n%s", recapEmptyHeading, frame)
+		}
+		// The body is one line of copy that the recap's viewport soft-wraps at
+		// the pane (D-04), so the frame assertions are fragments that fit inside
+		// a wrapped line: the artifacts read, then the commands that create them.
+		for _, want := range []string{"reads .planning/ROADMAP.md", ".planning/STATE.md", "phase directories", "/gsd-new-project", "/gsd-plan-phase"} {
+			if !strings.Contains(frame, want) {
+				t.Errorf("the frame lacks the body fragment %q:\n%s", want, frame)
+			}
+		}
+		for _, absent := range []string{render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingAttention} {
+			if strings.Contains(frame, absent) {
+				t.Errorf("the outside-a-project frame rendered the %q section:\n%s", absent, frame)
+			}
+		}
+		assertFrameFits(t, frame, 80, 24)
+
+		// Key handling is the populated view's: the overlay opens over the
+		// empty state and closes back into it, and Tab still returns to the log.
+		m.Update(keyMsg('?'))
+		if m.mode != modeHelp {
+			t.Fatalf("`?` left the model in mode %v, want help", m.mode)
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+		if m.mode != modeLog || m.view != viewRecap {
+			t.Fatalf("Esc closed the overlay into mode %v view %v, want the recap", m.mode, m.view)
+		}
+		if got := m.render(); !strings.Contains(got, recapEmptyHeading) {
+			t.Errorf("the empty state did not come back after the overlay:\n%s", got)
+		}
+		m.Update(tabMsg())
+		if m.view != viewLog {
+			t.Fatalf("Tab left the model on view %v, want the log", m.view)
+		}
+	})
+
+	t.Run("a zero-phase planning tree is not the empty state", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		m.recapParse = func() (gsd.Model, error) {
+			// `.planning/` exists but declares nothing: the ordinary report
+			// with zero phases, never the outside-a-project state.
+			zero := gsd.Model{Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true}}
+			zero.RecomputeTotals()
+			return zero, nil
+		}
+		enterRecapView(t, m)
+
+		frame := m.render()
+		for _, want := range []string{render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingAttention} {
+			if !strings.Contains(frame, want) {
+				t.Errorf("the zero-phase frame lacks the %q heading:\n%s", want, frame)
+			}
+		}
+		if strings.Contains(frame, recapEmptyHeading) {
+			t.Errorf("a `.planning/` that exists rendered the outside-a-project state:\n%s", frame)
+		}
+		assertFrameFits(t, frame, 80, 24)
 	})
 }

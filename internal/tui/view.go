@@ -179,16 +179,16 @@ func (m *model) body() []string {
 // can carry an escape byte.
 func (m *model) footer() string {
 	if m.view == viewRecap {
-		// The recap's footer carries the ladder alone: the log's counter
+		// The recap's footer carries its own ladder alone: the log's counter
 		// describes a horizontal offset the recap does not have (D-04), and the
 		// recap's own state literals are its later levels' to land.
-		return footerZones(m.width, "", "", m.keys.hintLadder(), m.help)
+		return footerZones(m.width, "", "", m.keys.hintLadder(viewRecap), m.help)
 	}
 	left, state := m.counterZone(), m.stateZone()
 	if m.mode == modePrompt {
 		left, state = m.prompt.View(), ""
 	}
-	return footerZones(m.width, left, state, m.keys.hintLadder(), m.help)
+	return footerZones(m.width, left, state, m.keys.hintLadder(viewLog), m.help)
 }
 
 // syncPromptWidth sizes the prompt's horizontal scroll window from the footer:
@@ -198,12 +198,12 @@ func (m *model) syncPromptWidth() {
 	m.prompt.SetWidth(max(0, m.width-lipgloss.Width(m.prompt.Prompt)-1))
 }
 
-// narrowestHint is the width of the ladder's last entry — `? help`, the group
-// that is never dropped — measured with the help component at an unbounded
-// width exactly as footerZones renders it. It is the room the footer
-// guarantees to the hints at every width.
+// narrowestHint is the width of the active view's ladder tail — `? help`, the
+// group that is never dropped — measured with the help component at an
+// unbounded width exactly as footerZones renders it. It is the room the
+// footer guarantees to the hints at every width.
 func (m *model) narrowestHint() int {
-	ladder := m.keys.hintLadder()
+	ladder := m.keys.hintLadder(m.view)
 	if len(ladder) == 0 {
 		return 0
 	}
@@ -351,29 +351,39 @@ func truncateCells(s string, cells int) string {
 	return ansi.Cut(s, 0, cells-len(ellipsis)) + ellipsis
 }
 
-// helpBody is the `?` overlay's content: the binding groups plus the search
-// grammar line, in the body region (no floating box — a box would need a
-// painted background). The 2-column/1-column split is decided here, on the
+// helpBody is the `?` overlay's content: the active view's binding groups plus
+// that view's footnote, in the body region (no floating box — a box would need
+// a painted background). The 2-column/1-column split is decided here, on the
 // frame's width, because the component's own FullHelpView places the groups it
 // is handed side by side and would never stack them: the split is the frame's
 // decision, not the component's (UI-SPEC Help mode).
 func (m *model) helpBody() string {
-	groups := m.keys.FullHelp()
+	groups := m.keys.fullHelp(m.view)
 	h := m.help
 	h.SetWidth(1 << 20) // the frame, not the component, owns the column split
 
 	if m.width < helpTwoColumnWidth {
-		return strings.Join(helpColumn(groups, h), "\n") + "\n" + helpGrammarLine
+		return strings.Join(helpColumn(groups, h), "\n") + m.helpFootnote()
 	}
-	// The halves keep the declared order: Move, Page and Pan are the
-	// viewport's keys and stay in the left column, Search, View, Copy and
-	// Quit are actions and take the right one. At seven groups that is 9
-	// lines against 9, so the two columns read as a block.
+	// The halves keep the declared order: the viewport's keys (the log's Move,
+	// Page and Pan; the recap's Move and Page) stay in the left column, the
+	// actions take the right one. The log splits 9 lines against 10 now that
+	// its View group carries the switch; the recap splits 6 against 4.
 	mid := len(groups) / 2
 	left := strings.Join(helpColumn(groups[:mid], h), "\n")
 	right := strings.Join(helpColumn(groups[mid:], h), "\n")
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, helpColumnGap, right) +
-		"\n" + helpGrammarLine
+		m.helpFootnote()
+}
+
+// helpFootnote is the overlay's closing line: the search grammar for the log,
+// whose filter it documents, and nothing for the recap, which has no filter and
+// so documents none — the overlay lists the keys the active view honours.
+func (m *model) helpFootnote() string {
+	if m.view == viewRecap {
+		return ""
+	}
+	return "\n" + helpGrammarLine
 }
 
 // helpColumn stacks one set of binding groups vertically: each group is

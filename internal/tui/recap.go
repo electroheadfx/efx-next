@@ -31,6 +31,15 @@ import (
 // nothing a reader can act on beyond the retry (T-02-04's discipline).
 const recapLoadError = "could not read the project root - r retries"
 
+// D-07's empty state, in the log's empty-state convention: a heading, then a
+// dim body line naming what the recap reads and the GSD commands that create
+// it. It is a state, not an error — frame composition, key handling and the
+// exit code are the populated case's, and Tab still returns to the log.
+const (
+	recapEmptyHeading = "no .planning/ found"
+	recapEmptyBody    = "reads .planning/ROADMAP.md, .planning/STATE.md and the phase directories - create them with the GSD commands (/gsd-new-project, /gsd-plan-phase)"
+)
+
 // recapMsg carries one parse result onto the update goroutine. gen is the parse
 // epoch that produced it: a result a retry has superseded is dropped rather
 // than published.
@@ -153,8 +162,24 @@ func (m *model) recapBody() []string {
 		return []string{render.Style(recapLoadError, render.SGRDim, m.profile.Enabled)}
 	case !m.recap.valid:
 		return []string{render.Style(loadingLabel, render.SGRBoldYellow, m.profile.Enabled)}
+	case !m.recap.model.Project.HasPlanning:
+		// Outside a GSD project the recap says so deliberately rather than
+		// rendering a zero-phase report that would read as a broken project
+		// (D-07, RECAP-05).
+		return m.recapEmptyState()
 	}
 	return m.recapRootBody()
+}
+
+// recapEmptyState is D-07's outside-a-project frame: the log's empty-state
+// convention — a heading, then the dim body naming what the recap reads and how
+// to get one. The heading is unstyled and the body dim, exactly as the log's
+// empty states are, because this is a state and not an error to alert on.
+func (m *model) recapEmptyState() []string {
+	return []string{
+		recapEmptyHeading,
+		render.Style(recapEmptyBody, render.SGRDim, m.profile.Enabled),
+	}
 }
 
 // recapBreadcrumb is the frame's header band in the recap view: the view's own

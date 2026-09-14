@@ -299,8 +299,11 @@ func TestGoldenZeroMatch(t *testing.T) {
 	if !strings.Contains(footer, "? help") {
 		t.Fatalf("the last row is not the footer: %q", footer)
 	}
-	if !strings.Contains(footer, filterPrefix+"path:internal/log fix") {
-		t.Fatalf("the footer lost the filter marker: %q", footer)
+	// The ladder's widest rung now carries the switch (D-08), so the marker is
+	// re-cut into the 22 cells the counter and that rung leave at 80: the head
+	// of the query survives the same way the live frame's does.
+	if want := truncateCells(filterPrefix+"path:internal/log fix", 22); !strings.Contains(footer, want) {
+		t.Fatalf("the footer lost the filter marker %q: %q", want, footer)
 	}
 	if !strings.Contains(got, zeroMatchHeading) || !strings.Contains(got, zeroMatchHint) {
 		t.Fatalf("the body lost the zero-match copy:\n%s", got)
