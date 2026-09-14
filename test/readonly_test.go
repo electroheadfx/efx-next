@@ -208,6 +208,34 @@ func TestReadOnly(t *testing.T) {
 		base = assertOneShotUntouched(t, repo, base, "log --json")
 	})
 
+	// The recap rounds are the same proof for the subcommand that reads the whole
+	// artifact tree: the fixture's nested .planning/phases/01-fixture/
+	// 01-01-PLAN.md is what makes the digest recursive. stdout is asserted
+	// non-empty first, so the claim is attributed to a run that actually read
+	// something, and the full footprint applies — recap is a one-shot, so
+	// nothing is narrowed the way the follow round's footprint is.
+	t.Run("recap", func(t *testing.T) {
+		stdout, stderr, code := runEf(t, repo, "recap")
+		if code != 0 {
+			t.Fatalf("recap: exit code %d, want 0; stderr: %s", code, stderr)
+		}
+		if len(stdout) == 0 {
+			t.Fatal("recap wrote no stdout; the fixture has a planning tree")
+		}
+		base = assertOneShotUntouched(t, repo, base, "recap")
+	})
+
+	t.Run("recap json", func(t *testing.T) {
+		stdout, stderr, code := runEf(t, repo, "recap", "--json")
+		if code != 0 {
+			t.Fatalf("recap --json: exit code %d, want 0; stderr: %s", code, stderr)
+		}
+		if len(stdout) == 0 {
+			t.Fatal("recap --json wrote no stdout; the fixture has a planning tree")
+		}
+		base = assertOneShotUntouched(t, repo, base, "recap --json")
+	})
+
 	// The follow session asserts only the tool's own footprint: a quiesced
 	// lock-file walk and the reproduced .planning/ digest. The index-mtime and
 	// HEAD assertions are deliberately skipped here, because the session's own
