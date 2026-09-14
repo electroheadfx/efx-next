@@ -37,7 +37,7 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### KPI
 
-- [ ] **KPI-01**: Dashboard shows project progress (phases/plans) derived from artifacts with one documented precedence rule; divergences between sources surface as diagnostics
+- [x] **KPI-01**: Dashboard shows project progress (phases/plans) derived from artifacts with one documented precedence rule; divergences between sources surface as diagnostics
 - [ ] **KPI-02**: Dashboard shows lines of code computed from git-tracked files only (`git ls-files` semantics), excluding vendor/generated/minified, cached by HEAD sha, computed off the UI thread
 - [ ] **KPI-03**: Dashboard counts verification failures, human checkpoints (`autonomous: false`), and blocked UAT items from artifacts, auto-refreshed
 - [ ] **KPI-04**: Dashboard shows git state (conflicts, modified/untracked file counts)
@@ -115,7 +115,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | RECAP-03 | Phase 4 | Pending |
 | RECAP-04 | Phase 3 | Complete |
 | RECAP-05 | Phase 4 | Complete |
-| KPI-01 | Phase 4 | Pending |
+| KPI-01 | Phase 4 | Complete |
 | KPI-02 | Phase 5 | Pending |
 | KPI-03 | Phase 4 | Pending |
 | KPI-04 | Phase 5 | Pending |

@@ -4,11 +4,11 @@ milestone: v2.0.5
 current_phase: 04
 current_phase_name: Recap Dashboard & Derived KPIs
 status: executing
-stopped_at: Completed 04-01-PLAN.md
-last_updated: "2026-09-14T16:09:51.714Z"
+stopped_at: Completed 04-03-PLAN.md
+last_updated: "2026-09-14T16:27:11.271Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 04 execution started
-state_head: 20cd339767f26c0c432de26a0094b0f3b4679c98
+state_head: b8fa1d501fd13d8541da7c1cc4110fdcd52a09cc
 progress:
   total_phases: 5
   completed_phases: 3
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-14)
 ## Current Position
 
 Phase: 04 (Recap Dashboard & Derived KPIs) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Ready to execute
 Last activity: 2026-09-14 — Phase 04 execution started
 
@@ -77,6 +77,7 @@ Progress: [██████░░░░] 60%
 | Phase 03 P04 | 21min | 3 tasks | 17 files |
 | Phase 03 P05 | 11 | 3 tasks | 11 files |
 | Phase 04 P04-01 | 39min | 3 tasks | 16 files |
+| Phase 04 P03 | 14min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -161,6 +162,12 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 04]: 04-01: the view dimension is orthogonal to the mode ladder and the help-close branch stays view-agnostic, which is what closes the overlay back into whichever view opened it
 - [Phase 04]: 04-01: per-view overlays — the recap's ? lists the recap's own keys, the log's search grammar stays the log's alone; the recap's footer drops the log's pan counter (D-04, D-08)
 - [Phase 04]: 04-01: the recap empty state branches on Project.HasPlanning — an existing .planning/ with zero phases renders the ordinary report, not the outside-a-project copy (D-07, RECAP-05)
+- [Phase 04]: 04-03: the divergence rules never read Phase.Status (mergeInventory lets the ROADMAP outrank artifact-derived display fields, RESEARCH Pitfall 5) — the declared side is counts-based: DeclaredComplete == DeclaredPlans
+- [Phase 04]: 04-03: DeclaredPlans <= 0 is the zero-is-absence convention — the ROADMAP declared nothing, so the phase is unclassified: no divergence and no problem, never a divergence against zero
+- [Phase 04]: 04-03: Divergence is one shape for both kinds — the completion claim publishes both sides as X/1 counts, so no second struct and no presenter-side comparison enters the code
+- [Phase 04]: 04-03: parseDeclaredProgress runs exactly once from parseTree — AddProblem does not deduplicate, so a torn-read re-parse would double the declared-progress problem list
+- [Phase 04]: 04-03: the mirror grows by insertion only: the coverage line is third in Position, the blocked-UAT figure is its own line between verification and parse problems (T-04-13 forbids changing any existing line's bytes)
+- [Phase 04]: 04-03: the zero-plan coverage figure is published (100% over 0/0 plans), never divided — presenter and model read one settled value (D-12)
 
 ### Pending Todos
 
@@ -188,6 +195,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T16:09:51.684Z
-Stopped at: Completed 04-01-PLAN.md
+Last session: 2026-09-14T16:27:11.240Z
+Stopped at: Completed 04-03-PLAN.md
 Resume file: None

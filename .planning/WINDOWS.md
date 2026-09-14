@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 25
+open_count: 26
 waived_count: 0
 fixed_count: 1
-total_count: 26
-last_updated: 2026-09-14T16:09:28.698Z
+total_count: 27
+last_updated: 2026-09-14T16:25:43.563Z
 ---
 
 # Broken Windows Ledger
@@ -41,6 +41,7 @@ last_updated: 2026-09-14T16:09:28.698Z
 | 24 | 04 | deviation | internal/tui/keys.go |  | Rule 2/3 (D-08's cost): the log's footer ladder gained a NEW widest rung carrying `tab recap` so every UI-SPEC rung and width renders identically; under footerZones' unchanged precedence the ladder outranks the state, so at 80 cells with a state literal showing the state zone tail-truncates (`HEAD not loaded - r...`, `filter:path:interna...`) while the counter and `? help` survive. Phase-2 expectations (model_test.go, golden_test.go) and two goldens were re-measured, not loosened | open |  | 2026-09-14T16:09:25.664Z |  |
 | 25 | 04 | deviation | internal/tui/model_test.go |  | Rule 3: replacing Run's Profile parameter with tui.Options broke the in-process call sites in model_test.go, a file the plan's files_modified does not name; call sites now pass Options{Profile: ...}, no assertion changed (committed with the feature) | open |  | 2026-09-14T16:09:28.593Z |  |
 | 26 | 04 | deviation | internal/tui/view_test.go |  | Rule 3: Task 3 required extending TestHintLadder by name, and the per-view hintLadder/fullHelp signatures changed its call sites; the extracted assertions pin each ladder's switch entry and its trailing `? help` (file outside the plan's files_modified, committed in 4ffc022) | open |  | 2026-09-14T16:09:28.698Z |  |
+| 27 | 04 | deviation | internal/render/recap_text_test.go |  | Rule 3 (plan-internal contradiction): Task 3's bar 'every existing assertion in recap_text_test.go must pass unmodified' is unsatisfiable for TestRecapTextSectionsAndOrder, whose whole-report byte comparison must admit the two added lines; the expectation was extended by exactly those two lines with every pre-existing line's bytes unchanged, and TestRecapTextGrowsByInsertionOnly proves the frozen pre-task sequence mechanically (T-04-13) | open |  | 2026-09-14T16:25:43.563Z |  |
 
 ````json
 [
@@ -368,6 +369,19 @@ last_updated: 2026-09-14T16:09:28.698Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-14T16:09:28.698Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 27,
+    "kind": "deviation",
+    "phase": "04",
+    "file": "internal/render/recap_text_test.go",
+    "line": null,
+    "description": "Rule 3 (plan-internal contradiction): Task 3's bar 'every existing assertion in recap_text_test.go must pass unmodified' is unsatisfiable for TestRecapTextSectionsAndOrder, whose whole-report byte comparison must admit the two added lines; the expectation was extended by exactly those two lines with every pre-existing line's bytes unchanged, and TestRecapTextGrowsByInsertionOnly proves the frozen pre-task sequence mechanically (T-04-13)",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T16:25:43.563Z",
     "resolved_at": null,
     "milestone": "v2.0.5"
   }
