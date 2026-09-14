@@ -2400,6 +2400,20 @@ func TestRecapLifetime(t *testing.T) {
 		}
 		retired := stub.gen
 
+		// `r` on a running source is the immediate re-parse and nothing more: it
+		// is the same key the log view uses, and here it reaches the source that
+		// already exists rather than building a second one — the debounce is what
+		// is bypassed, never the serialization or the source's identity.
+		if cmd := pressKey(m, keyMsg('r')); cmd != nil {
+			t.Fatal("the retry of a running source returned a command, want none")
+		}
+		if runs, forces, closes := stub.counts(); forces != 1 {
+			t.Fatalf("the retry forced %d parses, want 1 (run %d, closed %d)", forces, runs, closes)
+		}
+		if built != 1 {
+			t.Fatalf("the retry built %d planning sources in all, want the running one reused", built)
+		}
+
 		pressKey(m, tabMsg())
 		if m.view != viewLog {
 			t.Fatalf("Tab left the model on view %v, want the log", m.view)
