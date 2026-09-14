@@ -1,0 +1,168 @@
+package gsd
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// fixtureRoot copies a testdata fixture into a temporary project root's
+// `.planning/` directory and returns the root.
+//
+// The fixtures are stored as the `.planning` tree itself (D-12: artifact files
+// only, no archive), so a test never carries a second `.planning` level and
+// nothing ever writes into `testdata/`.
+func fixtureRoot(t *testing.T, name string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := copyTree(filepath.Join("testdata", name), filepath.Join(root, ".planning")); err != nil {
+		t.Fatalf("copy fixture %q: %v", name, err)
+	}
+	return root
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+}
+
+// TestParseCurrentFixture is the tracer's end-to-end assertion: a real-shaped
+// `.planning` tree parses into a model with phases, the flat layout label and a
+// present (never nil) problem list.
+func TestParseCurrentFixture(t *testing.T) {
+	root := fixtureRoot(t, "current")
+
+	m, err := Parse(root)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if !m.Project.HasPlanning {
+		t.Error("HasPlanning = false, want true")
+	}
+	if len(m.Phases) < 1 {
+		t.Fatalf("len(Phases) = %d, want at least 1", len(m.Phases))
+	}
+	if m.Project.Layout != LayoutFlat {
+		t.Errorf("Project.Layout = %q, want %q", m.Project.Layout, LayoutFlat)
+	}
+	if m.Roadmap.Layout != LayoutFlat {
+		t.Errorf("Roadmap.Layout = %q, want %q", m.Roadmap.Layout, LayoutFlat)
+	}
+	if m.Problems == nil {
+		t.Error("Problems is nil, want an empty slice")
+	}
+	if m.Totals.Phases != len(m.Phases) {
+		t.Errorf("Totals.Phases = %d, want %d", m.Totals.Phases, len(m.Phases))
+	}
+
+	// The directory-sourced phase carries its identity, and the ROADMAP-sourced
+	// claim is kept beside the artifact-derived counts rather than replacing
+	// them.
+	first := m.Phases[0]
+	if first.ID != "1" || first.Num != "01" || first.Slug != "headless-foundation" {
+		t.Errorf("phase 1 identity = (%q, %q, %q), want (1, 01, headless-foundation)",
+			first.ID, first.Num, first.Slug)
+	}
+	if first.Dir != "01-headless-foundation" {
+		t.Errorf("phase 1 Dir = %q, want %q", first.Dir, "01-headless-foundation")
+	}
+	if first.PlanCount != 1 || first.SummaryCount != 1 {
+		t.Errorf("phase 1 counts = %d plans / %d summaries, want 1/1", first.PlanCount, first.SummaryCount)
+	}
+	if first.DeclaredComplete != 1 || first.DeclaredPlans != 1 {
+		t.Errorf("phase 1 declared = %d/%d, want 1/1", first.DeclaredComplete, first.DeclaredPlans)
+	}
+	if first.Name != "Headless Foundation" {
+		t.Errorf("phase 1 Name = %q, want %q", first.Name, "Headless Foundation")
+	}
+}
+
+// TestParseEmptyPlanning is the D-05 empty-project case: no `.planning/` at all
+// is a zero model and a nil error, never a failure.
+func TestParseEmptyPlanning(t *testing.T) {
+	root := t.TempDir()
+
+	m, err := Parse(root)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if m.Project.HasPlanning {
+		t.Error("HasPlanning = true, want false")
+	}
+	if len(m.Phases) != 0 {
+		t.Errorf("len(Phases) = %d, want 0", len(m.Phases))
+	}
+	if len(m.Problems) != 0 {
+		t.Errorf("Problems = %v, want empty", m.Problems)
+	}
+	if m.Phases == nil || m.Problems == nil {
+		t.Error("Phases and Problems must be non-nil so they marshal as []")
+	}
+}
+
+// TestTornTreeIsPublishedWithAProblem is the recap's divergence from the log's
+// contract: a tree that never settles is published with a `torn` problem at
+// high severity and a nil error, never a typed failure.
+func TestTornTreeIsPublishedWithAProblem(t *testing.T) {
+	root := fixtureRoot(t, "current")
+
+	original := fingerprintFn
+	t.Cleanup(func() { fingerprintFn = original })
+	calls := 0
+	fingerprintFn = func(string) (string, error) {
+		calls++
+		return fmt.Sprintf("never-settles-%d", calls), nil
+	}
+
+	m, err := Parse(root)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if !m.Project.Torn {
+		t.Error("Project.Torn = false, want true")
+	}
+	if len(m.Phases) == 0 {
+		t.Error("the torn model must still carry the parsed phases")
+	}
+
+	found := false
+	for _, p := range m.Problems {
+		if p.Kind != KindTorn {
+			continue
+		}
+		found = true
+		if p.Severity != SeverityHigh {
+			t.Errorf("torn severity = %q, want %q", p.Severity, SeverityHigh)
+		}
+		if p.File != relPlanning {
+			t.Errorf("torn File = %q, want %q", p.File, relPlanning)
+		}
+		if p.Message == "" {
+			t.Error("torn Message is empty")
+		}
+	}
+	if !found {
+		t.Errorf("no %q problem in %v", KindTorn, m.Problems)
+	}
+	if m.Totals.Problems != len(m.Problems) {
+		t.Errorf("Totals.Problems = %d, want %d", m.Totals.Problems, len(m.Problems))
+	}
+}

@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/git"
+	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 	"github.com/lmarques/efx-next/internal/tui"
@@ -47,6 +49,8 @@ func run(args []string) int {
 	switch args[0] {
 	case "log":
 		return runLog(args[1:])
+	case "recap":
+		return runRecap(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "efx-next: unknown command %q\n", args[0])
 		return exitFailure
@@ -218,6 +222,105 @@ func runLog(args []string) int {
 		return exitFailure
 	}
 	return exitOK
+}
+
+// runRecap is the headless recap entry point (RECAP-01). It mirrors runLog's
+// order exactly — flags, then validation, then one colour probe, then
+// discovery, then work — so the two subcommands cannot disagree about what a
+// rejected invocation looks like.
+func runRecap(args []string) int {
+	fs := flag.NewFlagSet("recap", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	asJSON := fs.Bool("json", false, "print one JSON envelope instead of the text listing")
+	colorMode := fs.String("color", "auto", "colour output: auto, always or never")
+	if err := fs.Parse(args); err != nil {
+		// The flag package already names the offending flag on stderr; the
+		// contract only fixes the exit code.
+		return exitFailure
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "efx-next: unknown command %q\n", fs.Arg(0))
+		return exitFailure
+	}
+
+	// Resolved exactly once per invocation; no presenter inspects the
+	// environment or the stream itself.
+	profile := render.ProfileFrom(*colorMode, os.Stdout)
+
+	ctx := context.Background()
+
+	gitDir, err := git.Discover(ctx)
+	if err != nil {
+		if errors.Is(err, git.ErrNotARepo) {
+			fmt.Fprintln(os.Stderr, "efx-next: not a git repository")
+			return exitFailure
+		}
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+
+	// D-10: the project root is the discovered git directory's parent, never
+	// os.Getwd. Running from a subdirectory therefore reads the same tree as
+	// running from the root.
+	root := filepath.Dir(gitDir)
+	m, err := gsd.Parse(root)
+	if err != nil {
+		// Only the two typed input failures reach here — an unreadable
+		// `.planning/` root, or a scan that cannot run at all. Artifact damage
+		// is published as data in the model's problems array (D-05).
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+
+	if *asJSON {
+		if err := render.WriteRecapEnvelope(os.Stdout, m); err != nil {
+			fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+			return exitFailure
+		}
+		return exitOK
+	}
+
+	if err := writeRecapList(os.Stdout, m, profile); err != nil {
+		fmt.Fprintf(os.Stderr, "efx-next: %v\n", err)
+		return exitFailure
+	}
+	return exitOK
+}
+
+// writeRecapList is this plan's text mode: a header naming the tool, then one
+// line per phase carrying the phase's token as the model spells it, its name
+// and its plan count.
+//
+// It is deliberately not the designed report: 03-05 replaces this function with
+// the sectioned mirror (render.WriteRecapText) and deletes it. It exists so the
+// subcommand is honest in both modes from the tracer commit on, rather than
+// printing nothing when --json is absent.
+func writeRecapList(w io.Writer, m gsd.Model, p render.Profile) error {
+	header := "efx-next recap"
+	if m.Project.Milestone != "" {
+		header += " · milestone " + m.Project.Milestone
+	}
+	if _, err := fmt.Fprintln(w, render.Style(header, render.SGRBoldYellow, p.Enabled)); err != nil {
+		return err
+	}
+	if len(m.Phases) == 0 {
+		_, err := fmt.Fprintln(w, "  no phases")
+		return err
+	}
+	for _, ph := range m.Phases {
+		name := ph.Name
+		if name == "" {
+			name = "(unnamed)"
+		}
+		count := "0 plans"
+		if ph.PlanCount > 0 {
+			count = fmt.Sprintf("%d/%d plans", ph.SummaryCount, ph.PlanCount)
+		}
+		if _, err := fmt.Fprintf(w, "  %s %s - %s\n", ph.Num, name, count); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // runFollow wires D-11's three --follow surfaces and D-12's watcher-death
