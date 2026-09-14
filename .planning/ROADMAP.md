@@ -131,7 +131,7 @@ Plans:
   3. Decimal phases (`02.1`) order between 2 and 3, both plan filename conventions parse, and both `must_haves` shapes decode without failing the plan.
   4. Running the parser against real artifact trees (this repository and the efx-mux predecessor) yields the full phase/plan inventory for each.
 
-**Plans**: 4/5 plans executed
+**Plans**: 5/5 plans executed
 Plans:
 
 **Wave 1**
@@ -152,7 +152,7 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 03-05-PLAN.md — The sectioned text mirror with the derived position, the CLI-contract and read-only rounds for the new subcommand, the offline dependency-graph check, and the two real-tree inventory runs (this repository and the efx-mux predecessor)
+- [x] 03-05-PLAN.md — The sectioned text mirror with the derived position, the CLI-contract and read-only rounds for the new subcommand, the offline dependency-graph check, and the two real-tree inventory runs (this repository and the efx-mux predecessor)
 
 ### Phase 4: Recap Dashboard & Derived KPIs
 
@@ -197,6 +197,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Headless Foundation | 5/5 | Complete    | 2026-09-13 |
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
-| 3. GSD Parser (Headless) | 4/5 | In Progress|  |
+| 3. GSD Parser (Headless) | 5/5 | In Progress|  |
 | 4. Recap Dashboard & Derived KPIs | 0/TBD | Not started | - |
 | 5. Measured KPIs & Hardening | 0/TBD | Not started | - |

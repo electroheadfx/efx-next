@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v2.0.5
 current_phase: 03
 current_phase_name: GSD Parser (Headless)
-status: executing
-stopped_at: Completed 03-04-PLAN.md
-last_updated: "2026-09-14T11:30:46.023Z"
+status: verifying
+stopped_at: Completed 03-05-PLAN.md
+last_updated: "2026-09-14T11:47:53.087Z"
 last_activity: 2026-09-14
 last_activity_desc: Phase 03 execution started
-state_head: 6fda422a26e45e78536d08c25840bb190deef100
+state_head: 5865dab5c9070109df8c32db8ea2d2aed06c8033
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 16
-  completed_plans: 15
+  completed_plans: 16
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-14)
 
 Phase: 03 (GSD Parser (Headless)) — EXECUTING
 Plan: 5 of 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-14 — Phase 03 execution started
 
 Progress: [░░░░░░░░░░░░░░░░░░░░] 11/11 plans
@@ -74,6 +74,7 @@ Progress: [░░░░░░░░░░░░░░░░░░░░] 11/11 p
 | Phase 03 P02 | 18min | 3 tasks | 25 files |
 | Phase 03 P03 | 19min | 3 tasks | 24 files |
 | Phase 03 P04 | 21min | 3 tasks | 17 files |
+| Phase 03 P05 | 11 | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -147,6 +148,12 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 03]: Phase-directory lookup was already canonical-key over the harvested listing; the rule is pinned by TestPhaseLookupNeverBuildsAPathFromRoadmapText rather than changed, and the walk stays on os.ReadDir with the refusal on the entry's own type.
 - [Phase 03]: os.Stat is kept for the .planning/ root itself: a linked planning directory is read deliberately, because D-05 forbids turning a readable project into an error.
 - [Phase 03]: Hostile planning payloads drop '*' and '|' (stripEmphasis and table-cell splitting would make the carriers unreachable) and the PLAN copy rides the never-decoded body title because yaml.v3 rejects raw control bytes in any scalar.
+- [Phase 03]: Derived position computed once in parseTree after sortPhases; Project.Current/LastComplete alias the inventory slice so the glyph rule compares by pointer identity; State.CurrentPhase deliberately not an input (this added model.go and gsd.go beyond the plan file set).
+- [Phase 03]: recap --color=bogus cannot be a rejected invocation: ProfileFrom treats an unrecognised value as auto (published Phase-1 contract), so the contract subtest proves three invocations the flag set itself rejects, each spawning no git (shim sentinel).
+- [Phase 03]: The live tree publishes one recorded malformed-frontmatter@high (.planning/phases/02-live-log-view/02-06-SUMMARY.md, WINDOWS id 17); the unconditional live-tree test asserts that entry verbatim plus a tolerated torn problem, and the phase-2 artifact stays unfixed.
+- [Phase 03]: Measured import closure is 176 packages (the plan action text said 174); its only net-prefixed members are net/netip and net/url, and crypto/tls is absent.
+- [Phase 03]: The predecessor tree publishes 24 problems (22 high malformed-frontmatter from its own @-leading YAML list items, 0 medium, the 2 predicted low vocabulary drifts) rather than the 0 high the wave gate predicted; recorded as the real measurement, exit stays 0.
+- [Phase 03]: The 03-CONTEXT mockup governs line shapes; this repository flat tree does carry a milestone (STATE.md milestone: v2.0.5), so it exercises the separator header form and the no-separator branch is pinned at renderer level.
 
 ### Pending Todos
 
@@ -175,6 +182,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T11:30:45.997Z
-Stopped at: Completed 03-04-PLAN.md
+Last session: 2026-09-14T11:47:53.062Z
+Stopped at: Completed 03-05-PLAN.md
 Resume file: None

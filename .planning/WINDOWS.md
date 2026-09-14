@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 17
+open_count: 21
 waived_count: 0
-fixed_count: 0
-total_count: 17
-last_updated: 2026-09-14T11:28:26.584Z
+fixed_count: 1
+total_count: 22
+last_updated: 2026-09-14T11:48:22.530Z
 ---
 
 # Broken Windows Ledger
@@ -26,12 +26,17 @@ last_updated: 2026-09-14T11:28:26.584Z
 | 9 | 02 | deviation | internal/tui/live_test.go |  | Rule 3: Task 2 also touched live_test.go (fakeFollower gains SetQuery/lastQuery and the 'hold' gate on ForceRefresh) outside the plan's files_modified list; the package's test build does not compile otherwise | open |  | 2026-09-13T18:56:59.452Z |  |
 | 10 | 02 | deviation | internal/tui/live.go |  | Deferred: the +N new counter is not wrapped in the UI-SPEC accent (SGRBoldYellow reserved for the loud states, counter named among them); 02-06 styled the three literals it introduced but not 02-05's counter (scope boundary) — see deferred-items.md 'From plan 02-06' | open |  | 2026-09-13T18:56:59.571Z |  |
 | 11 | 02 | deviation | internal/tui/filter_test.go |  | Rule 2: added TestPromptLiteralTraversal after the task commits — the threat register's T-02-28 mitigation names this plan asserting the prompt path's literal behaviour ("." reaching a traversal under --fixed-strings); the earlier commits asserted only the grammar side | open |  | 2026-09-13T18:59:10.629Z |  |
-| 12 | 03 | stub | cmd/efx-next/main.go |  | writeRecapList prints a one-line-per-phase placeholder instead of the designed text mirror; 03-05 replaces it with render.WriteRecapText | open |  | 2026-09-14T10:18:37.605Z |  |
+| 12 | 03 | stub | cmd/efx-next/main.go |  | writeRecapList prints a one-line-per-phase placeholder instead of the designed text mirror; 03-05 replaces it with render.WriteRecapText | fixed |  | 2026-09-14T10:18:37.605Z | 2026-09-14T11:48:07.940Z |
 | 13 | 03 | deviation | internal/gsd/gsd.go |  | Rule 3: Task 3 also touched internal/gsd/gsd.go (readRoadmap owns the root+milestone ROADMAP merge) outside its declared file list; the merge has no other call site | open |  | 2026-09-14T10:18:41.592Z |  |
 | 14 | 03 | deviation | internal/gsd/state.go |  | Rule 3: Task 1 also touched gsd.go/phase.go/state.go outside its declared file list — the corpus's malformed ROADMAP and STATE classes had no producer until classifyFrontmatterRegion was added and readRoadmap/readState called it | open |  | 2026-09-14T11:28:26.274Z |  |
 | 15 | 03 | deviation | internal/gsd/frontmatter.go |  | Rule 3: Task 2 also touched phase.go/scan.go/uat.go/verify.go outside its declared file list — the truncation-state contract had to be threaded through every reader of the shared bounded frontmatter read | open |  | 2026-09-14T11:28:26.376Z |  |
 | 16 | 03 | deviation | internal/gsd/verify.go |  | Rule 3: Task 3 also touched phase.go/uat.go/problems.go/uat_test.go outside its declared file list — the two-value findVerificationFile/findUAT signatures required call-site updates and every refusal had to be reported; problems.go gained File sanitization (ROBUST-03) | open |  | 2026-09-14T11:28:26.483Z |  |
 | 17 | 03 | deviation | .planning/phases/02-live-log-view/02-06-SUMMARY.md |  | Live-tree verification: recap --json on this repository reports one pre-existing high malformed-frontmatter problem (plain scalar starting with a backtick), present already at the plan base ebd4efb; deliberately not fixed (out of scope, and a rewrite would perturb phase 2's coverage fingerprint) | open |  | 2026-09-14T11:28:26.584Z |  |
+| 18 | 03 | deviation | internal/gsd/model.go |  | Rule 2: Task 1 also touched model.go and gsd.go outside its declared file list — Project.Current/LastComplete must live on the model and be computed once in parseTree after sortPhases, or the mirror (and Phase 4) would re-derive the position the plan prohibition forbids re-deriving | open |  | 2026-09-14T11:48:17.462Z |  |
+| 19 | 03 | deviation | test/cli_contract_test.go |  | Rule 2: the --color=bogus rejection proof replaced with three invocations the flag set itself rejects (missing value, an unsupported flag, a trailing argument), because ProfileFrom published contract (internal/render/color.go) treats an unrecognised --color value as auto | open |  | 2026-09-14T11:48:17.584Z |  |
+| 20 | 03 | deviation | test/live_tree_test.go |  | Rule 2: the unconditional live-tree half asserts the recorded malformed-frontmatter entry (WINDOWS id 17, 02-06-SUMMARY.md) verbatim plus a tolerated torn problem, rather than the empty problems array the plan action text names; the phase-2 artifact deliberately not fixed | open |  | 2026-09-14T11:48:17.698Z |  |
+| 21 | 03 | deviation | test/network_test.go |  | Rule 2: measured import closure is 176 packages, not the 174 the plan action text recorded; the test comment carries the real measurement and its only net-prefixed members remain net/netip and net/url | open |  | 2026-09-14T11:48:19.936Z |  |
+| 22 | 03 | deviation | .planning/phases/03-gsd-parser-headless/03-05-PLAN.md |  | Rule 2 (measurement correction): the wave gate predicted the predecessor tree at high and medium 0 with only low vocabulary drift; the real run publishes 24 problems (22 high malformed-frontmatter from its own @-leading YAML list items, 0 medium, the 2 predicted low drifts) — recorded as the real measurement, exit stays 0 | open |  | 2026-09-14T11:48:22.530Z |  |
 
 ````json
 [
@@ -174,10 +179,10 @@ last_updated: 2026-09-14T11:28:26.584Z
     "file": "cmd/efx-next/main.go",
     "line": null,
     "description": "writeRecapList prints a one-line-per-phase placeholder instead of the designed text mirror; 03-05 replaces it with render.WriteRecapText",
-    "status": "open",
+    "status": "fixed",
     "reason": "",
     "recorded_at": "2026-09-14T10:18:37.605Z",
-    "resolved_at": null,
+    "resolved_at": "2026-09-14T11:48:07.940Z",
     "milestone": "v2.0.5"
   },
   {
@@ -242,6 +247,71 @@ last_updated: 2026-09-14T11:28:26.584Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-09-14T11:28:26.584Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 18,
+    "kind": "deviation",
+    "phase": "03",
+    "file": "internal/gsd/model.go",
+    "line": null,
+    "description": "Rule 2: Task 1 also touched model.go and gsd.go outside its declared file list — Project.Current/LastComplete must live on the model and be computed once in parseTree after sortPhases, or the mirror (and Phase 4) would re-derive the position the plan prohibition forbids re-deriving",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:48:17.462Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 19,
+    "kind": "deviation",
+    "phase": "03",
+    "file": "test/cli_contract_test.go",
+    "line": null,
+    "description": "Rule 2: the --color=bogus rejection proof replaced with three invocations the flag set itself rejects (missing value, an unsupported flag, a trailing argument), because ProfileFrom published contract (internal/render/color.go) treats an unrecognised --color value as auto",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:48:17.584Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 20,
+    "kind": "deviation",
+    "phase": "03",
+    "file": "test/live_tree_test.go",
+    "line": null,
+    "description": "Rule 2: the unconditional live-tree half asserts the recorded malformed-frontmatter entry (WINDOWS id 17, 02-06-SUMMARY.md) verbatim plus a tolerated torn problem, rather than the empty problems array the plan action text names; the phase-2 artifact deliberately not fixed",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:48:17.698Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 21,
+    "kind": "deviation",
+    "phase": "03",
+    "file": "test/network_test.go",
+    "line": null,
+    "description": "Rule 2: measured import closure is 176 packages, not the 174 the plan action text recorded; the test comment carries the real measurement and its only net-prefixed members remain net/netip and net/url",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:48:19.936Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 22,
+    "kind": "deviation",
+    "phase": "03",
+    "file": ".planning/phases/03-gsd-parser-headless/03-05-PLAN.md",
+    "line": null,
+    "description": "Rule 2 (measurement correction): the wave gate predicted the predecessor tree at high and medium 0 with only low vocabulary drift; the real run publishes 24 problems (22 high malformed-frontmatter from its own @-leading YAML list items, 0 medium, the 2 predicted low drifts) — recorded as the real measurement, exit stays 0",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-14T11:48:22.530Z",
     "resolved_at": null,
     "milestone": "v2.0.5"
   }
