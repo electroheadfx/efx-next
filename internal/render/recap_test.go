@@ -521,6 +521,91 @@ func TestRecapEnvelopeProjectsUAT(t *testing.T) {
 	}
 }
 
+// TestRecapEnvelopeProjectsFlags pins the D-13 roll-up at the wire: every phase
+// carries the four counters as plain integers, a phase that counted nothing
+// still publishes the four zeroes rather than `null` or a missing key, and the
+// project's totals carry the same four numbers beside the three severity
+// counters, which always add up to `problems`.
+func TestRecapEnvelopeProjectsFlags(t *testing.T) {
+	model := gsd.Model{
+		Phases: []gsd.Phase{
+			{
+				ID:    "3",
+				Flags: gsd.Flags{HumanCheckpoints: 1, VerificationFailures: 1, BlockedUAT: 2, UnknownValues: 3},
+			},
+			// Nothing counted: the four zeroes are an answer, not an absence.
+			{ID: "4"},
+		},
+		Totals: gsd.Totals{
+			Phases: 2, Plans: 4, Summaries: 3, Problems: 5,
+			ProblemsLow: 3, ProblemsMedium: 0, ProblemsHigh: 2,
+			Flags: gsd.Flags{HumanCheckpoints: 1, VerificationFailures: 1, BlockedUAT: 2, UnknownValues: 3},
+		},
+		Problems: make([]gsd.Problem, 5),
+	}
+
+	var buf bytes.Buffer
+	if err := WriteRecapEnvelope(&buf, model); err != nil {
+		t.Fatalf("WriteRecapEnvelope: %v", err)
+	}
+	assertNoControlByteExceptNewline(t, "recap envelope", buf.String())
+
+	var got map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	phases := jsonArrayAt(t, got["phases"], "phases")
+	if len(phases) != 2 {
+		t.Fatalf("len(phases) = %d, want 2", len(phases))
+	}
+
+	first := jsonObjectAt(t, phases[0], "phases[0]")
+	if !jsonKeySetIs(first,
+		"id", "num", "slug", "name", "dir", "milestone", "status", "goal", "mode",
+		"plans", "planCount", "summaryCount", "declaredPlans", "declaredComplete",
+		"requirements", "successCriteria", "verification", "uat", "flags") {
+		t.Errorf("phase keys = [%s], want the inventory keys plus flags", keyNames(first))
+	}
+	flags := jsonObjectAt(t, first["flags"], "phases[0].flags")
+	if !jsonKeySetIs(flags, "humanCheckpoints", "verificationFailures", "blockedUat", "unknownValues") {
+		t.Errorf("flags keys = [%s], want the four D-13 counters", keyNames(flags))
+	}
+	if flags["humanCheckpoints"] != 1.0 || flags["verificationFailures"] != 1.0 ||
+		flags["blockedUat"] != 2.0 || flags["unknownValues"] != 3.0 {
+		t.Errorf("phases[0].flags = %v, want the model's four counters verbatim", flags)
+	}
+
+	second := jsonObjectAt(t, phases[1], "phases[1]")
+	empty := jsonObjectAt(t, second["flags"], "phases[1].flags")
+	for _, key := range []string{"humanCheckpoints", "verificationFailures", "blockedUat", "unknownValues"} {
+		if v, ok := empty[key]; !ok || v != 0.0 {
+			t.Errorf("phases[1].flags[%s] = %#v, want a present zero rather than an omission", key, v)
+		}
+	}
+
+	totals := jsonObjectAt(t, got["totals"], "totals")
+	if !jsonKeySetIs(totals,
+		"phases", "plans", "summaries", "problems",
+		"problemsLow", "problemsMedium", "problemsHigh", "flags") {
+		t.Errorf("totals keys = [%s], want the counts, the three severities and flags", keyNames(totals))
+	}
+	totalFlags := jsonObjectAt(t, totals["flags"], "totals.flags")
+	if !jsonKeySetIs(totalFlags, "humanCheckpoints", "verificationFailures", "blockedUat", "unknownValues") {
+		t.Errorf("totals.flags keys = [%s], want the four D-13 counters", keyNames(totalFlags))
+	}
+	if totalFlags["humanCheckpoints"] != 1.0 || totalFlags["verificationFailures"] != 1.0 ||
+		totalFlags["blockedUat"] != 2.0 || totalFlags["unknownValues"] != 3.0 {
+		t.Errorf("totals.flags = %v, want the model's counters verbatim", totalFlags)
+	}
+	if totals["problemsLow"] != 3.0 || totals["problemsMedium"] != 0.0 || totals["problemsHigh"] != 2.0 {
+		t.Errorf("totals severities = %v/%v/%v, want 3/0/2",
+			totals["problemsLow"], totals["problemsMedium"], totals["problemsHigh"])
+	}
+	if totals["problems"] != float64(len(jsonArrayAt(t, got["problems"], "problems"))) {
+		t.Errorf("totals.problems = %v, want the problem list's length", totals["problems"])
+	}
+}
+
 // jsonObjectAt decodes one JSON object node, failing with its path rather than
 // panicking.
 func jsonObjectAt(t *testing.T, v any, what string) map[string]any {

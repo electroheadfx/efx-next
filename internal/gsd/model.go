@@ -92,6 +92,11 @@ type Phase struct {
 	// UAT is the phase's decoded UAT artifact, nil when the directory holds
 	// none — the normal pre-testing state, which is never a problem entry.
 	UAT *UAT
+	// Flags is the phase's D-13 roll-up, derived once from the fields above and
+	// the problems this phase's decode produced (phaseFlags). It is stored, not
+	// recomputed by a presenter, so the number a KPI renders is the number the
+	// model counted.
+	Flags Flags
 }
 
 // UAT is one decoded UAT artifact: the frontmatter's own status and the
@@ -348,6 +353,16 @@ type Totals struct {
 	Plans     int
 	Summaries int
 	Problems  int
+	// ProblemsLow, ProblemsMedium and ProblemsHigh are the same problem list
+	// counted by severity, so the D-06 ladder is readable at the top of the
+	// envelope rather than only by reducing the list. They always add up to
+	// Problems.
+	ProblemsLow    int
+	ProblemsMedium int
+	ProblemsHigh   int
+	// Flags is the project-wide D-13 roll-up: the field-wise sum of the phases'
+	// own Flags (projectFlags), never a second derivation over the artifacts.
+	Flags Flags
 }
 
 // RecomputeTotals derives the roll-up from the inventory and the problem list
@@ -358,6 +373,8 @@ func (m *Model) RecomputeTotals() {
 		Phases:   len(m.Phases),
 		Problems: len(m.Problems),
 	}
+	t.ProblemsLow, t.ProblemsMedium, t.ProblemsHigh = severityCounts(m.Problems)
+	t.Flags = projectFlags(m.Phases)
 	for _, p := range m.Phases {
 		t.Plans += p.PlanCount
 		t.Summaries += p.SummaryCount

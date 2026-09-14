@@ -456,7 +456,9 @@ func TestMustHavesBothShapes(t *testing.T) {
 // TestSummaryFrontmatterDecode pins the V9 decode: the full shape populates
 // every field with the three actuals counters kept as raw scalars, a minimal
 // summary yields the zero values with no problem, an unknown key is ignored
-// silently, and StatusClass stays empty because classification is 03-03's.
+// silently, and StatusClass is filled by the one vocabulary classifier —
+// `complete` is a member of the known set, so the class is `known` and the
+// status costs no problem.
 func TestSummaryFrontmatterDecode(t *testing.T) {
 	t.Run("the full V9 shape", func(t *testing.T) {
 		summary, problems := decodeSummaryFront(t, `status: complete
@@ -492,8 +494,9 @@ future_key: ignored
 		if summary.Status != "complete" {
 			t.Errorf("Status = %q, want %q", summary.Status, "complete")
 		}
-		if summary.StatusClass != "" {
-			t.Errorf("StatusClass = %q, want empty: classification is 03-03's", summary.StatusClass)
+		if summary.StatusClass != classKnown {
+			t.Errorf("StatusClass = %q, want %q: `complete` is a member of every known set it could belong to",
+				summary.StatusClass, classKnown)
 		}
 		if summary.Unread {
 			t.Error("Unread = true, want false")
@@ -686,6 +689,44 @@ coverage:
 		if strings.ContainsRune(s, '\x1b') {
 			t.Errorf("summary string %q carries an ESC byte", s)
 		}
+	}
+}
+
+// TestDerivePhaseStatusVerificationRung pins the rung the verification status
+// adds above completion, and the two things it must never absorb: the older
+// `verified` spelling is drift the classifier flags, not a pass, and
+// `gaps_found` leaves the phase `complete` because completion and verification
+// are two facts — the failure is counted in Flags, never spelled into the
+// status.
+//
+// It calls the derivation directly because the merged inventory publishes the
+// ROADMAP bullet's declared status for a phase both sources name; this pins the
+// artifact-derived rule itself.
+func TestDerivePhaseStatusVerificationRung(t *testing.T) {
+	completePlan := Plan{Status: planStatusComplete}
+	plannedPlan := Plan{Status: planStatusPlanned}
+
+	cases := []struct {
+		name               string
+		plans              []Plan
+		verificationStatus string
+		want               string
+	}{
+		{"complete plans, verification passed", []Plan{completePlan, completePlan}, "passed", phaseStatusVerified},
+		{"PASSED is the same value", []Plan{completePlan}, "PASSED", phaseStatusVerified},
+		{"complete plans, gaps found", []Plan{completePlan}, "gaps_found", phaseStatusComplete},
+		{"complete plans, an older vintage's spelling", []Plan{completePlan}, "verified", phaseStatusComplete},
+		{"complete plans, no verification", []Plan{completePlan}, "", phaseStatusComplete},
+		{"one plan outstanding never verifies", []Plan{completePlan, plannedPlan}, "passed", phaseStatusInProgress},
+		{"no plans is empty, never verified", nil, "passed", phaseStatusEmpty},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := derivePhaseStatus(tc.plans, tc.verificationStatus); got != tc.want {
+				t.Errorf("derivePhaseStatus(%d plans, %q) = %q, want %q",
+					len(tc.plans), tc.verificationStatus, got, tc.want)
+			}
+		})
 	}
 }
 

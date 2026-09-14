@@ -136,6 +136,9 @@ func decodeVerification(path string) (Verification, []Problem) {
 			status = scalarString(fields["status"])
 		}
 		verification.Status = log.Sanitize(status)
+		class, classProblems := classifyValue(path, "status", verification.Status, knownVerificationStatus)
+		verification.StatusClass = class
+		problems = append(problems, classProblems...)
 		score, ok := rawScalar(raw, "score")
 		if !ok {
 			score = scalarString(fields["score"])
@@ -161,6 +164,14 @@ func decodeVerification(path string) (Verification, []Problem) {
 	// The two inputs are independent artifacts of the same report: the list and
 	// the table are each read whole, and the longer one wins the published list.
 	verification.Truths = mergeTruths(decodeTruthList(lines), decodeTruthTable(lines))
+	// Every verdict is classified here, once, over the merged list: the two
+	// sources have been folded into the published one by this point, so a truth
+	// cannot be classified twice or missed because its source was the list.
+	for i := range verification.Truths {
+		class, classProblems := classifyVerdict(path, verification.Truths[i].Verdict)
+		verification.Truths[i].VerdictClass = class
+		problems = append(problems, classProblems...)
+	}
 	return verification, problems
 }
 

@@ -165,6 +165,9 @@ func decodeUAT(path string) (UAT, []Problem) {
 			status = scalarString(fields["status"])
 		}
 		uat.Status = log.Sanitize(status)
+		class, classProblems := classifyValue(path, "status", uat.Status, knownUATStatus)
+		uat.StatusClass = class
+		problems = append(problems, classProblems...)
 	}
 
 	data, rerr := readArtifact(path)
@@ -185,6 +188,14 @@ func decodeUAT(path string) (UAT, []Problem) {
 	uat.Items = decodeUATBlocks(lines)
 	if len(uat.Items) == 0 {
 		uat.Items = decodeUATTable(lines)
+	}
+	// Each item's result is classified over the head the cell normalises to, so
+	// a bracket-annotated or `⚠`-prefixed form resolves to the same class as
+	// its bare spelling while the raw cell stays published in full.
+	for i := range uat.Items {
+		class, classProblems := classifyResult(path, uat.Items[i].Result)
+		uat.Items[i].ResultClass = class
+		problems = append(problems, classProblems...)
 	}
 	return uat, problems
 }

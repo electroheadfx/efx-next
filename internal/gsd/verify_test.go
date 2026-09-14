@@ -26,58 +26,69 @@ func verificationDoc(extra, body string) string {
 // and the additive score derivation: the published score text is never
 // re-serialised, an N/M kernel yields the integer pair beside it, and a
 // free-text score yields neither integers nor a problem — the survey found
-// score is free text by nature (RESEARCH V2).
+// score is free text by nature (RESEARCH V2). The status is classified beside
+// its raw value: a member of the known set is `known` and costs nothing, and
+// the older vintages' `verified` is `unknown` with exactly one low-severity
+// problem.
 func TestVerificationFrontmatterDecode(t *testing.T) {
 	cases := []struct {
-		name     string
-		fm       string
-		status   string
-		score    string
-		wantNum  *int
-		wantDen  *int
-		problems int
+		name      string
+		fm        string
+		status    string
+		statusCls string
+		score     string
+		wantNum   *int
+		wantDen   *int
+		problems  int
 	}{
 		{
-			name:    "the dominant kernel",
-			fm:      "status: passed\nscore: 12/12 must-haves verified\n",
-			status:  "passed",
-			score:   "12/12 must-haves verified",
-			wantNum: intPtr(12),
-			wantDen: intPtr(12),
+			name:      "the dominant kernel",
+			fm:        "status: passed\nscore: 12/12 must-haves verified\n",
+			status:    "passed",
+			statusCls: classKnown,
+			score:     "12/12 must-haves verified",
+			wantNum:   intPtr(12),
+			wantDen:   intPtr(12),
 		},
 		{
-			name:    "a bare fraction",
-			fm:      "status: passed\nscore: 20/20\n",
-			status:  "passed",
-			score:   "20/20",
-			wantNum: intPtr(20),
-			wantDen: intPtr(20),
+			name:      "a bare fraction",
+			fm:        "status: passed\nscore: 20/20\n",
+			status:    "passed",
+			statusCls: classKnown,
+			score:     "20/20",
+			wantNum:   intPtr(20),
+			wantDen:   intPtr(20),
 		},
 		{
-			name:    "an unknown status is kept raw",
-			fm:      "status: verified\nscore: 5/5\n",
-			status:  "verified",
-			score:   "5/5",
-			wantNum: intPtr(5),
-			wantDen: intPtr(5),
+			name:      "an older vintage's status is kept raw and flagged",
+			fm:        "status: verified\nscore: 5/5\n",
+			status:    "verified",
+			statusCls: classUnknown,
+			score:     "5/5",
+			wantNum:   intPtr(5),
+			wantDen:   intPtr(5),
+			problems:  1,
 		},
 		{
-			name:   "a prose score whose fraction does not lead",
-			fm:     "status: passed\nscore: administrative closure; 8/8 child evidence phases reviewed\n",
-			status: "passed",
-			score:  "administrative closure; 8/8 child evidence phases reviewed",
+			name:      "a prose score whose fraction does not lead",
+			fm:        "status: passed\nscore: administrative closure; 8/8 child evidence phases reviewed\n",
+			status:    "passed",
+			statusCls: classKnown,
+			score:     "administrative closure; 8/8 child evidence phases reviewed",
 		},
 		{
-			name:   "a quoted non-fraction score keeps its quote-free content",
-			fm:     "status: passed\nscore: \"failed/superseded\"\n",
-			status: "passed",
-			score:  "failed/superseded",
+			name:      "a quoted non-fraction score keeps its quote-free content",
+			fm:        "status: passed\nscore: \"failed/superseded\"\n",
+			status:    "passed",
+			statusCls: classKnown,
+			score:     "failed/superseded",
 		},
 		{
-			name:   "an absent score is free text too",
-			fm:     "status: passed\nscore: not scored yet\n",
-			status: "passed",
-			score:  "not scored yet",
+			name:      "an absent score is free text too",
+			fm:        "status: passed\nscore: not scored yet\n",
+			status:    "passed",
+			statusCls: classKnown,
+			score:     "not scored yet",
 		},
 	}
 	for _, tc := range cases {
@@ -102,11 +113,16 @@ func TestVerificationFrontmatterDecode(t *testing.T) {
 					t.Errorf("ScoreDen = %v, want %d", verification.ScoreDen, *tc.wantDen)
 				}
 			}
-			if verification.StatusClass != "" {
-				t.Errorf("StatusClass = %q, want empty: the classifier is 03-03's, not the decoder's", verification.StatusClass)
+			if verification.StatusClass != tc.statusCls {
+				t.Errorf("StatusClass = %q, want %q", verification.StatusClass, tc.statusCls)
 			}
 			if len(problems) != tc.problems {
 				t.Errorf("problems = %v, want %d", problems, tc.problems)
+			}
+			for _, p := range problems {
+				if p.Kind != KindVocabulary || p.Severity != SeverityLow {
+					t.Errorf("problem %+v, want a low-severity vocabulary problem", p)
+				}
 			}
 		})
 	}

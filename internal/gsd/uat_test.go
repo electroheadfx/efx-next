@@ -169,8 +169,14 @@ func TestUATItemDecode(t *testing.T) {
 	if got := uat.Items[1].Notes; got != "severity: minor" {
 		t.Errorf("Items[1].Notes = %q, want the notes column's text", got)
 	}
-	if uat.Items[0].ResultClass != "" {
-		t.Errorf("ResultClass = %q, want empty: the classifier is 03-03's, not the decoder's", uat.Items[0].ResultClass)
+	// Every result in this document is a known head once the head rule runs, the
+	// bracket form included: `[pending]` and `pass (retest)` resolve to `pending`
+	// and `pass` without the raw cell being touched.
+	for i := range uat.Items {
+		if uat.Items[i].ResultClass != classKnown {
+			t.Errorf("Items[%d].ResultClass = %q, want %q for result %q",
+				i, uat.Items[i].ResultClass, classKnown, uat.Items[i].Result)
+		}
 	}
 }
 
@@ -250,19 +256,37 @@ func TestUATNonTableYieldsNoItems(t *testing.T) {
 }
 
 // TestUATStatusUnion pins the frontmatter status as raw data: the template's
-// values and an unknown one all round-trip exactly as written.
+// values and an older vintage's one all round-trip exactly as written, and the
+// classification beside them distinguishes a member of the known set from a
+// value the corpus writes but the template does not declare.
 func TestUATStatusUnion(t *testing.T) {
-	for _, status := range []string{"testing", "partial", "complete", "diagnosed", "resolved"} {
-		t.Run(status, func(t *testing.T) {
-			uat, problems := decodeFixtureUAT(t, "01-UAT.md", uatDoc("status: "+status+"\n", ""))
-			if len(problems) != 0 {
-				t.Fatalf("problems = %v, want none: classification is 03-03's", problems)
+	cases := []struct {
+		status    string
+		wantClass string
+		problems  int
+	}{
+		{"testing", classKnown, 0},
+		{"partial", classKnown, 0},
+		{"complete", classKnown, 0},
+		{"diagnosed", classKnown, 0},
+		{"resolved", classUnknown, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.status, func(t *testing.T) {
+			uat, problems := decodeFixtureUAT(t, "01-UAT.md", uatDoc("status: "+tc.status+"\n", ""))
+			if uat.Status != tc.status {
+				t.Errorf("Status = %q, want %q", uat.Status, tc.status)
 			}
-			if uat.Status != status {
-				t.Errorf("Status = %q, want %q", uat.Status, status)
+			if uat.StatusClass != tc.wantClass {
+				t.Errorf("StatusClass = %q, want %q", uat.StatusClass, tc.wantClass)
 			}
-			if uat.StatusClass != "" {
-				t.Errorf("StatusClass = %q, want empty until 03-03's classifier fills it", uat.StatusClass)
+			if len(problems) != tc.problems {
+				t.Fatalf("problems = %v, want %d", problems, tc.problems)
+			}
+			for _, p := range problems {
+				if p.Kind != KindVocabulary || p.Severity != SeverityLow {
+					t.Errorf("problem %+v, want a low-severity vocabulary problem", p)
+				}
 			}
 		})
 	}

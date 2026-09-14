@@ -36,6 +36,11 @@ const (
 	phaseStatusInProgress = "in-progress"
 	phaseStatusPlanned    = "planned"
 	phaseStatusEmpty      = "empty"
+	// phaseStatusVerified is the rung the verification status adds above
+	// completion: every plan complete AND the verification report passed. It is
+	// the only phase status that reads the verification artifact; completion and
+	// verification stay two facts, so Phase.Complete never consults it.
+	phaseStatusVerified = "verified"
 )
 
 // frontmatterProbeCap bounds the probe that distinguishes "no frontmatter" from
@@ -296,8 +301,22 @@ func decodePhaseDir(dir string) (Phase, []Problem) {
 	// below 100% forever, while a phase with no plan files at all stays
 	// incomplete by construction, never vacuously complete (#2349).
 	phase.Complete = allPlanFiles > 0 && phase.SummaryCount >= phase.PlanCount
-	phase.Status = derivePhaseStatus(phase.Plans, "")
+	phase.Status = derivePhaseStatus(phase.Plans, verificationStatusOf(phase.Verification))
+	// The roll-up is derived last, from the phase as it now stands and the
+	// problems this directory produced: it counts the decoded fields, so it
+	// cannot be computed before they are all in place.
+	phase.Flags = phaseFlags(phase, problems)
 	return phase, problems
+}
+
+// verificationStatusOf renders a decoded verification's raw status for the
+// status derivation, or "" when the phase has no verification artifact at all —
+// the normal pre-verification state, which derives no rung.
+func verificationStatusOf(v *Verification) string {
+	if v == nil {
+		return ""
+	}
+	return v.Status
 }
 
 // readPhaseEntries reads one phase-directory level — the phase directory
@@ -452,15 +471,20 @@ func derivePlanStatus(planStatus string, summary *Summary) string {
 	return planStatusPlanned
 }
 
-// derivePhaseStatus resolves a phase's status from its plan list: `complete`
-// when every plan is complete and at least one exists, `in-progress` when at
-// least one is complete, `planned` when plans exist and none is complete, and
-// `empty` when the directory holds no plan files.
+// derivePhaseStatus resolves a phase's status from its plan list: `verified`
+// when every plan is complete, at least one exists, and the phase's
+// verification report passed; `complete` when every plan is complete and at
+// least one exists; `in-progress` when at least one is complete; `planned` when
+// plans exist and none is complete; and `empty` when the directory holds no
+// plan files.
 //
-// verificationStatus is the second half of the answer. It is filled by 03-03,
-// whose verification reader passes the phase's decoded verification status in,
-// because completion and verification are two facts, not one: the call site
-// passes the empty string until that reader exists.
+// verificationStatus is the phase's decoded verification status, or "" when the
+// directory holds no verification artifact. Because it is the RAW status, the
+// promotion reads verificationStatusPassed alone: `gaps_found` and an
+// unrecognised status both leave the phase at `complete`, which is what the
+// plan/summary rule derived — completion and verification are two facts, not
+// one, and a failed verification is counted in Flags, not spelled into the
+// status.
 func derivePhaseStatus(plans []Plan, verificationStatus string) string {
 	if len(plans) == 0 {
 		return phaseStatusEmpty
@@ -472,6 +496,8 @@ func derivePhaseStatus(plans []Plan, verificationStatus string) string {
 		}
 	}
 	switch {
+	case complete == len(plans) && normalizedValue(verificationStatus) == verificationStatusPassed:
+		return phaseStatusVerified
 	case complete == len(plans):
 		return phaseStatusComplete
 	case complete > 0:
@@ -540,9 +566,14 @@ func decodePlanFile(path, entry string) (Plan, []Problem) {
 // Like decodePlanFile it never returns an error: a summary whose frontmatter
 // will not decode costs the summary its fields and is marked Unread, and it
 // keeps its identity and its pairing regardless. A missing key yields that
-// field's zero value and no problem; an unrecognised key is ignored silently.
-// StatusClass stays empty here: 03-03's single vocabulary classifier fills it,
-// the same extension-point shape as derivePhaseStatus's verification argument.
+// field's zero value and no problem; an unrecognised key is ignored silently,
+// and an unrecognised `status` value is one low-severity vocabulary problem
+// with the value preserved raw (D-06).
+//
+// StatusClass is filled here, by the same single classifier the verification and
+// UAT decoders use: the value the envelope projects at
+// `plans[].summary.statusClass` is this one, and a summary whose status is
+// outside knownSummaryStatus is `unknown` with exactly one problem.
 func decodeSummaryFile(path, entry string) (Summary, []Problem) {
 	summary := Summary{
 		ID:                    log.Sanitize(summaryStem(entryBase(entry))),
@@ -551,6 +582,7 @@ func decodeSummaryFile(path, entry string) (Summary, []Problem) {
 		KeyFiles:              SummaryKeyFiles{Created: []string{}, Modified: []string{}},
 		RequirementsCompleted: []string{},
 	}
+	problems := make([]Problem, 0, 1)
 
 	raw, unclosed, err := artifactFrontmatter(path)
 	switch {
@@ -561,7 +593,7 @@ func decodeSummaryFile(path, entry string) (Summary, []Problem) {
 		summary.Unread = true
 		return summary, []Problem{malformedFrontmatterProblem(path)}
 	case raw == nil:
-		return summary, nil
+		return summary, problems
 	}
 	fields, err := decodeFrontmatter(raw)
 	if err != nil {
@@ -570,6 +602,9 @@ func decodeSummaryFile(path, entry string) (Summary, []Problem) {
 	}
 
 	summary.Status = log.Sanitize(scalarString(fields["status"]))
+	class, classProblems := classifyValue(path, "status", summary.Status, knownSummaryStatus)
+	summary.StatusClass = class
+	problems = append(problems, classProblems...)
 	summary.Coverage = decodeSummaryCoverage(fields["coverage"])
 	summary.Actuals = SummaryActuals{
 		Tokens:  log.Sanitize(scalarString(nestedField(fields["actuals"], "tokens"))),
@@ -581,7 +616,7 @@ func decodeSummaryFile(path, entry string) (Summary, []Problem) {
 		Modified: listOrEmpty(asStringList(nestedField(fields["key-files"], "modified"))),
 	}
 	summary.RequirementsCompleted = listOrEmpty(asStringList(fields["requirements-completed"]))
-	return summary, nil
+	return summary, problems
 }
 
 // nestedField reads one child key of a nested mapping, returning nil when the

@@ -142,6 +142,18 @@ type jsonRecapSummaryKeyFiles struct {
 	Modified []string `json:"modified"`
 }
 
+// jsonRecapFlags is the D-13 roll-up at the wire: four plain integers, each
+// read off the model's own Flags and never recomputed here. It is a value type
+// rather than a pointer, so an entity with nothing to count still marshals the
+// four zeroes rather than `null` — "nothing was counted" and "no key" are
+// different answers to a consumer.
+type jsonRecapFlags struct {
+	HumanCheckpoints     int `json:"humanCheckpoints"`
+	VerificationFailures int `json:"verificationFailures"`
+	BlockedUAT           int `json:"blockedUat"`
+	UnknownValues        int `json:"unknownValues"`
+}
+
 type jsonRecapPhase struct {
 	ID               string                 `json:"id"`
 	Num              string                 `json:"num"`
@@ -161,6 +173,7 @@ type jsonRecapPhase struct {
 	SuccessCriteria  []string               `json:"successCriteria"`
 	Verification     *jsonRecapVerification `json:"verification"`
 	UAT              *jsonRecapUAT          `json:"uat"`
+	Flags            jsonRecapFlags         `json:"flags"`
 }
 
 // jsonRecapUAT is the phase's decoded UAT artifact. Like the verification
@@ -208,6 +221,12 @@ type jsonRecapTotals struct {
 	Plans     int `json:"plans"`
 	Summaries int `json:"summaries"`
 	Problems  int `json:"problems"`
+	// The three severity counters make the D-06 ladder readable without
+	// reducing the problem list, and they always add up to `problems`.
+	ProblemsLow    int            `json:"problemsLow"`
+	ProblemsMedium int            `json:"problemsMedium"`
+	ProblemsHigh   int            `json:"problemsHigh"`
+	Flags          jsonRecapFlags `json:"flags"`
 }
 
 type jsonRecapProblem struct {
@@ -275,10 +294,14 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 		},
 		Phases: make([]jsonRecapPhase, 0, len(m.Phases)),
 		Totals: jsonRecapTotals{
-			Phases:    m.Totals.Phases,
-			Plans:     m.Totals.Plans,
-			Summaries: m.Totals.Summaries,
-			Problems:  m.Totals.Problems,
+			Phases:         m.Totals.Phases,
+			Plans:          m.Totals.Plans,
+			Summaries:      m.Totals.Summaries,
+			Problems:       m.Totals.Problems,
+			ProblemsLow:    m.Totals.ProblemsLow,
+			ProblemsMedium: m.Totals.ProblemsMedium,
+			ProblemsHigh:   m.Totals.ProblemsHigh,
+			Flags:          recapFlags(m.Totals.Flags),
 		},
 		Problems: make([]jsonRecapProblem, 0, len(m.Problems)),
 	}
@@ -308,6 +331,7 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 			SuccessCriteria:  nonNil(p.SuccessCriteria),
 			Verification:     recapVerification(p.Verification),
 			UAT:              recapUAT(p.UAT),
+			Flags:            recapFlags(p.Flags),
 		})
 	}
 	for _, p := range m.Problems {
@@ -321,6 +345,19 @@ func WriteRecapEnvelope(w io.Writer, m gsd.Model) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(out)
+}
+
+// recapFlags mirrors the D-13 roll-up. It is an explicit field-by-field
+// projection rather than a conversion, so a counter added to the domain type is
+// a deliberate decision here — and a wire key — rather than arriving on the
+// contract by accident.
+func recapFlags(f gsd.Flags) jsonRecapFlags {
+	return jsonRecapFlags{
+		HumanCheckpoints:     f.HumanCheckpoints,
+		VerificationFailures: f.VerificationFailures,
+		BlockedUAT:           f.BlockedUAT,
+		UnknownValues:        f.UnknownValues,
+	}
 }
 
 // recapVerification mirrors the phase's decoded verification, nil in for nil
