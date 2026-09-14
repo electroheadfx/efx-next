@@ -649,12 +649,23 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.planningErr = msg.err
 			m.planningDegraded = true
+			// D-15: the body names the failure too. No source exists and no
+			// parse is running, so `loading...` would claim one is; only a model
+			// already on screen keeps the band it owns, because failed is
+			// consulted only when there is no model to show.
+			m.recap.failed = !m.recap.valid
 		} else {
 			// A registration that covered the set is also what retires the
 			// failure value: the error describes the state at exit, and the
 			// state is watching again.
 			m.planningErr = nil
 			m.planningDegraded = false
+			if !m.recap.valid {
+				// The registration is the promise of the opening parse, so a
+				// body with no model is legitimately loading again rather than
+				// naming the failure the new source no longer has.
+				m.recap.failed = false
+			}
 		}
 		// The banner row appears or leaves, which moves the body band: the
 		// frame's own row arithmetic is re-run here rather than left to the

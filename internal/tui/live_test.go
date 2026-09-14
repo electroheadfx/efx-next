@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/lmarques/efx-next/internal/follow"
 	"github.com/lmarques/efx-next/internal/git"
+	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 	"github.com/lmarques/efx-next/internal/watch"
@@ -618,6 +619,72 @@ func TestPlanningBanner(t *testing.T) {
 				t.Fatalf("the composed row claims the watcher died while it is only narrowed: %q", text)
 			}
 		})
+	})
+
+	t.Run("a registration failure is named in the body, not a parse that is not running", func(t *testing.T) {
+		m := newTestModel(render.Profile{})
+		m.width, m.height = 80, 24
+		m.setWindow(seqWindow(3, 0))
+		m.newPlanningSource = func(root string, parse func() (gsd.Model, error), gen int, emit func(tea.Msg)) (planningSource, error) {
+			return nil, errors.New("watch registration refused")
+		}
+		m.recapParse = func() (gsd.Model, error) { return switchFixture(), nil }
+
+		// Entering the recap runs the source command; a registration that
+		// fails returns the watch error rather than starting a loop, and no
+		// model has landed, so no parse is in flight either.
+		_, cmd := m.Update(tabMsg())
+		if cmd == nil {
+			t.Fatal("entering the recap returned no source command")
+		}
+		if msg := cmd(); msg != nil {
+			m.Update(msg)
+		}
+		if !m.planningDegraded || m.recap.valid {
+			t.Fatalf("the failed registration left degraded %v and valid %v, want true and false",
+				m.planningDegraded, m.recap.valid)
+		}
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+		if !strings.Contains(body, recapLoadError) {
+			t.Errorf("the body does not name the failed registration:\n%s", body)
+		}
+		if strings.Contains(body, loadingLabel) {
+			t.Errorf("the body claims a parse is running while none is:\n%s", body)
+		}
+		if frame := renderRecapFrame(t, m, 80, 24); !strings.Contains(frame, recapLoadError) {
+			t.Errorf("the frame does not carry the failure line:\n%s", frame)
+		}
+
+		// `r` is the recovery the failure line advertises — a source that is
+		// not running is started — and a registration that covers the set is
+		// the only evidence that ends the failure state: the body returns to
+		// `loading...`, which is true again now the opening parse is in
+		// flight, and the banner clears.
+		installStubSource(m)
+		cmd = pressKey(m, keyMsg('r'))
+		if cmd == nil {
+			t.Fatal("the retry of a failed registration returned no source command")
+		}
+		if msg := cmd(); msg != nil {
+			m.Update(msg)
+		}
+		if m.planningDegraded {
+			t.Error("the successful registration left the banner raised")
+		}
+		body = strings.Join(rowTexts(m.recapBody()), "\n")
+		if strings.Contains(body, recapLoadError) {
+			t.Errorf("the body still names the failure after a registration covered the set:\n%s", body)
+		}
+		if !strings.Contains(body, loadingLabel) {
+			t.Errorf("the body did not return to the in-flight state:\n%s", body)
+		}
+
+		// The parse the registration promised ends the state by landing: the
+		// failure line is not a latch the reader has to clear.
+		landRecapParse(t, m)
+		if !m.recap.valid {
+			t.Fatal("the opening parse did not publish after the retry")
+		}
 	})
 }
 
