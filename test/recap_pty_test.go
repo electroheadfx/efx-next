@@ -27,12 +27,14 @@ func writeMinimalPlanningTree(t *testing.T, root string) {
 	}
 }
 
-// TestRecapPTY is the tracer's end-to-end proof: the view switch is driven
-// through the built binary under a real PTY, so the cmd/efx-next -> tui.Run ->
-// gsd.Parse(root) path is exercised as one path rather than only in-process.
-// The token it keys on is the Position heading: it belongs to the recap's
-// report and to no log frame, so seeing it means Tab reached a recap that
-// parsed the project root.
+// TestRecapPTY is the tracer's end-to-end proof: the view switch and the
+// drill-down are driven through the built binary under a real PTY, so the
+// cmd/efx-next -> tui.Run -> gsd.Parse(root) path is exercised as one path
+// rather than only in-process. The token the switch keys on is the Position
+// heading: it belongs to the recap's report and to no log frame, so seeing it
+// means Tab reached a recap that parsed the project root. The drill-down then
+// keys on the phase-level copy — a literal no root frame carries — and on the
+// report coming back after the ascent.
 func TestRecapPTY(t *testing.T) {
 	repo := newTempRepo(t)
 	writeMinimalPlanningTree(t, repo)
@@ -48,6 +50,23 @@ func TestRecapPTY(t *testing.T) {
 		t.Fatalf("write tab: %v", err)
 	}
 	s.waitForOutput(t, "Position", 10*time.Second)
+
+	// The drill-down leg: Enter opens the phase the cursor is on — the tree
+	// declares one phase and no directory, so its page is the level that states
+	// the zero — and Esc comes back to the root. Both waits are mark-scoped
+	// because both literals have been on screen once already: the phase-level
+	// copy replaced the root's report, and the root's report replaced it back.
+	descent := s.mark()
+	if _, err := io.WriteString(s.stdin, "\r"); err != nil {
+		t.Fatalf("write enter: %v", err)
+	}
+	s.waitForOutputAfter(t, descent, "no plans in this phase", 10*time.Second)
+
+	ascent := s.mark()
+	if _, err := io.WriteString(s.stdin, "\x1b"); err != nil {
+		t.Fatalf("write esc: %v", err)
+	}
+	s.waitForOutputAfter(t, ascent, "Position", 10*time.Second)
 
 	if _, err := io.WriteString(s.stdin, "q"); err != nil {
 		t.Fatalf("write q: %v", err)

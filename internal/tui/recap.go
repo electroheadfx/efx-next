@@ -6,20 +6,37 @@ package tui
 // vocabulary rather than a second spelling of it, so the screen and the text
 // mirror cannot drift apart.
 //
-// Two disciplines bind every line here. The recap renders what the parsed model
-// derived and derives nothing itself (D-12): the current phase, the stopped-at
-// phase, every glyph, every count and every problem clause arrive on the model.
-// And the body wraps rather than cuts (D-04): the viewport is created with soft
+// Below the root the recap is D-01's drill-down: Enter descends from the
+// project into a phase and from a phase into one plan, Esc comes back up, and
+// each level owns the whole body band. Three disciplines bind every line here.
+//
+// The recap renders what the parsed model derived and derives nothing itself
+// (D-12): the current phase, every glyph, every count and every problem clause
+// arrive on the model. The one grouping the view performs — a phase's plans by
+// the wave their own frontmatter declares (D-02) — is a row layout, never a
+// second derivation of a fact.
+//
+// The body wraps rather than cuts (D-04): the viewport is created with soft
 // wrap on, under which the component wraps a long line and SetXOffset is a
 // documented no-op, so a narrow pane costs no content and the recap has nothing
 // to pan.
+//
+// The cursor is an identity, never an offset — the anchor Phase 2 D-10
+// established. Every level's selection is the entity's own key, so a level
+// switch can restore it and a refresh can find the row again, and every level
+// stores its own scroll offset, so ascending restores the level above rather
+// than recomputing it (D-06).
 
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
@@ -40,6 +57,92 @@ const (
 	recapEmptyBody    = "reads .planning/ROADMAP.md, .planning/STATE.md and the phase directories - create them with the GSD commands (/gsd-new-project, /gsd-plan-phase)"
 )
 
+// The phase level's own copy: a phase with no plan files states the zero in one
+// line rather than descending into an empty band. It follows the log's
+// empty-state convention — lower case, a state and not an error.
+const recapNoPlans = "no plans in this phase"
+
+// The two states an absent value renders as. `not declared` is what an optional
+// the frontmatter never carried renders as — a wave, an autonomy — and `none`
+// is what a list the artifact declares empty renders as. Neither is a default,
+// and neither is reachable by a present value: 0, `false` and an empty list all
+// render as themselves (T-04-07: an unknown must never read as a claim).
+const (
+	recapAbsent = "not declared"
+	recapNone   = "none"
+)
+
+// The wave header's fold glyphs: expanded and collapsed. They sit in the column
+// the mirror's phase glyphs occupy, so the two levels read as one vertical
+// grammar.
+const (
+	recapFoldOpen   = "▾"
+	recapFoldClosed = "▸"
+)
+
+// recapIndent2 is the second indent step, on top of the mirror's one level:
+// a list's entries sit one step under their label, and the plan page's blocks
+// one step under the page's own lines.
+const recapIndent2 = render.RecapIndent + render.RecapIndent
+
+// recapLevel is the drill-down level a frame shows (D-01). The levels replace
+// each other: every level owns the whole body band, and the breadcrumb band in
+// the frame's header is what names the path between them.
+type recapLevel int
+
+const (
+	// recapLevelRoot is the project: the mirror's sectioned report.
+	recapLevelRoot recapLevel = iota
+	// recapLevelPhase is one phase's page: its plans grouped by wave (D-02).
+	recapLevelPhase
+	// recapLevelPlan is one plan's complete page (D-03).
+	recapLevelPlan
+)
+
+// recapRowKind is what a row is, and the row's kind — never its position — is
+// what decides what Enter means on it.
+type recapRowKind int
+
+const (
+	// recapRowText is a plain body line: never selectable, carrying no marker.
+	recapRowText recapRowKind = iota
+	// recapRowPhase is a phase row at the root: Enter descends into it.
+	recapRowPhase
+	// recapRowWave is a wave header at the phase level: Enter folds it (D-02).
+	recapRowWave
+	// recapRowPlan is a plan row at the phase level: Enter descends into it.
+	recapRowPlan
+)
+
+// recapRow is one body line with the identity it carries. The identity is the
+// entity's canonical key — a phase's ID, a plan's ID, a wave's phase-scoped
+// key — never a row index: offsets are recomputed on every render and identity
+// is not, which is what lets a level restore its cursor and a refresh find the
+// row it was on again (Phase 2 D-10's anchor).
+type recapRow struct {
+	kind recapRowKind
+	id   string
+	text string
+}
+
+// recapTextRows wraps plain strings as unselectable rows.
+func recapTextRows(lines ...string) []recapRow {
+	rows := make([]recapRow, 0, len(lines))
+	for _, line := range lines {
+		rows = append(rows, recapRow{kind: recapRowText, text: line})
+	}
+	return rows
+}
+
+// recapOffset is one level's stored state: the identity of the row its cursor
+// sat on and the offset its viewport was scrolled to, in the viewport's own
+// wrapped-line unit. Storing the pair per level is what makes ascending restore
+// the level above rather than recomputing it (D-06).
+type recapOffset struct {
+	cursor string
+	offset int
+}
+
 // recapMsg carries one parse result onto the update goroutine. gen is the parse
 // epoch that produced it: a result a retry has superseded is dropped rather
 // than published.
@@ -50,11 +153,12 @@ type recapMsg struct {
 }
 
 // recapState is the recap view's own state: the parsed model it renders, the
-// load state around that parse and the view's own viewport. It lives on the
-// model rather than being rebuilt on entry, which is what makes the Tab cycle
-// lossless (D-06). The viewport is deliberately separate from the log's — two
-// viewports, one owner each (Pitfall 8): no recap code path writes m.vp, and no
-// log code path writes this one.
+// load state around that parse, the level the user has walked to and the
+// view's own viewport. It lives on the model rather than being rebuilt on
+// entry, which is what makes the Tab cycle lossless (D-06). The viewport is
+// deliberately separate from the log's — two viewports, one owner each
+// (Pitfall 8): no recap code path writes m.vp, and no log code path writes this
+// one.
 type recapState struct {
 	// model is the parsed project, rendered as-is: every figure the recap shows
 	// is read from it and nothing is recomputed here (D-12).
@@ -76,13 +180,42 @@ type recapState struct {
 	// position is a wrapped-line offset, the component's own unit under soft
 	// wrap.
 	vp viewport.Model
+
+	// level is the drill-down level on screen. It is state rather than a render
+	// parameter, so the Tab cycle leaves the recap where the user left it
+	// (D-06).
+	level recapLevel
+	// phaseID and planID are the canonical identities of the phase page and the
+	// plan page being shown, empty at the levels above them.
+	phaseID string
+	planID  string
+	// selectedID is the identity of the row the cursor sits on at the current
+	// level — a phase ID at the root, a wave key or a plan ID inside a phase. It
+	// is resolved against the level's rows on every publish, so a selection
+	// whose entity left the model falls back to the level's default instead of
+	// pointing at whatever row inherited its index.
+	selectedID string
+	// cursors is the per-level store: one entry per level slot — the root, every
+	// phase and every plan page — holding the cursor identity and the scroll
+	// offset that level was left at. No level can reset another, and ascending
+	// restores rather than recomputes (D-06).
+	cursors map[string]recapOffset
+	// collapsed is the per-phase wave fold state, keyed by the wave's
+	// phase-scoped key. Every wave starts expanded and a user's folds are
+	// remembered for the session (the flagged assumption: collapsing is an
+	// opt-in gesture, never a hidden default that makes a phase look empty).
+	collapsed map[string]bool
 }
 
 // newRecapState builds the recap's zero state and its viewport.
 func newRecapState() recapState {
 	vp := viewport.New()
 	vp.SoftWrap = true
-	return recapState{vp: vp}
+	return recapState{
+		vp:        vp,
+		cursors:   map[string]recapOffset{},
+		collapsed: map[string]bool{},
+	}
 }
 
 // enterRecap starts the recap's first parse, and is a no-op once a parse has
@@ -121,9 +254,10 @@ func parseRecap(parse func() (gsd.Model, error), gen int) tea.Cmd {
 
 // recapKey is the recap view's key table. It runs after the mode ladder and
 // after the shared switch binding, so the prompt and the help overlay already
-// own their keys by the time this is reached. The vertical movement keys scroll
-// the recap's own viewport; the horizontal ones are deliberately absent,
-// because D-04 leaves the recap nothing to pan.
+// own their keys by the time this is reached. The horizontal movement keys are
+// deliberately absent, because D-04 leaves the recap nothing to pan — and no
+// movement key reaches the viewport while a level has a cursor: the cursor owns
+// the motion (Pitfall 8), and the follow below derives the offset from it.
 func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case keyMatches(msg, m.keys.Help):
@@ -131,8 +265,15 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 	case keyMatches(msg, m.keys.Quit):
 		return tea.Quit
 	case keyMatches(msg, m.keys.Esc):
-		// Esc at the root level is a no-op: it never leaves the program — q and
-		// ctrl+c keep the only quit jobs (RECAP-02's resolved edge).
+		// Esc ascends one level and never leaves the program: at the root it is
+		// a no-op, because `q` and ctrl+c keep the only quit jobs (RECAP-02's
+		// resolved edge).
+		m.ascend()
+	case keyMatches(msg, m.keys.Enter):
+		// Enter acts on the selected row: it descends into a phase or a plan and
+		// folds a wave header. Which of the two it means is the row's kind, never
+		// its position, and on the plan page it is a no-op.
+		m.descend()
 	case keyMatches(msg, m.keys.Refresh):
 		// `r` re-reads the project root: the retry the failure line advertises,
 		// and an explicit user action rather than a schedule. A model already on
@@ -140,11 +281,346 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.startRecapParse()
 	case keyMatches(msg, m.keys.Up, m.keys.Down, m.keys.PageDown, m.keys.PageUp,
 		m.keys.HalfDown, m.keys.HalfUp):
-		var cmd tea.Cmd
-		m.recap.vp, cmd = m.recap.vp.Update(msg)
-		return cmd
+		if m.recapScrollsViewport() {
+			// The plan page is a reader with no cursor — the one level where
+			// Enter is a no-op — so movement scrolls it, exactly as the help
+			// overlay's own viewport is scrolled. Nothing is bypassed: the
+			// one-owner rule is about a cursor's rows, and this level has none.
+			var cmd tea.Cmd
+			m.recap.vp, cmd = m.recap.vp.Update(msg)
+			// The reader's place is stored too, so a resize or a refresh
+			// re-publishes the page at the offset it was left at (D-06).
+			m.recapStore()
+			return cmd
+		}
+		m.recapMove(m.recapMoveDelta(msg))
 	}
 	return nil
+}
+
+// recapScrollsViewport reports whether movement scrolls the recap's viewport
+// instead of moving a cursor: true at the plan page, the one level with no
+// selectable row.
+func (m *model) recapScrollsViewport() bool { return m.recap.level == recapLevelPlan }
+
+// recapMoveDelta is the row count a movement key moves the cursor by. The page
+// keys move by the visible band and the half-page keys by half of it — computed
+// in selectable rows rather than in wrapped lines, because the cursor lands on
+// a row and not on a line.
+func (m *model) recapMoveDelta(msg tea.KeyPressMsg) int {
+	switch {
+	case keyMatches(msg, m.keys.Down):
+		return 1
+	case keyMatches(msg, m.keys.Up):
+		return -1
+	case keyMatches(msg, m.keys.PageDown):
+		return m.recapPageDelta(false)
+	case keyMatches(msg, m.keys.PageUp):
+		return -m.recapPageDelta(false)
+	case keyMatches(msg, m.keys.HalfDown):
+		return m.recapPageDelta(true)
+	case keyMatches(msg, m.keys.HalfUp):
+		return -m.recapPageDelta(true)
+	}
+	return 0
+}
+
+// recapPageDelta is one page step in rows: the visible band, or half of it for
+// a half-page key, never below one row.
+func (m *model) recapPageDelta(half bool) int {
+	delta := max(1, m.recap.vp.Height())
+	if half {
+		delta = max(1, delta/2)
+	}
+	return delta
+}
+
+// descend acts on the selected row: Enter on a phase row opens that phase's
+// page, Enter on a plan row opens that plan's page, Enter on a wave header
+// folds it, and Enter on the plan page is a no-op.
+func (m *model) descend() {
+	row, ok := m.recapSelectedRow()
+	if !ok {
+		return
+	}
+	switch row.kind {
+	case recapRowWave:
+		// Toggling changes the fold set and nothing else: the cursor stays on
+		// the header it toggled, so a second Enter undoes the first (D-02).
+		m.toggleWave(row.id)
+	case recapRowPhase:
+		m.recapEnter(recapLevelPhase, row.id, "")
+	case recapRowPlan:
+		m.recapEnter(recapLevelPlan, m.recap.phaseID, row.id)
+	}
+}
+
+// ascend leaves the current level for the one above it: the plan page returns
+// to its phase, a phase returns to the root, and the root stays put (D-01).
+func (m *model) ascend() {
+	switch m.recap.level {
+	case recapLevelPlan:
+		m.recapEnter(recapLevelPhase, m.recap.phaseID, "")
+	case recapLevelPhase:
+		m.recapEnter(recapLevelRoot, "", "")
+	}
+}
+
+// recapEnter moves to a level: the current level's cursor and scroll are stored
+// under its own slot before the move, the new level's are looked up and applied,
+// and the body is re-published. Storing before the move is what makes the round
+// trip lossless in both directions (D-06).
+func (m *model) recapEnter(level recapLevel, phaseID, planID string) {
+	m.recapStore()
+	m.recap.level, m.recap.phaseID, m.recap.planID = level, phaseID, planID
+	// The cursor identity belongs to the level that owned it: the level being
+	// entered resolves its own from its own store, and its default when it has
+	// none.
+	m.recap.selectedID = m.recap.cursors[m.recapSlot()].cursor
+	m.recapPublish()
+}
+
+// toggleWave folds one wave group open or closed (D-02).
+func (m *model) toggleWave(key string) {
+	if m.recap.collapsed == nil {
+		m.recap.collapsed = map[string]bool{}
+	}
+	m.recap.collapsed[key] = !m.recap.collapsed[key]
+	m.recapPublish()
+}
+
+// recapSlot is the current level's storage key: the root, one slot per phase
+// page and one per plan page. The phase level is keyed by the phase, so walking
+// into a second phase never inherits the first one's place.
+func (m *model) recapSlot() string {
+	switch m.recap.level {
+	case recapLevelPhase:
+		return "phase:" + m.recap.phaseID
+	case recapLevelPlan:
+		return "plan:" + m.recap.planID
+	}
+	return "root"
+}
+
+// recapStore records the current level's state under its own slot.
+func (m *model) recapStore() {
+	if m.recap.cursors == nil {
+		m.recap.cursors = map[string]recapOffset{}
+	}
+	m.recap.cursors[m.recapSlot()] = recapOffset{cursor: m.recap.selectedID, offset: m.recap.vp.YOffset()}
+}
+
+// recapStored is the offset the current level was left at, zero when it has
+// never been left.
+func (m *model) recapStored() int { return m.recap.cursors[m.recapSlot()].offset }
+
+// recapSelectable reports whether a row of this kind is selectable at the
+// current level. The kinds are the level's own vocabulary: the root selects
+// phases, a phase selects wave headers and plans, and the plan page — the page
+// that completes the drill-down — selects nothing.
+func (m *model) recapSelectable(kind recapRowKind) bool {
+	switch m.recap.level {
+	case recapLevelRoot:
+		return kind == recapRowPhase
+	case recapLevelPhase:
+		return kind == recapRowWave || kind == recapRowPlan
+	}
+	return false
+}
+
+// recapSelectableIDs is the level's cursor path: the identities of its
+// selectable rows, in the order they are drawn.
+func (m *model) recapSelectableIDs(rows []recapRow) []string {
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.id != "" && m.recapSelectable(row.kind) {
+			ids = append(ids, row.id)
+		}
+	}
+	return ids
+}
+
+// recapResolved is the identity the cursor is on: the stored selection while it
+// still names a selectable row, and otherwise the level's default — the current
+// phase at the root when the model has one, and the first selectable row
+// everywhere else. Resolving against the rows on every publish is what turns a
+// selection whose entity left the model into a fallback rather than a cursor
+// pointing at whatever row inherited its index.
+func (m *model) recapResolved(rows []recapRow) string {
+	ids := m.recapSelectableIDs(rows)
+	if len(ids) == 0 {
+		return ""
+	}
+	if m.recap.selectedID != "" {
+		for _, id := range ids {
+			if id == m.recap.selectedID {
+				return id
+			}
+		}
+	}
+	if m.recap.level == recapLevelRoot {
+		if current := m.recap.model.Project.Current; current != nil {
+			for _, id := range ids {
+				if id == current.ID {
+					return id
+				}
+			}
+		}
+	}
+	return ids[0]
+}
+
+// recapSelectedRow is the row the cursor is on, resolved against the body's
+// rows so the answer is the one the frame was drawn from.
+func (m *model) recapSelectedRow() (recapRow, bool) {
+	rows := m.recapBody()
+	if selected := m.recapResolved(rows); selected != "" {
+		m.recap.selectedID = selected
+		if i := recapRowIndex(rows, selected); i >= 0 {
+			return rows[i], true
+		}
+	}
+	return recapRow{}, false
+}
+
+// recapMove moves the level's cursor by delta selectable rows. The move is
+// bounded by the level's own path, so a movement key can never leave the level
+// it is on.
+func (m *model) recapMove(delta int) {
+	if delta == 0 {
+		return
+	}
+	rows := m.recapBody()
+	m.recap.selectedID = m.recapResolved(rows)
+	ids := m.recapSelectableIDs(rows)
+	if len(ids) == 0 {
+		return
+	}
+	at := 0
+	for i, id := range ids {
+		if id == m.recap.selectedID {
+			at = i
+			break
+		}
+	}
+	m.recap.selectedID = ids[min(max(at+delta, 0), len(ids)-1)]
+	m.recapPublish()
+}
+
+// recapPublish is the recap body's single write path: it builds the body, which
+// is the current level's page or one of the view's before-a-model states,
+// resolves the cursor against those very rows, publishes the marked text to the
+// viewport, re-applies the level's stored scroll and re-follows the cursor. The
+// follow corrects the offset only when the selected row is outside the band, so
+// a level the user left scrolled stays where it was (D-06).
+//
+// The body and not the level's rows: the cursor is resolved against exactly the
+// lines the viewport received, which is what keeps a selection from pointing at
+// a row that is not on screen.
+func (m *model) recapPublish() {
+	rows := m.recapBody()
+	m.recap.selectedID = m.recapResolved(rows)
+	lines := m.recapLines(rows, m.recap.selectedID)
+	m.recap.vp.SetContentLines(lines)
+	m.recap.vp.SetYOffset(m.recapStored())
+	m.recapFollow(rows, lines)
+	m.recapStore()
+}
+
+// recapLines renders the rows with the cursor's marker applied. The marker is
+// the log's own gutter cell, styled the way the log styles it, and it replaces
+// the row's two-cell indent rather than being prepended: a selected row's text
+// keeps the column it had, which is what keeps the level's layout still while
+// the cursor moves through it.
+func (m *model) recapLines(rows []recapRow, selected string) []string {
+	lines := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.id != "" && row.id == selected {
+			lines = append(lines, render.Style(gutterMarker, render.SGRBoldYellow, m.profile.Enabled)+
+				" "+strings.TrimPrefix(row.text, render.RecapIndent))
+			continue
+		}
+		lines = append(lines, row.text)
+	}
+	return lines
+}
+
+// recapWrappedHeights is the viewport's own line arithmetic, run on the very
+// rows the viewport is about to receive: how many *wrapped* lines each row
+// occupies at the body width — its cell width divided by the width, ceiling,
+// and never less than one.
+//
+// It exists because YOffset is measured in wrapped lines under soft wrap, so
+// copying the log's line-index follow into this view would scroll to the wrong
+// line for every row that wraps. The table is derived from the marked rows at
+// the same width the viewport wraps at (recapBodyWidth), so the table and the
+// component cannot disagree by one line at a long row.
+func recapWrappedHeights(lines []string, width int) []int {
+	heights := make([]int, len(lines))
+	for i, line := range lines {
+		heights[i] = 1
+		if width > 0 {
+			heights[i] = max(1, (ansi.StringWidth(line)+width-1)/width)
+		}
+	}
+	return heights
+}
+
+// recapBodyWidth is the width the viewport wraps at, read from the viewport
+// itself with the component's own arithmetic: its width less its frame and its
+// gutter. It is the one width the height table and the component share — a
+// second, parallel computation of it is precisely the drift this helper exists
+// to prevent.
+func recapBodyWidth(vp viewport.Model) int {
+	var gutter int
+	if vp.LeftGutterFunc != nil {
+		gutter = ansi.StringWidth(vp.LeftGutterFunc(viewport.GutterContext{}))
+	}
+	return max(0, vp.Width()-vp.Style.GetHorizontalFrameSize()-gutter)
+}
+
+// recapFollow scrolls the viewport so the selected row is inside its band, in
+// the viewport's own wrapped-line unit. It moves the offset only when the row
+// is outside the band, so a reader's scroll survives every publish that does
+// not move the cursor.
+//
+// A row taller than the band cannot show both of its ends. Its tail is what the
+// band aligns to — the selection ends where the row does — which is also what
+// makes the offset advance *within* one row on a very long line.
+func (m *model) recapFollow(rows []recapRow, lines []string) {
+	index := recapRowIndex(rows, m.recap.selectedID)
+	height := m.recap.vp.Height()
+	if index < 0 || height <= 0 {
+		return
+	}
+	heights := recapWrappedHeights(lines, recapBodyWidth(m.recap.vp))
+	top := 0
+	for i := 0; i < index && i < len(heights); i++ {
+		top += heights[i]
+	}
+	bottom := top + heights[index] - 1
+	offset := m.recap.vp.YOffset()
+	switch {
+	case top < offset:
+		offset = top
+	case bottom >= offset+height:
+		offset = bottom - height + 1
+	}
+	m.recap.vp.SetYOffset(offset)
+}
+
+// recapRowIndex is the index of the row carrying an identity, or -1 when the
+// rows do not carry it.
+func recapRowIndex(rows []recapRow, id string) int {
+	if id == "" {
+		return -1
+	}
+	for i, row := range rows {
+		if row.id == id {
+			return i
+		}
+	}
+	return -1
 }
 
 // recapBodyRows is the recap's body band: the log's band less the one row the
@@ -154,21 +630,65 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 func (m *model) recapBodyRows() int { return max(1, m.paneBodyRows()-1) }
 
 // recapBody is the recap's body, whole: the two states the view has before a
-// model lands, and otherwise the root level's sectioned report. The band is
-// never blank — a view with nothing to say says which state it is in.
-func (m *model) recapBody() []string {
+// model lands, and otherwise the current level's page. The band is never blank
+// — a view with nothing to say says which state it is in.
+func (m *model) recapBody() []recapRow {
 	switch {
 	case !m.recap.valid && m.recap.failed:
-		return []string{render.Style(recapLoadError, render.SGRDim, m.profile.Enabled)}
+		return recapTextRows(render.Style(recapLoadError, render.SGRDim, m.profile.Enabled))
 	case !m.recap.valid:
-		return []string{render.Style(loadingLabel, render.SGRBoldYellow, m.profile.Enabled)}
+		return recapTextRows(render.Style(loadingLabel, render.SGRBoldYellow, m.profile.Enabled))
 	case !m.recap.model.Project.HasPlanning:
 		// Outside a GSD project the recap says so deliberately rather than
 		// rendering a zero-phase report that would read as a broken project
 		// (D-07, RECAP-05).
-		return m.recapEmptyState()
+		return recapTextRows(m.recapEmptyState()...)
 	}
-	return m.recapRootBody()
+	return m.recapRows()
+}
+
+// recapRows is the current level's own page. A level whose subject has left the
+// model — a refresh can remove a phase — falls back to the root, so the body
+// and the breadcrumb never name two different pages.
+func (m *model) recapRows() []recapRow {
+	switch m.recap.level {
+	case recapLevelPhase:
+		if i := m.recapPhaseIndex(); i >= 0 {
+			return m.recapPhaseRows(m.recap.model, &m.recap.model.Phases[i], m.recap.collapsed)
+		}
+	case recapLevelPlan:
+		if i := m.recapPlanIndex(); i >= 0 {
+			return m.recapPlanRows(m.recap.model.Phases[m.recapPhaseIndex()].Plans[i])
+		}
+	}
+	return m.recapRootRows()
+}
+
+// recapPhaseIndex is the index of the phase page's subject in the model's own
+// inventory, or -1 when the model no longer carries it.
+func (m *model) recapPhaseIndex() int {
+	for i := range m.recap.model.Phases {
+		if m.recap.model.Phases[i].ID == m.recap.phaseID {
+			return i
+		}
+	}
+	return -1
+}
+
+// recapPlanIndex is the index of the plan page's subject inside the phase being
+// shown, or -1 when it is gone.
+func (m *model) recapPlanIndex() int {
+	pi := m.recapPhaseIndex()
+	if pi < 0 {
+		return -1
+	}
+	plans := m.recap.model.Phases[pi].Plans
+	for i := range plans {
+		if plans[i].ID == m.recap.planID {
+			return i
+		}
+	}
+	return -1
 }
 
 // recapEmptyState is D-07's outside-a-project frame: the log's empty-state
@@ -183,12 +703,17 @@ func (m *model) recapEmptyState() []string {
 }
 
 // recapBreadcrumb is the frame's header band in the recap view: the view's own
-// name and the project it is showing. The project part is the parsed model's
-// published Root — the path the CLI resolved, never os.Getwd — and it appears
-// only once a model has landed, because a breadcrumb naming a root the recap
-// has not read yet would claim a read that has not happened. The line is cut
-// rather than wrapped: a band is exactly one row, and this is the frame's
-// chrome, not the body the wrap rule governs (D-04).
+// name, the project it is showing and the path the user has walked. The project
+// part is the parsed model's published Root — the path the CLI resolved, never
+// os.Getwd — and it appears only once a model has landed, because a breadcrumb
+// naming a root the recap has not read yet would claim a read that has not
+// happened.
+//
+// The path grows as Enter descends and shortens as Esc ascends (D-01). It
+// never wraps and never hides the view's name: a band is exactly one row, so
+// when the line does not fit the milestone clause is dropped first — the part
+// of the line that is not the path — and only then is the line cut, which is
+// the frame chrome's rule and not the body's (D-04).
 func (m *model) recapBreadcrumb() string {
 	line := "recap"
 	if m.recap.valid {
@@ -198,12 +723,54 @@ func (m *model) recapBreadcrumb() string {
 			// can reach the frame (T-04-01).
 			line += " > " + log.Sanitize(filepath.Base(root))
 		}
-		if milestone := m.recap.model.Project.Milestone; milestone != "" {
-			line += " · milestone " + milestone
+		milestone := ""
+		if m.recap.model.Project.Milestone != "" {
+			milestone = " · milestone " + m.recap.model.Project.Milestone
 		}
+		path := m.recapPath()
+		styled := func(s string) string {
+			return truncateCells(render.Style(s, render.SGRBoldYellow, m.profile.Enabled), m.width)
+		}
+		whole := line + path + milestone
+		if lipglossWidth(whole) <= m.width || milestone == "" {
+			return styled(whole)
+		}
+		return styled(line + path)
 	}
 	return truncateCells(render.Style(line, render.SGRBoldYellow, m.profile.Enabled), m.width)
 }
+
+// recapPath is the walked path's breadcrumb tail: the phase the frame shows and
+// the plan under it, each named the way its own level names it. An ascending
+// Esc shortens it by one segment; a level whose subject left the model names no
+// segment, because the body has fallen back to the root.
+func (m *model) recapPath() string {
+	path := ""
+	if m.recap.level == recapLevelRoot {
+		return path
+	}
+	pi := m.recapPhaseIndex()
+	if pi < 0 {
+		return path
+	}
+	phase := m.recap.model.Phases[pi]
+	path += " > " + phase.Num
+	if phase.Name != "" {
+		path += " " + phase.Name
+	}
+	if m.recap.level == recapLevelPhase {
+		return path
+	}
+	if i := m.recapPlanIndex(); i >= 0 {
+		path += " > " + m.recap.model.Phases[pi].Plans[i].ID
+	}
+	return path
+}
+
+// lipglossWidth is the cell width the frame's width arithmetic is written in,
+// spelled once so the breadcrumb's fit test and the truncation beneath it
+// measure the same string the same way.
+func lipglossWidth(s string) int { return ansi.StringWidth(s) }
 
 // recapSectionHeader is one section's heading line. The headings are the
 // mirror's own exported constants, styled the way the mirror styles them, so
@@ -221,32 +788,333 @@ func (m *model) recapPhaseRow(ph *gsd.Phase, countColumn int) string {
 	return render.RecapPhaseLine(m.recap.model, ph, countColumn, m.profile)
 }
 
-// recapRootBody is the root level: D-10's sectioned report, assembled from the
+// recapRootRows is the root level: D-10's sectioned report, assembled from the
 // mirror's exported vocabulary — the same heading constants, the same glyphs,
 // the same measured count column and the same body lines the headless mirror
 // writes. Nothing here derives a fact: every glyph, every count and every
 // clause arrives on the parsed model (D-12). The one line the mirror does not
 // carry is the Position section's progress line, and it too is read from the
 // model — from Totals, never from STATE.md's declared counters (D-09).
-func (m *model) recapRootBody() []string {
+//
+// The phase rows are the level's selectable rows, and each carries the phase's
+// own ID as its identity.
+func (m *model) recapRootRows() []recapRow {
 	mdl := m.recap.model
 	countColumn := render.RecapCountColumn(mdl)
 
-	lines := make([]string, 0, len(mdl.Phases)+len(mdl.State.Blockers)+10)
-	lines = append(lines, m.recapSectionHeader(render.RecapHeadingPosition))
-	lines = append(lines, render.RecapPositionLines(mdl)...)
-	lines = append(lines, recapProgressLine(mdl))
-	lines = append(lines, "")
+	rows := make([]recapRow, 0, len(mdl.Phases)+len(mdl.State.Blockers)+10)
+	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingPosition))...)
+	rows = append(rows, recapTextRows(render.RecapPositionLines(mdl)...)...)
+	rows = append(rows, recapTextRows(recapProgressLine(mdl), "")...)
 
-	lines = append(lines, m.recapSectionHeader(render.RecapHeadingPhases))
+	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingPhases))...)
 	for i := range mdl.Phases {
-		lines = append(lines, m.recapPhaseRow(&mdl.Phases[i], countColumn))
+		rows = append(rows, recapRow{
+			kind: recapRowPhase,
+			id:   mdl.Phases[i].ID,
+			text: m.recapPhaseRow(&mdl.Phases[i], countColumn),
+		})
 	}
-	lines = append(lines, "")
+	rows = append(rows, recapTextRows("")...)
 
-	lines = append(lines, m.recapSectionHeader(render.RecapHeadingAttention))
-	lines = append(lines, render.RecapAttentionLines(mdl)...)
+	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingAttention))...)
+	rows = append(rows, recapTextRows(render.RecapAttentionLines(mdl)...)...)
+	rows = append(rows, recapTextRows("")...)
+	return rows
+}
+
+// recapPhaseRows is the phase level: the phase's own row — the mirror's, so the
+// page opens on the same line the root showed — and then its plans grouped by
+// the wave their own frontmatter declares (D-02). Each wave header is a
+// selectable row carrying the phase-scoped wave key as its identity; each plan
+// row carries the plan's ID.
+//
+// The grouping reads Plan.Wave and nothing else: never a re-parse of the
+// ROADMAP's prose, never a plan's position in the list. Groups ascend by wave
+// number and the plans inside a group keep the model's canonical order, because
+// a stable order is what makes cursor-follow predictable across refreshes.
+func (m *model) recapPhaseRows(mdl gsd.Model, phase *gsd.Phase, collapsed map[string]bool) []recapRow {
+	rows := recapTextRows(m.recapPhaseRow(phase, render.RecapCountColumn(mdl)), "")
+	if len(phase.Plans) == 0 {
+		return append(rows, recapTextRows(render.Style(recapNoPlans, render.SGRDim, m.profile.Enabled))...)
+	}
+	for _, group := range recapWaves(phase.Plans) {
+		key := recapWaveKey(phase.ID, group.wave)
+		fold := recapFoldOpen
+		if collapsed[key] {
+			fold = recapFoldClosed
+		}
+		rows = append(rows, recapRow{
+			kind: recapRowWave,
+			id:   key,
+			text: render.RecapIndent + fold + " " + recapWaveLabel(group),
+		})
+		if collapsed[key] {
+			continue
+		}
+		for _, plan := range group.plans {
+			rows = append(rows, recapRow{kind: recapRowPlan, id: plan.ID, text: recapPlanRow(plan)})
+		}
+	}
+	return rows
+}
+
+// recapWaveGroup is one wave's plans: the wave number the frontmatter declared
+// — nil when the plans declare none — and the plans that declared it, in the
+// model's own order.
+type recapWaveGroup struct {
+	wave  *int
+	plans []gsd.Plan
+}
+
+// recapWaves groups a phase's plans by the wave each one's own frontmatter
+// declares: ascending by wave number, with the plans that declare none in a
+// final group (the flagged assumption — an absent wave is named, never folded
+// into wave 0 or wave 1). The order inside a group is the model's, untouched.
+func recapWaves(plans []gsd.Plan) []recapWaveGroup {
+	groups := make([]recapWaveGroup, 0, 4)
+	at := map[int]int{}
+	var absent []gsd.Plan
+	for _, plan := range plans {
+		if plan.Wave == nil {
+			absent = append(absent, plan)
+			continue
+		}
+		i, ok := at[*plan.Wave]
+		if !ok {
+			groups = append(groups, recapWaveGroup{wave: plan.Wave})
+			i = len(groups) - 1
+			at[*plan.Wave] = i
+		}
+		groups[i].plans = append(groups[i].plans, plan)
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return *groups[i].wave < *groups[j].wave })
+	if len(absent) > 0 {
+		groups = append(groups, recapWaveGroup{plans: absent})
+	}
+	return groups
+}
+
+// recapWaveKey is a wave group's identity: the phase it belongs to and the wave
+// it names, so two phases' wave 1 folds never collide.
+func recapWaveKey(phaseID string, wave *int) string {
+	if wave == nil {
+		return phaseID + "/wave:none"
+	}
+	return phaseID + "/wave:" + strconv.Itoa(*wave)
+}
+
+// recapWaveLabel is the header's own text: the wave number and the group's plan
+// count, always both. Collapsing hides the plans, never the magnitude (D-02),
+// and a group whose plans declared no wave says so rather than showing a number
+// the frontmatter never carried.
+func recapWaveLabel(group recapWaveGroup) string {
+	count := "plans"
+	if len(group.plans) == 1 {
+		count = "plan"
+	}
+	if group.wave == nil {
+		return fmt.Sprintf("Wave not declared · %d %s", len(group.plans), count)
+	}
+	return fmt.Sprintf("Wave %d · %d %s", *group.wave, len(group.plans), count)
+}
+
+// recapPlanRow is one plan row under its wave header: the plan's own id and the
+// status the model derived for it. Both are published fields; the row formats
+// neither.
+func recapPlanRow(plan gsd.Plan) string {
+	text := render.RecapIndent + render.RecapIndent + plan.ID
+	if plan.Status != "" {
+		text += "  " + plan.Status
+	}
+	return text
+}
+
+// recapPlanRows is the plan page: the complete plan of D-03, section by
+// section. Every line is a published field formatted for reading — the page
+// recomputes no status, no count and no flag, and an absent optional renders as
+// its absence rather than as a default that would read as a claim (T-04-07).
+func (m *model) recapPlanRows(plan gsd.Plan) []recapRow {
+	lines := m.recapPlanIdentity(plan)
 	lines = append(lines, "")
+	lines = append(lines, m.recapPlanExecution(plan)...)
+	lines = append(lines, "")
+	lines = append(lines, m.recapMustHaves(plan.MustHaves)...)
+	lines = append(lines, "")
+	lines = append(lines, m.recapSummaryBlock(plan)...)
+	lines = append(lines, "")
+	return recapTextRows(lines...)
+}
+
+// recapPlanIdentity is the page's identity block: the plan's file name and its
+// id. A page always names what it shows, falling back to the other identity the
+// model publishes when the frontmatter left one empty.
+func (m *model) recapPlanIdentity(plan gsd.Plan) []string {
+	lines := []string{m.recapSectionHeader(recapPlanTitle(plan))}
+	if plan.File != "" {
+		lines = append(lines, render.RecapIndent+"file: "+plan.File)
+	}
+	return lines
+}
+
+// recapPlanTitle is the identity block's heading.
+func recapPlanTitle(plan gsd.Plan) string {
+	switch {
+	case plan.ID != "":
+		return "Plan " + plan.ID
+	case plan.File != "":
+		return "Plan " + plan.File
+	}
+	return "Plan"
+}
+
+// recapPlanExecution is the execution block: the plan's status, its wave, its
+// declared dependencies — one entry per line, so a long list wraps rather than
+// being cut — and its autonomy. The wave and the autonomy arrive as pointers: an
+// absent one renders as `not declared`, never as 0 or false, because a default
+// there would tell the reader the artifact says something it does not (T-04-07).
+// A false autonomy is the human-checkpoint signal and renders as the fact it
+// is, never as a warning.
+func (m *model) recapPlanExecution(plan gsd.Plan) []string {
+	status := plan.Status
+	if status == "" {
+		status = recapAbsent
+	}
+	lines := []string{
+		render.RecapIndent + "status: " + status,
+		render.RecapIndent + "wave: " + recapOptionalInt(plan.Wave),
+	}
+	lines = append(lines, recapEntries(render.RecapIndent, "depends_on", plan.DependsOn)...)
+	lines = append(lines, render.RecapIndent+"autonomous: "+recapOptionalBool(plan.Autonomous))
+	return lines
+}
+
+// recapOptionalInt renders a pointer-carried integer: its value, or the absence.
+func recapOptionalInt(value *int) string {
+	if value == nil {
+		return recapAbsent
+	}
+	return strconv.Itoa(*value)
+}
+
+// recapOptionalBool renders a pointer-carried boolean: `true` or `false`, or
+// the absence — never a defaulted value.
+func recapOptionalBool(value *bool) string {
+	if value == nil {
+		return recapAbsent
+	}
+	return strconv.FormatBool(*value)
+}
+
+// recapMustHaves is the must_haves block: the plan's four declared lists, each
+// under its own subheading and each rendered verbatim from the artifact. A list
+// the frontmatter left empty renders as an explicit `none` rather than being
+// omitted, so a reader can tell "declares nothing" from "was not read".
+//
+// The prohibitions are prose: the page never evaluates one, never marks one
+// satisfied or violated, and never invents a verdict the model does not carry.
+func (m *model) recapMustHaves(mustHaves gsd.MustHaves) []string {
+	lines := []string{render.RecapIndent + "must_haves:"}
+	lines = append(lines, recapEntries(render.RecapIndent, "truths", mustHaves.Truths)...)
+	lines = append(lines, recapEntries(render.RecapIndent, "artifacts", recapMustHaveItems(mustHaves.Artifacts))...)
+	lines = append(lines, recapEntries(render.RecapIndent, "key_links", recapMustHaveItems(mustHaves.KeyLinks))...)
+	lines = append(lines, recapEntries(render.RecapIndent, "prohibitions", mustHaves.Prohibitions)...)
+	return lines
+}
+
+// recapMustHaveItems renders an artifacts or key_links list's entries as lines:
+// the item's own published fields joined, never a field the model did not
+// publish, and an item that publishes nothing renders nothing.
+func recapMustHaveItems(items []gsd.MustHaveItem) []string {
+	entries := make([]string, 0, len(items))
+	for _, item := range items {
+		if text := recapMustHaveItem(item); text != "" {
+			entries = append(entries, text)
+		}
+	}
+	return entries
+}
+
+// recapMustHaveItem is one artifact or key-link entry as one line. A string item
+// keeps its text in Path; a structured artifact carries path and provides; a
+// key link carries the from/to/via endpoints.
+func recapMustHaveItem(item gsd.MustHaveItem) string {
+	switch {
+	case item.Path != "" && item.Provides != "":
+		return item.Path + " — " + item.Provides
+	case item.Path != "":
+		return item.Path
+	case item.From != "" || item.To != "":
+		text := item.From
+		if item.To != "" {
+			if text != "" {
+				text += " -> "
+			}
+			text += item.To
+		}
+		if item.Via != "" {
+			text += " via " + item.Via
+		}
+		return text
+	}
+	return item.Raw
+}
+
+// recapSummaryBlock is the plan's summary section: the summary's status, its
+// coverage entries and the key files it says it created and modified. No
+// summary renders as `summary: none` — a state, not a blank band — and a
+// summary whose frontmatter could not be decoded says so rather than rendering
+// its empty decode as truth.
+func (m *model) recapSummaryBlock(plan gsd.Plan) []string {
+	if plan.Summary == nil {
+		return []string{render.RecapIndent + "summary: " + recapNone}
+	}
+	summary := plan.Summary
+	lines := []string{render.RecapIndent + "summary:"}
+	if summary.Unread {
+		return append(lines, recapIndent2+"unread - the frontmatter could not be decoded")
+	}
+	status := summary.Status
+	if status == "" {
+		status = recapAbsent
+	}
+	lines = append(lines, recapIndent2+"status: "+status)
+	lines = append(lines, recapEntries(recapIndent2, "coverage", recapCoverageEntries(summary.Coverage))...)
+	lines = append(lines, recapEntries(recapIndent2, "key files created", summary.KeyFiles.Created)...)
+	lines = append(lines, recapEntries(recapIndent2, "key files modified", summary.KeyFiles.Modified)...)
+	return lines
+}
+
+// recapCoverageEntries is the summary's coverage list as lines: each entry's id
+// and description, the two text fields that name it.
+func recapCoverageEntries(coverage []gsd.SummaryCoverage) []string {
+	entries := make([]string, 0, len(coverage))
+	for _, entry := range coverage {
+		switch {
+		case entry.ID != "" && entry.Description != "":
+			entries = append(entries, entry.ID+" — "+entry.Description)
+		case entry.ID != "":
+			entries = append(entries, entry.ID)
+		default:
+			entries = append(entries, entry.Description)
+		}
+	}
+	return entries
+}
+
+// recapEntries renders one labelled list at one indent: the label, then one line
+// per entry one step deeper, and the explicit `none` when the artifact declares
+// nothing — a list's emptiness is said, never left to read as a section that was
+// not rendered.
+func recapEntries(indent, label string, entries []string) []string {
+	if len(entries) == 0 {
+		return []string{indent + label + ": " + recapNone}
+	}
+	lines := make([]string, 0, len(entries)+1)
+	lines = append(lines, indent+label+":")
+	for _, entry := range entries {
+		lines = append(lines, indent+render.RecapIndent+"- "+entry)
+	}
 	return lines
 }
 

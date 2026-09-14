@@ -241,6 +241,48 @@ func (s *ptySession) waitForOutput(t *testing.T, want string, timeout time.Durat
 	}
 }
 
+// mark is a position in the session's output stream, taken before driving a leg
+// whose target pattern the session has already displayed earlier.
+func (s *ptySession) mark() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.out.Len()
+}
+
+// waitForOutputAfter blocks until the session's output past mark carries want.
+// waitForOutput matches everything the session has ever written, which is
+// exactly wrong for the legs that return to a state the session already showed:
+// the drill-down's ascent waits for the root frame to come back, and the root
+// frame's own heading was in the buffer before the descent. A pattern that
+// straddles the mark still counts — the match has to *end* after it — so a frame
+// split across two reads is not missed. The timer is a deadline that fails the
+// test, never a synchronization step.
+func (s *ptySession) waitForOutputAfter(t *testing.T, mark int, want string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	from := 0
+	if mark > len(want)-1 {
+		from = mark - len(want) + 1
+	}
+	for {
+		s.mu.Lock()
+		out := s.out.String()
+		notify := s.notify
+		s.mu.Unlock()
+		if i := strings.Index(out[from:], want); i >= 0 && from+i+len(want) > mark {
+			return
+		}
+		select {
+		case <-notify:
+		case <-s.done:
+			t.Fatalf("the session ended before %q appeared past the mark:\n%q", want, s.snapshot())
+		case <-deadline.C:
+			t.Fatalf("no %q in the session output within %v past the mark:\n%q", want, timeout, s.snapshot())
+		}
+	}
+}
+
 // signal sends sig to the binary itself, read from the pidfile the payload
 // wrote before exec'ing it.
 func (s *ptySession) signal(t *testing.T, sig syscall.Signal) {

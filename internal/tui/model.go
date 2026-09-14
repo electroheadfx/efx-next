@@ -831,7 +831,10 @@ func (m *model) syncRecap() {
 	m.recap.vp.SetWidth(max(1, m.width))
 	m.recap.vp.SetHeight(m.recapBodyRows())
 	if m.view == viewRecap {
-		m.recap.vp.SetContentLines(m.recapBody())
+		// The recap's body is published through its own single write path, which
+		// re-applies the level's stored cursor and scroll: a resize or a refresh
+		// re-renders the level the user walked to rather than resetting it (D-06).
+		m.recapPublish()
 	}
 }
 

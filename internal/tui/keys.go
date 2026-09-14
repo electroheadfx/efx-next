@@ -121,6 +121,26 @@ func (k KeyMap) switchHint(to string) key.Binding {
 	return hint
 }
 
+// enterHint returns Enter worded for the recap (D-01's descent). There is one
+// Enter binding — the log's runs the search prompt — and only the help text
+// differs, chosen here for the same reason switchHint chooses the switch's: the
+// overlay is what renders it, so the wording is picked at the render site.
+func (k KeyMap) enterHint() key.Binding {
+	hint := k.Enter
+	hint.SetHelp("enter", "open")
+	return hint
+}
+
+// escHint returns Esc worded for the recap: one press ascends one level, so
+// `back` is what the key does here. In the log the same key closes the overlay
+// or clears the filter, which is why the binding carries its meaning per view
+// rather than one description for both.
+func (k KeyMap) escHint() key.Binding {
+	hint := k.Esc
+	hint.SetHelp("esc", "back")
+	return hint
+}
+
 // fullHelp returns the `?` overlay's groups for one view. The log's groups are
 // the UI-SPEC's seven in their declared order — Move / Page / Pan / Search /
 // View / Copy / Quit — with the view switch in the View group; the recap
@@ -132,6 +152,7 @@ func (k KeyMap) fullHelp(view viewKind) [][]key.Binding {
 		return [][]key.Binding{
 			{k.Up, k.Down},
 			{k.PageDown, k.PageUp, k.HalfDown, k.HalfUp},
+			{k.enterHint(), k.escHint()},
 			{k.switchHint("log")},
 			{k.Help, k.Quit, k.Interrupt},
 		}

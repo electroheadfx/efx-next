@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -642,6 +643,441 @@ func TestRecapFixtureFacts(t *testing.T) {
 		}
 		if frozen := strings.TrimSuffix(string(raw), "\n"); frozen != harness {
 			t.Fatalf("the frozen root frame is not what the fixture parses to:\n%s\n---\n%s", frozen, harness)
+		}
+	})
+}
+
+// enterMsg and escMsg are the presses a terminal sends for the two keys the
+// drill-down is made of.
+func enterMsg() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyEnter} }
+func escMsg() tea.KeyPressMsg   { return tea.KeyPressMsg{Code: tea.KeyEsc} }
+
+// stepTo walks the current level's cursor onto the row carrying id with the real
+// movement key — the user's path, never a direct write of recap.selectedID — and
+// fails the test when id is not on the level's cursor path.
+func stepTo(t *testing.T, m *model, id string) {
+	t.Helper()
+	rows := m.recapBody()
+	ids := m.recapSelectableIDs(rows)
+	selected := m.recapResolved(rows)
+	at, target := -1, -1
+	for i, candidate := range ids {
+		if candidate == selected {
+			at = i
+		}
+		if candidate == id {
+			target = i
+		}
+	}
+	if at < 0 {
+		t.Fatalf("the level's cursor is on no selectable row: %q", ids)
+	}
+	if target < 0 {
+		t.Fatalf("%q is not on the level's cursor path: %q", id, ids)
+	}
+	for i := at; i != target; {
+		if target > i {
+			pressKey(m, keyMsg('j'))
+			i++
+			continue
+		}
+		pressKey(m, keyMsg('k'))
+		i--
+	}
+	if row, ok := m.recapSelectedRow(); !ok || row.id != id {
+		t.Fatalf("the cursor landed on %+v, want %q", row, id)
+	}
+}
+
+// enterFixturePhase drives the fixture model into the phase page for id: the
+// keys a user presses, so the level, the cursor and the scroll are the ones the
+// program reaches rather than an assembled state.
+func enterFixturePhase(t *testing.T, m *model, id string) {
+	t.Helper()
+	stepTo(t, m, id)
+	pressKey(m, enterMsg())
+	if m.recap.level != recapLevelPhase || m.recap.phaseID != id {
+		t.Fatalf("Enter left the recap at level %v phase %q, want the page for %q",
+			m.recap.level, m.recap.phaseID, id)
+	}
+}
+
+// rowTexts is a row list's text, for failure messages.
+func rowTexts(rows []recapRow) []string {
+	texts := make([]string, 0, len(rows))
+	for _, row := range rows {
+		texts = append(texts, row.text)
+	}
+	return texts
+}
+
+// phaseLevelFixture is the in-process phase the grouping rules are asserted
+// against: five plans, four of them declaring three different waves and one
+// declaring none, listed out of wave order and with wave 1's two plans out of
+// canonical order on purpose. Wave 1's order is the claim "the view keeps the
+// model's order and never re-sorts a group" — a sorted input could not tell the
+// two apart — and the scattered wave numbers make the header order provably the
+// declared number's and not the list position's.
+func phaseLevelFixture() gsd.Model {
+	first, second, third := 1, 2, 3
+	autonomous := false
+	m := gsd.Model{
+		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true},
+		Phases: []gsd.Phase{{
+			ID: "1", Num: "01", Name: "Waves", PlanCount: 5,
+			Plans: []gsd.Plan{
+				{ID: "01-02", Wave: &first, Status: "planned"},
+				{ID: "01-01", Wave: &first, Status: "complete"},
+				{ID: "01-03", Wave: &third, Status: "planned"},
+				{ID: "01-04", Status: "planned", Autonomous: &autonomous},
+				{ID: "01-05", Wave: &second, Status: "planned"},
+			},
+		}},
+	}
+	m.Project.Current = &m.Phases[0]
+	m.RecomputeTotals()
+	return m
+}
+
+// phaseLevelModel is the in-process half of the grouping assertions: a model
+// whose parse seam is the fixture above, already standing on its single phase's
+// page with the cursor on the first wave header.
+func phaseLevelModel(t *testing.T) *model {
+	t.Helper()
+	m := switchTestModel(t, 24)
+	m.recapParse = func() (gsd.Model, error) { return phaseLevelFixture(), nil }
+	enterRecapView(t, m)
+	pressKey(m, enterMsg())
+	if m.recap.level != recapLevelPhase || m.recap.phaseID != "1" {
+		t.Fatalf("Enter left the recap at level %v phase %q, want the fixture phase's page",
+			m.recap.level, m.recap.phaseID)
+	}
+	return m
+}
+
+// wantRow is one expected row of a level's page, in the order it is drawn.
+type wantRow struct {
+	kind recapRowKind
+	id   string
+}
+
+// assertRows pins a level's rows — their kinds, their identities and their
+// order — one row per entry, which is what makes a grouping claim checkable
+// rather than eyeballed.
+func assertRows(t *testing.T, rows []recapRow, want []wantRow) {
+	t.Helper()
+	if len(rows) != len(want) {
+		t.Fatalf("the page holds %d rows, want %d:\n%q", len(rows), len(want), rowTexts(rows))
+	}
+	for i, w := range want {
+		if rows[i].kind != w.kind || rows[i].id != w.id {
+			t.Errorf("row %d is (kind %v, id %q), want (kind %v, id %q):\n%q",
+				i, rows[i].kind, rows[i].id, w.kind, w.id, rowTexts(rows))
+		}
+	}
+}
+
+// TestRecapPhaseBody is D-01 and D-02's in-process proof at the second level:
+// Enter on a phase row opens that phase's own full-body page — the mirror's phase
+// row, then its plans grouped under the wave headers their own frontmatter
+// declares — Enter on a header folds it without losing its number or its count,
+// Enter on a plan row descends, and Esc walks back up without ever quitting. The
+// grouping claims are asserted on the level's own rows, which is the structure
+// the viewport receives; the frame literals and the frozen golden are the
+// user-visible half.
+func TestRecapPhaseBody(t *testing.T) {
+	t.Run("Enter opens the phase page and Esc returns to the root", func(t *testing.T) {
+		m, parsed := recapFixtureModel(t)
+
+		// The root cursor opens on the model's own current phase, so the fixture's
+		// two-phase tree is walked rather than defaulted into.
+		row, ok := m.recapSelectedRow()
+		if !ok || row.kind != recapRowPhase {
+			t.Fatalf("the root cursor is not on a phase row: %+v", row)
+		}
+		if parsed.Project.Current == nil || row.id != parsed.Project.Current.ID {
+			t.Fatalf("the root cursor is on phase %q, want the model's current phase", row.id)
+		}
+		defaultRoot := row.id
+		// Walk to the page's subject before descending, so "the root came back
+		// where it was left" is a claim about the walk and not about the default.
+		stepTo(t, m, "2")
+		wantRoot := "2"
+		if wantRoot == defaultRoot {
+			t.Fatal("the page's subject is the model's current phase, so the restore assertion would be vacuous")
+		}
+
+		enterFixturePhase(t, m, "2")
+		// The breadcrumb names the path, and the body is the phase's own page: the
+		// root's sections are gone (D-01's level replacement).
+		if frame := m.render(); !strings.Contains(frame, "recap > efx-next > 02 Fixture Phase") {
+			t.Errorf("the phase frame's breadcrumb does not name the path:\n%s", frame)
+		} else if strings.Contains(frame, render.RecapHeadingPosition) {
+			t.Errorf("the root report is still on screen below the phase page:\n%s", frame)
+		}
+
+		// Esc ascends exactly one level, and returns the root to the phase its
+		// cursor was on rather than to the first row.
+		if cmd := pressKey(m, escMsg()); cmd != nil {
+			t.Error("Esc at the phase level returned a command, so it is not purely an ascent")
+		}
+		if m.recap.level != recapLevelRoot || m.recap.phaseID != "" {
+			t.Fatalf("Esc left the recap at level %v phase %q, want the root", m.recap.level, m.recap.phaseID)
+		}
+		if got, ok := m.recapSelectedRow(); !ok || got.id != wantRoot {
+			t.Errorf("the root cursor came back on %+v, want %q", got, wantRoot)
+		}
+		// Esc at the root is a no-op: `q` and ctrl+c keep the only quit jobs.
+		if cmd := pressKey(m, escMsg()); cmd != nil {
+			t.Error("Esc at the root returned a command, so it is not inert")
+		}
+		if m.recap.level != recapLevelRoot {
+			t.Fatalf("Esc at the root moved the recap to level %v", m.recap.level)
+		}
+	})
+
+	t.Run("the groups ascend by declared wave and keep the model's order", func(t *testing.T) {
+		m := phaseLevelModel(t)
+		rows := m.recapBody()
+		assertRows(t, rows, []wantRow{
+			{recapRowText, ""}, // the mirror's phase row
+			{recapRowText, ""}, // the blank separator under it
+			{recapRowWave, "1/wave:1"},
+			{recapRowPlan, "01-02"},
+			{recapRowPlan, "01-01"},
+			{recapRowWave, "1/wave:2"},
+			{recapRowPlan, "01-05"},
+			{recapRowWave, "1/wave:3"},
+			{recapRowPlan, "01-03"},
+			{recapRowWave, "1/wave:none"},
+			{recapRowPlan, "01-04"},
+		})
+		// The blank row is the layout's own separator, never a stray line.
+		if rows[1].text != "" {
+			t.Errorf("the separator row under the identity row reads %q, want a blank line", rows[1].text)
+		}
+		// Each header states its own wave and its own magnitude, and the plans that
+		// declared no wave are named rather than folded into wave 0 or wave 1.
+		for i, want := range map[int]string{
+			2: "Wave 1 · 2 plans",
+			5: "Wave 2 · 1 plan",
+			7: "Wave 3 · 1 plan",
+			9: "Wave not declared · 1 plan",
+		} {
+			if text := rows[i].text; !strings.Contains(text, want) {
+				t.Errorf("the header at row %d reads %q, want it to state %q", i, text, want)
+			}
+		}
+		// The plan rows carry the status the model derived and the ID the model
+		// published, in the order the model lists them.
+		if text := rows[3].text; !strings.Contains(text, "01-02") {
+			t.Errorf("wave 1's first plan row reads %q", text)
+		}
+		// The identity row is the mirror's phase row, glyph and all, so the page
+		// opens on the line the root showed.
+		if !strings.Contains(rows[0].text, render.GlyphCurrent+" 01 Waves") {
+			t.Errorf("the page's identity row is not the mirror's phase row: %q", rows[0].text)
+		}
+	})
+
+	t.Run("Enter folds a header and keeps its number and count", func(t *testing.T) {
+		m := phaseLevelModel(t)
+		header, ok := m.recapSelectedRow()
+		if !ok || header.kind != recapRowWave || header.id != "1/wave:1" {
+			t.Fatalf("the page's cursor opens on %+v, want the first wave header", header)
+		}
+		before := m.recapBody()
+
+		pressKey(m, enterMsg())
+		after := m.recapBody()
+		// The two plans under wave 1 are gone and nothing else moved.
+		if len(after) != len(before)-2 {
+			t.Fatalf("folding wave 1 left %d rows, want %d:\n%q", len(after), len(before)-2, rowTexts(after))
+		}
+		folded := after[2]
+		if !strings.Contains(folded.text, recapFoldClosed) {
+			t.Errorf("the folded header does not show the closed fold glyph: %q", folded.text)
+		}
+		for _, want := range []string{"Wave 1", "2 plans"} {
+			if !strings.Contains(folded.text, want) {
+				t.Errorf("the folded header lost %q: %q", want, folded.text)
+			}
+		}
+		// The cursor never left the header it toggled, so a second Enter undoes
+		// the first.
+		if row, ok := m.recapSelectedRow(); !ok || row.id != header.id {
+			t.Fatalf("the cursor moved off the header it folded: %+v", row)
+		}
+		pressKey(m, enterMsg())
+		if got := rowTexts(m.recapBody()); strings.Join(got, "\n") != strings.Join(rowTexts(before), "\n") {
+			t.Errorf("a second Enter did not restore the group:\n%q", got)
+		}
+	})
+
+	t.Run("Enter descends a plan row and the ascent keeps the plan row", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		enterFixturePhase(t, m, "2")
+
+		stepTo(t, m, "02-01")
+		pressKey(m, enterMsg())
+		if m.recap.level != recapLevelPlan || m.recap.planID != "02-01" || m.recap.phaseID != "2" {
+			t.Fatalf("Enter on the plan row left the recap at level %v phase %q plan %q",
+				m.recap.level, m.recap.phaseID, m.recap.planID)
+		}
+		if frame := m.render(); !strings.Contains(frame, "recap > efx-next > 02 Fixture Phase > 02-01") {
+			t.Errorf("the plan frame's breadcrumb does not name the whole path:\n%s", frame)
+		}
+
+		// Enter on the plan page is a no-op: the page restates itself, unchanged.
+		before := strings.Join(rowTexts(m.recapBody()), "\n")
+		if cmd := pressKey(m, enterMsg()); cmd != nil {
+			t.Error("Enter on the plan page returned a command")
+		}
+		if m.recap.level != recapLevelPlan {
+			t.Fatalf("Enter on the plan page moved the recap to level %v", m.recap.level)
+		}
+		if after := strings.Join(rowTexts(m.recapBody()), "\n"); after != before {
+			t.Errorf("Enter on the plan page changed the page:\n%s\n---\n%s", after, before)
+		}
+
+		// One Esc per level, and the phase page comes back with its cursor still on
+		// the plan row it descended from (D-06).
+		pressKey(m, escMsg())
+		if m.recap.level != recapLevelPhase || m.recap.phaseID != "2" || m.recap.planID != "" {
+			t.Fatalf("the first Esc left the recap at level %v phase %q plan %q",
+				m.recap.level, m.recap.phaseID, m.recap.planID)
+		}
+		if got := m.recapResolved(m.recapBody()); got != "02-01" {
+			t.Errorf("the phase page came back with its cursor on %q, want the plan it left", got)
+		}
+		pressKey(m, escMsg())
+		if m.recap.level != recapLevelRoot {
+			t.Fatalf("the second Esc left the recap at level %v, want the root", m.recap.level)
+		}
+	})
+
+	t.Run("a phase with no plans descends and states the zero", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		enterRecapView(t, m)
+		// The fixture's current phase carries no plans at all.
+		pressKey(m, enterMsg())
+		if m.recap.level != recapLevelPhase || m.recap.phaseID != "2" {
+			t.Fatalf("Enter left the recap at level %v phase %q, want the empty phase's page",
+				m.recap.level, m.recap.phaseID)
+		}
+		rows := m.recapBody()
+		if len(rows) != 3 || rows[2].text != recapNoPlans {
+			t.Fatalf("the empty phase's page is %q, want the identity row, the separator and the zero in one line", rowTexts(rows))
+		}
+		if frame := m.render(); !strings.Contains(frame, recapNoPlans) {
+			t.Errorf("the empty phase's frame does not state the zero:\n%s", frame)
+		}
+	})
+
+	t.Run("two renders of the same fixture are identical", func(t *testing.T) {
+		first, _ := recapFixtureModel(t)
+		enterFixturePhase(t, first, "2")
+		after := renderRecapFrame(t, first, 80, 24)
+
+		// A second, independent parse of the fixture drives a second model through
+		// the same keys: the group order is the model's order, so nothing about the
+		// page may depend on the walk that reached it.
+		second, _ := recapFixtureModel(t)
+		enterFixturePhase(t, second, "2")
+		again := renderRecapFrame(t, second, 80, 24)
+		if again != after {
+			t.Fatalf("two renders of the fixture's phase page differ:\n%s\n---\n%s", again, after)
+		}
+	})
+
+	t.Run("the recap's own overlay names the keys the drill-down adds", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		enterFixturePhase(t, m, "2")
+		pressKey(m, keyMsg('?'))
+
+		body := m.helpBody()
+		if !strings.Contains(body, "enter") || !strings.Contains(body, "open") {
+			t.Errorf("the recap's overlay does not name the descent's Enter:\n%s", body)
+		}
+		if !strings.Contains(body, "esc") || !strings.Contains(body, "back") {
+			t.Errorf("the recap's overlay does not name the ascent's Esc:\n%s", body)
+		}
+	})
+
+	t.Run("the phase frame is frozen at 80x24", func(t *testing.T) {
+		m, parsed := recapFixtureModel(t)
+		enterFixturePhase(t, m, "2")
+		plan := parsed.Phases[1].Plans[0]
+
+		got := renderRecapFrame(t, m, 80, 24)
+		goldenBytes(t, "golden-recap-phase-80x24", got, render.Profile{})
+
+		// The page is the phase's own: the mirror's row, the wave header the plan's
+		// own frontmatter declares and the plan row under it.
+		wave := "unknown"
+		if plan.Wave != nil {
+			wave = strconv.Itoa(*plan.Wave)
+		}
+		// The identity row is the mirror's own line over the same model, spelled
+		// once and rendered by both surfaces — not a second layout of it.
+		identity := render.RecapPhaseLine(parsed, &parsed.Phases[1], render.RecapCountColumn(parsed), render.Profile{})
+		for _, want := range []string{
+			"recap > efx-next > 02 Fixture Phase",
+			identity,
+			gutterMarker + " " + recapFoldOpen + " Wave " + wave,
+			"1 plan",
+			plan.ID,
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the frozen phase frame lacks %q:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, render.RecapHeadingAttention) {
+			t.Errorf("the frozen phase frame carries the root's Attention section:\n%s", got)
+		}
+		// Colour is the designed overlay, never the designed content: a
+		// regeneration cannot write an escape byte into the monochrome fixture
+		// unnoticed (T-04-06).
+		if strings.ContainsRune(got, '\x1b') {
+			t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
+		}
+		// Every declared pane size: the page wraps rather than being cut (D-04).
+		assertRecapFits(t, m)
+	})
+
+	t.Run("collapsing keeps the wave number and the plan count on screen", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		enterFixturePhase(t, m, "2")
+
+		expanded := m.render()
+		header, ok := m.recapSelectedRow() // the wave header the page opens on
+		if !ok || header.kind != recapRowWave {
+			t.Fatalf("the page's cursor does not open on the wave header: %+v", header)
+		}
+		pressKey(m, enterMsg())
+		collapsed := m.render()
+
+		// D-02's rule, both ways round: the folded header still states the wave and
+		// how much the wave holds, so collapsing never hides the magnitude.
+		for name, frame := range map[string]string{"expanded": expanded, "collapsed": collapsed} {
+			for _, want := range []string{"Wave 2", "1 plan"} {
+				if !strings.Contains(frame, want) {
+					t.Errorf("the %s phase frame lost %q:\n%s", name, want, frame)
+				}
+			}
+		}
+		// The header the user folded is the row the marker sits on in both frames,
+		// so the fold is visible as the same row folding rather than a row moving.
+		marked := gutterMarker + " " + recapFoldOpen + " Wave 2"
+		if !strings.Contains(expanded, marked) {
+			t.Errorf("the expanded phase frame does not mark the wave header:\n%s", expanded)
+		}
+		if !strings.Contains(collapsed, gutterMarker+" "+recapFoldClosed+" Wave 2") {
+			t.Errorf("the collapsed phase frame does not mark the folded header:\n%s", collapsed)
+		}
+		// Collapsing hides the plans and nothing else.
+		if strings.Contains(collapsed, "02-01") {
+			t.Errorf("the collapsed frame still shows the plan row:\n%s", collapsed)
 		}
 	})
 }

@@ -368,7 +368,8 @@ func (m *model) helpBody() string {
 	// The halves keep the declared order: the viewport's keys (the log's Move,
 	// Page and Pan; the recap's Move and Page) stay in the left column, the
 	// actions take the right one. The log splits 9 lines against 10 now that
-	// its View group carries the switch; the recap splits 6 against 4.
+	// its View group carries the switch; the recap splits 6 against 6, its
+	// Enter/Esc group having joined its switch and quit groups.
 	mid := len(groups) / 2
 	left := strings.Join(helpColumn(groups[:mid], h), "\n")
 	right := strings.Join(helpColumn(groups[mid:], h), "\n")
