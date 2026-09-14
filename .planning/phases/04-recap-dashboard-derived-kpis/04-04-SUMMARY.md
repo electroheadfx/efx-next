@@ -239,5 +239,5 @@ None - no external service configuration required.
 ## Self-Check: PASSED
 
 - All four files this plan created exist on disk (`internal/tui/recapsource.go`, `internal/tui/recapsource_test.go`, both freshness goldens) plus this SUMMARY.
-- All four commits exist in the repository history: `40e8214`, `eb7dc6c`, `83f6cc9`, `ac13070`.
-- `commits: 4` measured with `git rev-list --count 3a1b603cea32f799444c773d113a1fbc2a1a0130..HEAD`.
+- All four commits exist in the repository history: `40e8214`, `eb7dc6c`, `83f6cc9`, `ac13070` — FOUND.
+- `actuals.commits: 4` is the ledger measurement taken at SUMMARY-write time — `git rev-list --count 3a1b603cea32f799444c773d113a1fbc2a1a0130..HEAD` over the four task commits, before the plan-metadata commit that carries this file. The count at any later HEAD is larger by that commit and by every plan committed after it.
