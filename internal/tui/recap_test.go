@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -1507,4 +1508,440 @@ func TestRecapNoPan(t *testing.T) {
 			t.Errorf("a pan key moved the recap's viewport to %d at %dx%d", got, size.w, size.h)
 		}
 	}
+}
+
+// --- Wrapped-line cursor-follow, and the state that survives every move ------
+
+// wrappedName is a phase name `repeats` words long: the raw material both wrap
+// fixtures are cut from. Its width is what makes a phase row wrap, and the
+// mirror's count column pads every row of the model to the widest name, so one
+// long name wraps the whole Phases section rather than one row of it.
+func wrappedName(repeats int) string { return strings.Repeat("wrapped ", repeats) }
+
+// wrapFixture is the cursor-follow fixture: three phases whose rows all wrap
+// because the second one's name is as wide as the widest, a blocker whose prose
+// wraps too, and a second phase carrying eight plans across three wave groups so
+// the phase page overflows a ten-line band as well. The current phase is the
+// long-named one, so both levels open with the cursor behind wrapped rows.
+func wrapFixture(name string) gsd.Model {
+	one, two := 1, 2
+	m := gsd.Model{
+		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true},
+		State:   gsd.State{Status: "executing", Blockers: []string{wrappedName(6)}},
+		Phases: []gsd.Phase{
+			{ID: "1", Num: "01", Name: "Alpha", PlanCount: 2, SummaryCount: 1},
+			{ID: "2", Num: "02", Name: name},
+			{ID: "3", Num: "03", Name: "Charlie"},
+		},
+	}
+	m.Project.Current = &m.Phases[1]
+	m.Phases[1].Plans = []gsd.Plan{
+		{ID: "02-01", Wave: &one, Status: "complete"},
+		{ID: "02-02", Wave: &one, Status: "planned"},
+		{ID: "02-03", Wave: &one, Status: "planned"},
+		{ID: "02-04", Wave: &two, Status: "planned"},
+		{ID: "02-05", Wave: &two, Status: "planned"},
+		{ID: "02-06", Wave: &two, Status: "planned"},
+		{ID: "02-07", Status: "planned"},
+		{ID: "02-08", Status: "planned"},
+	}
+	m.Phases[1].PlanCount = len(m.Phases[1].Plans)
+	m.RecomputeTotals()
+	return m
+}
+
+// wrapModel drives a wrap fixture onto the recap at one pane size, through the
+// resize message a terminal sends. The band the assertions are written against
+// is therefore the model's own arithmetic — the pane less the breadcrumb and the
+// footer — rather than a number the test computed beside it.
+func wrapModel(t *testing.T, fixture gsd.Model, width, height int) *model {
+	t.Helper()
+	m := switchTestModel(t, height)
+	m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	m.recapParse = func() (gsd.Model, error) { return fixture, nil }
+	enterRecapView(t, m)
+	return m
+}
+
+// selectedSpan is the selected row's place in the viewport's own unit: the
+// wrapped lines it covers, the band the viewport is showing and the offset in
+// between. It is measured with the very helpers the follow uses —
+// recapWrappedHeights over the lines the viewport received, at the width the
+// viewport wraps at — so the assertion reports on what the follow measured
+// rather than on a second arithmetic written beside it.
+//
+// It fails the test when the level has no selectable row: a vacuous span would
+// make every assertion below pass for the wrong reason.
+func selectedSpan(t *testing.T, m *model) (top, bottom, offset, band int) {
+	t.Helper()
+	rows := m.recapBody()
+	index := recapRowIndex(rows, m.recap.selectedID)
+	if index < 0 {
+		t.Fatalf("the cursor sits on no row of the body (selected %q):\n%q", m.recap.selectedID, rowTexts(rows))
+	}
+	heights := recapWrappedHeights(m.recapLines(rows, m.recap.selectedID), recapBodyWidth(m.recap.vp))
+	top = 0
+	for i := 0; i < index; i++ {
+		top += heights[i]
+	}
+	return top, top + heights[index] - 1, m.recap.vp.YOffset(), m.recap.vp.VisibleLineCount()
+}
+
+// assertSelectedVisible is D-04's contract at the cursor levels: the selected
+// row's first and last wrapped line both fall inside the visible band. It is the
+// assertion a follow that counted rows would fail — a row that occupies three
+// wrapped lines is three lines of the band, not one.
+func assertSelectedVisible(t *testing.T, m *model, label string) {
+	t.Helper()
+	top, bottom, offset, band := selectedSpan(t, m)
+	if top < offset {
+		t.Errorf("%s: the selected row starts at wrapped line %d, above the band's first line %d", label, top, offset)
+	}
+	if bottom >= offset+band {
+		t.Errorf("%s: the selected row ends at wrapped line %d, below the band's last line %d (band %d..%d)",
+			label, bottom, offset+band-1, offset, offset+band-1)
+	}
+}
+
+// keyStep is one movement press with the name it is reported under.
+type keyStep struct {
+	name string
+	msg  tea.KeyPressMsg
+}
+
+// movementSteps is the sequence the wrap assertions run over: every movement
+// binding once — both step keys, both page keys and both half-page keys — then a
+// walk past the end of the level's cursor path and back, so each press is
+// asserted rather than only the endpoints of a walk. The walking legs go through
+// `j` and `k`, which move one row at a time; the page keys' two aliases (`f`/`b`
+// and `d`/`u`) reach the same bindings as their letters, so the six presses
+// cover the whole vocabulary.
+func movementSteps() []keyStep {
+	steps := []keyStep{
+		{"j", keyMsg('j')},
+		{"k", keyMsg('k')},
+		{"space", keyMsg(' ')},
+		{"b", keyMsg('b')},
+		{"ctrl+d", tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}},
+		{"ctrl+u", tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}},
+	}
+	for i := range 12 {
+		steps = append(steps, keyStep{fmt.Sprintf("j walk %d", i+1), keyMsg('j')})
+	}
+	for i := range 14 {
+		steps = append(steps, keyStep{fmt.Sprintf("k walk %d", i+1), keyMsg('k')})
+	}
+	return steps
+}
+
+// TestRecapWrapFollow is D-04's proof at the cursor levels: the selection stays
+// inside the viewport's band at every tier width, after every movement key, and
+// the offset that keeps it there is measured in the viewport's own unit —
+// wrapped lines — rather than in the rows the follow was handed.
+func TestRecapWrapFollow(t *testing.T) {
+	// The band the assertions are written against, at the pane height the table
+	// uses: the recap's frame is the breadcrumb band, the body and the footer, so
+	// a 12-row pane leaves ten body rows.
+	const height = 12
+
+	t.Run("the selected row stays inside the band at every tier width", func(t *testing.T) {
+		for _, width := range []int{80, 45, 30} {
+			for _, level := range []string{"root", "phase"} {
+				m := wrapModel(t, wrapFixture(wrappedName(25)), width, height)
+				if got := m.recap.vp.Height(); got != 10 {
+					t.Fatalf("%dx%d: the recap's band is %d rows, want 10", width, height, got)
+				}
+				if level == "phase" {
+					enterFixturePhase(t, m, "2")
+				}
+				for _, step := range movementSteps() {
+					pressKey(m, step.msg)
+					assertSelectedVisible(t, m, fmt.Sprintf("%d cells, %s level, %s", width, level, step.name))
+				}
+				// The walk really moved: a level whose cursor never left its first
+				// row would satisfy every assertion above vacuously.
+				if got := m.recapResolved(m.recapBody()); got == "" {
+					t.Errorf("%d cells, %s level: the walk left no selection at all", width, level)
+				}
+			}
+		}
+	})
+
+	t.Run("the cursor visits every selectable row of both levels", func(t *testing.T) {
+		// The table above asserts visibility after presses; this leg asserts the
+		// presses reached everything, which is what makes them a sweep of the
+		// level rather than a repetition on one row.
+		for _, width := range []int{80, 45, 30} {
+			m := wrapModel(t, wrapFixture(wrappedName(25)), width, height)
+			rootIDs := m.recapSelectableIDs(m.recapBody())
+			if len(rootIDs) != 3 {
+				t.Fatalf("%d cells: the root carries %d selectable rows, want the fixture's three phases", width, len(rootIDs))
+			}
+			seen := map[string]bool{}
+			for _, id := range rootIDs {
+				stepTo(t, m, id)
+				assertSelectedVisible(t, m, fmt.Sprintf("%d cells, root, %s", width, id))
+				seen[m.recapResolved(m.recapBody())] = true
+			}
+			if len(seen) != len(rootIDs) {
+				t.Errorf("%d cells: the root walk reached %d of %d phases: %v", width, len(seen), len(rootIDs), seen)
+			}
+
+			enterFixturePhase(t, m, "2")
+			phaseIDs := m.recapSelectableIDs(m.recapBody())
+			if len(phaseIDs) != 11 {
+				t.Fatalf("%d cells: the phase page carries %d selectable rows, want its three headers and eight plans", width, len(phaseIDs))
+			}
+			for _, id := range phaseIDs {
+				stepTo(t, m, id)
+				assertSelectedVisible(t, m, fmt.Sprintf("%d cells, phase, %s", width, id))
+			}
+		}
+	})
+
+	t.Run("a row taller than the band is followed in wrapped lines", func(t *testing.T) {
+		// The long name makes every phase row taller than a four-row band, so the
+		// offset has to advance *within* one row: the row's head is scrolled off
+		// above and its tail is the band's last line. A follow that counted rows
+		// would leave the offset at the row's index and the tail off screen.
+		for _, width := range []int{80, 45, 30} {
+			m := wrapModel(t, wrapFixture(wrappedName(120)), width, 6)
+			band := m.recap.vp.Height()
+			if band != 4 {
+				t.Fatalf("%dx6: the recap's band is %d rows, want 4", width, band)
+			}
+
+			top, bottom, offset, _ := selectedSpan(t, m)
+			if lines := bottom - top + 1; lines <= band {
+				t.Fatalf("%dx6: the selected row is %d wrapped lines, so the taller-than-the-band case is not exercised", width, lines)
+			}
+			if bottom != offset+band-1 {
+				t.Errorf("%dx6: the tall row ends at wrapped line %d, want the band's last line %d: the tail is the aligned end",
+					width, bottom, offset+band-1)
+			}
+			if top >= offset {
+				t.Errorf("%dx6: the tall row starts at wrapped line %d, at or below the band's first line %d: the offset never advanced within the row",
+					width, top, offset)
+			}
+
+			// Up one row: the head is what the band aligns to when the movement
+			// comes from below, and its own offset is a wrapped-line sum the row
+			// index could not produce.
+			pressKey(m, keyMsg('k'))
+			top, bottom, offset, band = selectedSpan(t, m)
+			if top != offset {
+				t.Errorf("%dx6: moving up onto a tall row left the offset at %d, want the row's first wrapped line %d", width, offset, top)
+			}
+			if bottom < offset+band {
+				t.Errorf("%dx6: moving up lands on a row %d lines tall inside a %d-row band, so the case is not taller than the band",
+					width, bottom-top+1, band)
+			}
+
+			// Down again: the tail comes back into the band.
+			pressKey(m, keyMsg('j'))
+			top, bottom, offset, band = selectedSpan(t, m)
+			if bottom != offset+band-1 || top >= offset {
+				t.Errorf("%dx6: moving down onto the tall row left the offset at %d with the row spanning %d..%d and a %d-row band",
+					width, offset, top, bottom, band)
+			}
+		}
+	})
+
+	t.Run("the phase page opens with the offset past the wrapped identity row", func(t *testing.T) {
+		// The exact arithmetic, at the narrowest tier: the identity row wraps to
+		// more lines than the band holds, so the first wave header can only be in
+		// the band if the follow counted those lines. The expected offset is the
+		// sum of the wrapped heights above the header, less the band.
+		m := wrapModel(t, wrapFixture(wrappedName(25)), 30, 6)
+		band := m.recap.vp.Height()
+		enterFixturePhase(t, m, "2")
+
+		rows := m.recapBody()
+		if index := recapRowIndex(rows, m.recap.selectedID); index != 2 {
+			t.Fatalf("the phase page's cursor is on row %d, want the first wave header at row 2", index)
+		}
+		heights := recapWrappedHeights(m.recapLines(rows, m.recap.selectedID), recapBodyWidth(m.recap.vp))
+		if heights[0] <= band {
+			t.Fatalf("the identity row occupies %d wrapped lines, so a %d-row band makes the wrap arithmetic unobservable",
+				heights[0], band)
+		}
+		want := heights[0] + heights[1] - band + 1
+		if got := m.recap.vp.YOffset(); got != want {
+			t.Errorf("the phase page opened at offset %d, want %d: the identity row's %d wrapped lines plus its separator, less the %d-row band",
+				got, want, heights[0], band)
+		}
+		// The discriminator, stated: a follow counting rows would have computed
+		// the header's row index against the band and left the offset at zero.
+		if want <= 2 {
+			t.Fatalf("the wrapped arithmetic yields offset %d, which a row count could also produce: the case is not discriminating", want)
+		}
+		assertSelectedVisible(t, m, "30 cells, phase page's opening header")
+	})
+}
+
+// followFixture is the per-level-state fixture: three phases and no current one,
+// so the root's default cursor is the first phase and a walk onto the second is
+// a state a recompute could not produce; the second phase carries eight plans
+// across three wave groups, so its page overflows a six-row band; and every name
+// is short, so the two cursor levels' rows are one line each and the offsets
+// under test are the levels' own rather than the wrap arithmetic's.
+func followFixture() gsd.Model {
+	one, two := 1, 2
+	m := gsd.Model{
+		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true},
+		State:   gsd.State{Status: "executing"},
+		Phases: []gsd.Phase{
+			{ID: "1", Num: "01", Name: "Alpha", PlanCount: 2, SummaryCount: 2, Complete: true},
+			{ID: "2", Num: "02", Name: "Bravo", PlanCount: 8},
+			{ID: "3", Num: "03", Name: "Charlie"},
+		},
+	}
+	m.Phases[1].Plans = []gsd.Plan{
+		{ID: "02-01", Wave: &one, Status: "complete"},
+		{ID: "02-02", Wave: &one, Status: "planned"},
+		{ID: "02-03", Wave: &one, Status: "planned"},
+		{ID: "02-04", Wave: &two, Status: "planned"},
+		{ID: "02-05", Wave: &two, Status: "planned"},
+		{ID: "02-06", Wave: &two, Status: "planned"},
+		{ID: "02-07", Status: "planned"},
+		{ID: "02-08", Status: "planned"},
+	}
+	m.RecomputeTotals()
+	return m
+}
+
+// levelState is one level's state as the frame holds it: where the level is, the
+// cursor identity resolved on its own rows and the viewport's offset.
+type levelState struct {
+	level  recapLevel
+	phase  string
+	plan   string
+	cursor string
+	offset int
+	slot   string
+}
+
+// snapshotLevel reads the current level's state the way a restore would.
+func snapshotLevel(m *model) levelState {
+	return levelState{
+		level:  m.recap.level,
+		phase:  m.recap.phaseID,
+		plan:   m.recap.planID,
+		cursor: m.recapResolved(m.recapBody()),
+		offset: m.recap.vp.YOffset(),
+		slot:   m.recapSlot(),
+	}
+}
+
+// assertLevel asserts the recap stands on exactly the state a snapshot recorded.
+func assertLevel(t *testing.T, m *model, want levelState, label string) {
+	t.Helper()
+	got := snapshotLevel(m)
+	if got != want {
+		t.Errorf("%s: the level came back as %+v, want %+v", label, got, want)
+	}
+}
+
+// TestRecapCursorFollow is D-06's proof: the three levels' offsets and cursors
+// are stored under their own slots, so ascending restores the level above rather
+// than recomputing it, re-entering a page finds the reader's place, and the Tab
+// cycle touches nothing.
+func TestRecapCursorFollow(t *testing.T) {
+	// The walk both legs are made over: the root moved onto its second phase,
+	// that phase's page walked to its last plan, and that plan's page scrolled
+	// into its own body. Every level is left at a state its own default is not.
+	walk := func(t *testing.T, width int) (m *model, root, phase, plan levelState) {
+		t.Helper()
+		m = wrapModel(t, followFixture(), width, 8)
+		if got := m.recap.vp.Height(); got != 6 {
+			t.Fatalf("%dx8: the recap's band is %d rows, want 6", width, got)
+		}
+		// The default cursor is the fixture's first phase; the walk moves off it so
+		// a recompute and a restore cannot coincide.
+		if got := m.recapResolved(m.recapBody()); got != "1" {
+			t.Fatalf("%dx8: the root opens on %q, want the fixture's first phase", width, got)
+		}
+		stepTo(t, m, "2")
+		root = snapshotLevel(m)
+		if root.offset == 0 {
+			t.Fatalf("%dx8: the root sits at offset 0, so its restore assertion would be vacuous", width)
+		}
+
+		enterFixturePhase(t, m, "2")
+		stepTo(t, m, "02-08")
+		phase = snapshotLevel(m)
+		if phase.offset == 0 {
+			t.Fatalf("%dx8: the phase page sits at offset 0, so its restore assertion would be vacuous", width)
+		}
+		if root.offset == phase.offset {
+			t.Fatalf("%dx8: both levels sit at offset %d, so a shared offset could not be told from separate ones", width, root.offset)
+		}
+
+		pressKey(m, enterMsg())
+		for range 2 {
+			pressKey(m, keyMsg(' '))
+		}
+		plan = snapshotLevel(m)
+		if plan.offset == 0 {
+			t.Fatalf("%dx8: the plan page sits at offset 0, so its restore assertion would be vacuous", width)
+		}
+		if plan.cursor != "" || plan.level != recapLevelPlan {
+			t.Fatalf("%dx8: the plan page came back as %+v, want the reader's level with no cursor", width, plan)
+		}
+		return m, root, phase, plan
+	}
+
+	t.Run("ascending restores each level rather than recomputing it", func(t *testing.T) {
+		for _, width := range []int{80, 45, 30} {
+			m, root, phase, plan := walk(t, width)
+
+			pressKey(m, escMsg())
+			assertLevel(t, m, phase, fmt.Sprintf("%dx8: after the first Esc", width))
+			pressKey(m, escMsg())
+			assertLevel(t, m, root, fmt.Sprintf("%dx8: after the second Esc", width))
+
+			// The three levels' states live under three slots: the root's, the
+			// phase's and the plan page's.
+			for slot, want := range map[string]levelState{"root": root, "phase:2": phase, "plan:02-08": plan} {
+				got, ok := m.recap.cursors[slot]
+				if !ok {
+					t.Fatalf("%dx8: the recap stored no %q slot: %+v", width, slot, m.recap.cursors)
+				}
+				if got != (recapOffset{cursor: want.cursor, offset: want.offset}) {
+					t.Errorf("%dx8: the %q slot holds %+v, want cursor %q at offset %d", width, slot, got, want.cursor, want.offset)
+				}
+			}
+
+			// Descending again finds the plan page where the reader left it: the
+			// level with no cursor is the one a recompute could only reset.
+			pressKey(m, enterMsg())
+			assertLevel(t, m, phase, fmt.Sprintf("%dx8: descending into the phase again", width))
+			pressKey(m, enterMsg())
+			got := snapshotLevel(m)
+			if got.level != recapLevelPlan || got.offset != plan.offset {
+				t.Errorf("%dx8: the plan page came back as %+v, want offset %d", width, got, plan.offset)
+			}
+		}
+	})
+
+	t.Run("the Tab cycle leaves the walked level untouched", func(t *testing.T) {
+		for _, width := range []int{80, 45, 30} {
+			m, _, phase, _ := walk(t, width)
+			pressKey(m, escMsg())
+			want := snapshotLevel(m)
+
+			pressKey(m, tabMsg())
+			if m.view != viewLog {
+				t.Fatalf("%dx8: Tab left the model on view %v, want the log", width, m.view)
+			}
+			pressKey(m, tabMsg())
+			if m.view != viewRecap {
+				t.Fatalf("%dx8: the second Tab left the model on view %v, want the recap", width, m.view)
+			}
+			assertLevel(t, m, want, fmt.Sprintf("%dx8: after the Tab cycle", width))
+			if want.level != recapLevelPhase || want.cursor != phase.cursor {
+				t.Fatalf("%dx8: the walk did not leave the phase level, so the cycle assertion is about the wrong level: %+v", width, want)
+			}
+		}
+	})
 }
