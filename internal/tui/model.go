@@ -753,6 +753,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.measured.git = msg.state
 		m.measured.haveGit = true
 		m.measured.err = nil
+		// The section's row is composed here, where the value is accepted, and
+		// not at render time: the renderer reads a string and never a clock, so
+		// two renders of an unchanged model stay byte-identical. The instant the
+		// composition uses is the model's own clock seam, the same seam the log's
+		// labels are stamped with when a window lands.
+		m.refreshMeasuredAges(m.now())
 		// The band is part of the frame, so the body is rebuilt here rather than
 		// waiting for the next event to carry it (the planning publication's own
 		// rule).
@@ -785,6 +791,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.measured.loc = msg.result
 		m.measured.haveLoc = true
 		m.measured.locErr = nil
+		// The second row, composed by the same helper and stamped with the same
+		// seam: the two figures share one composer for the reason they share one
+		// guard — the rule is the model's, not either figure's.
+		m.refreshMeasuredAges(m.now())
 		m.syncBody()
 		return m, nil
 

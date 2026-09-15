@@ -37,6 +37,7 @@ func plantedGitState() measured.GitState {
 func withMeasuredGit(m *model) *model {
 	m.measured.git = plantedGitState()
 	m.measured.haveGit = true
+	m.refreshMeasuredAges(m.now())
 	return m
 }
 
@@ -78,6 +79,7 @@ func plantedLocResult() measured.LOCResult {
 func withMeasuredLoc(m *model) *model {
 	m.measured.loc = plantedLocResult()
 	m.measured.haveLoc = true
+	m.refreshMeasuredAges(m.now())
 	return m
 }
 

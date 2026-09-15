@@ -112,6 +112,17 @@ type measuredState struct {
 	// the dispatch site is deliberate — the same helper serves three sites, and
 	// only the entry site knows the user has asked to see the figure.
 	locArmed bool
+	// gitRow and locRow are the Measured section's two lines as the frame
+	// renders them: the figures, their provenance mark and their age, composed
+	// once when a value is accepted and recomposed whenever the label refresh
+	// carries a new instant. They are strings rather than values because of what
+	// a renderer must not do: formatting a count or reading a clock there would
+	// make two consecutive renders of an unchanged model differ, which is the
+	// byte-stability the golden frames exist to protect. Empty means "this figure
+	// has never been measured" and is the only state the section renders as
+	// nothing. The pair is written together, by refreshMeasuredAges alone.
+	gitRow string
+	locRow string
 }
 
 // measuredGitMsg carries one git-state measurement onto the update goroutine.

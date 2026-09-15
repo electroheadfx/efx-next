@@ -47,20 +47,61 @@ func labelTick() tea.Cmd {
 // (LOG-09). The model is mutated only on a real change, so an unchanged tick
 // leaves render() byte-identical and the renderer writes nothing (Pitfall 4,
 // T-02-22).
+//
+// It is also the only thing in the program that moves a measured value's age.
+// The Measured section's rows are stored strings for the reason the log's
+// labels are: computed in a handler and read by the renderer, so View stays a
+// pure function and two renders of an unchanged model are byte-identical. The
+// two sets are refreshed together and reported as one answer, because both are
+// answers to the same question — has any displayed age moved? — and a caller
+// that had to ask twice would be a caller that could forget the second.
 func (m *model) refreshLabels(now time.Time) bool {
 	next := make([]string, len(m.win.Commits))
-	changed := len(m.labels) != len(next)
+	labelsChanged := len(m.labels) != len(next)
 	for i, c := range m.win.Commits {
 		next[i] = render.AgeLabel(c.AuthorDate, now)
-		if !changed && next[i] != m.labels[i] {
-			changed = true
+		if !labelsChanged && next[i] != m.labels[i] {
+			labelsChanged = true
 		}
 	}
-	if !changed {
+	measuredChanged := m.refreshMeasuredAges(now)
+	if !labelsChanged && !measuredChanged {
 		return false
 	}
-	m.labels = next
-	m.rebuildRows()
+	if labelsChanged {
+		m.labels = next
+		m.rebuildRows()
+	}
+	return true
+}
+
+// refreshMeasuredAges recomposes the Measured section's two rows from the
+// values the model holds and the instant the caller is working at, and reports
+// whether either row actually changed.
+//
+// It is the single writer of measuredState's row pair, and the two callers are
+// the two moments a row can change: a value being accepted (the update path,
+// with the model's own clock) and the label tick (with the tick's). Both go
+// through here so the "did anything actually change" guard is stated once — a
+// tick that moves no age writes nothing and returns false, which is what leaves
+// the frame byte-identical rather than merely equal after a rebuild.
+//
+// An unmeasured figure contributes the empty string, so a row is written the
+// moment its value lands and cleared the moment it becomes unmeasurable. The
+// comparison is against the stored strings, so the write above and the write
+// from the tick cannot disagree about what the section looks like.
+func (m *model) refreshMeasuredAges(now time.Time) bool {
+	gitRow, locRow := "", ""
+	if m.measured.haveGit {
+		gitRow = m.measuredGitRow(now)
+	}
+	if m.measured.haveLoc {
+		locRow = m.measuredLocRow(now)
+	}
+	if gitRow == m.measured.gitRow && locRow == m.measured.locRow {
+		return false
+	}
+	m.measured.gitRow, m.measured.locRow = gitRow, locRow
 	return true
 }
 

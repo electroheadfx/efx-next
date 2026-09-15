@@ -40,6 +40,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/log"
+	"github.com/lmarques/efx-next/internal/measured"
 	"github.com/lmarques/efx-next/internal/render"
 )
 
@@ -1317,59 +1318,124 @@ func recapCoverageLine(c gsd.Coverage) string {
 	return fmt.Sprintf("coverage %d%% (%d/%d plans)", c.Percent, c.Summaries, c.Plans)
 }
 
-// recapMeasuredHeading is the Measured section's heading. It is a constant of
-// this package rather than of internal/render for D-13's reason: the headless
-// mirror carries no measured value, and a mirrored heading would advertise a
-// section the mirror never renders.
+// The Measured section's copy. The heading is a constant of this package rather
+// than of internal/render for D-13's reason: the headless mirror carries no
+// measured value, and a mirrored heading would advertise a section the mirror
+// never renders.
 const recapMeasuredHeading = "Measured"
 
-// recapMeasuredPosition is D-13's reserved slot, filling at last: the position
-// in the report's grammar where the measured KPIs land, after Attention and in
-// the section shape its neighbours have. Its first occupant is the git state,
-// and the phase's later plans add their own lines beneath it in the order they
-// arrive (A-05-02).
+// measuredMarker is D-17's provenance mark, and it is a word rather than a
+// colour or a glyph for the three constraints the mark has to survive. A
+// monochrome terminal has no colour to spend, so a hue change alone would leave
+// the two kinds of figure indistinguishable exactly where the pane is
+// narrowest. The mark sits on each measured line rather than once on the
+// heading, because a reader who has scrolled past the heading — or whose pane
+// cannot afford it — must still meet the mark where the figure is. And it is
+// short, because two figures and a shortfall share one wrapped row at 45 cells.
 //
-// It renders nothing until a git state has actually been measured — no heading,
-// no placeholder, no zero — because a zero standing where a measurement should
-// be reads as a measurement, and a heading over an empty band promises a figure
-// the model does not hold. That is T-04-22's intent kept rather than deleted:
-// the guard test now asserts the populated shape where it used to assert the
-// empty one.
+// `counted` is the word because it is the distinction itself: these figures were
+// obtained by counting, where every other figure in the report was inferred by
+// reading `.planning/`. It is deliberately not `measured`: the heading already
+// says which section this is, and repeating the section's name on its lines
+// spends the reader's attention without adding the fact.
+const measuredMarker = "counted"
+
+// measuredStaleAfter is D-08's age half: how old a measured value may be before
+// the section stops presenting it as current.
 //
-// It is a method because the band is built from a value the model holds, never
+// The number is Claude's Discretion and the reasoning is the phase's. The git
+// state is the figure it applies to (measuredAge's expires argument records why
+// the code figure is exempt): a working tree changes without the tool being
+// asked anything, so a count of it is a claim about now, and a claim about now
+// that is minutes old is a claim the tool cannot stand behind. Five minutes is
+// short enough that a reader who has stepped away is told, and long enough that
+// a figure taken while reading is not marked stale in front of them. It is not
+// a poll and not a validity clock: nothing re-measures when it passes, and the
+// only thing that changes is the word the row ends with — the reader's own `r`
+// is the remedy, and the key that produced the counts is the key that clears
+// the mark.
+const measuredStaleAfter = 5 * time.Minute
+
+// recapMeasuredPosition is D-13's reserved slot, filling: the position in the
+// report's grammar where the measured KPIs land, after Attention and in the
+// section shape its neighbours have.
+//
+// The heading is derived text and renders whether or not anything has been
+// measured (A-05-11): the section is a fixed part of the report's shape, and a
+// section that appeared and vanished as measurements landed and expired would
+// make the frame's layout depend on timing. Its figures do not follow it there.
+// Each row is appended only when its value has actually been measured — no
+// placeholder, no zero — because a zero standing where a measurement should be
+// reads as a measurement, and that is T-04-22's intent kept rather than
+// deleted.
+//
+// The order inside the section is fixed and asserted (A-05-10): the code figure
+// first, the git state after it. A reader who has learned the section's shape
+// must not find it rearranged by whichever measurement happened to land first,
+// and the two rows arrive from two independent traversals, so their landing
+// order is genuinely arbitrary.
+//
+// It is a method because the band is built from values the model holds, never
 // from anything the view could derive: presenters derive nothing (Phase 3 D-01,
-// Phase 4 D-12).
+// Phase 4 D-12). The rows it reads are strings composed on the update
+// goroutine, so nothing here formats a number or reads a clock.
 func (m *model) recapMeasuredPosition() []recapRow {
-	if !m.measured.haveGit {
-		return nil
-	}
 	rows := recapTextRows(m.recapSectionHeader(recapMeasuredHeading))
-	return append(rows, recapRow{kind: recapRowText, text: m.recapGitStateLine()})
+	if m.measured.locRow != "" {
+		rows = append(rows, recapRow{kind: recapRowText, text: m.measured.locRow})
+	}
+	if m.measured.gitRow != "" {
+		rows = append(rows, recapRow{kind: recapRowText, text: m.measured.gitRow})
+	}
+	return rows
 }
 
-// recapGitStateLine is the measured band's git-state line: the three figures
-// D-11 defines, in the shape the phase fixed, followed by the age of the
-// traversal that produced them.
+// measuredLocRow is the code figure's line: the three numbers D-15 splits the
+// figure into, in the order and with the labels the decision names, the
+// omissions the walk recorded, and the age of the walk that produced them.
+//
+// The numbers are grouped the way D-15's own example groups them (`loc 8,000
+// code`), because a four-digit count with no separator is a number the reader
+// has to parse rather than read. The figure leads and its constituents follow:
+// one total is the answer, the split is why the answer is trustworthy.
+//
+// The shortfall clause is KPI-02's transparency requirement on the frame. A
+// figure that silently omitted the files it could not classify would be the
+// approximate number this phase exists to replace, so what was left out is
+// stated on the same line as the figure — short, in the reader's terms, and
+// naming the kind of omission rather than the paths (the paths belong to the
+// walk's result, which the page renders when it has one; a frame is not a log).
+//
+// Its age never expires (measuredAge's second argument records the asymmetry):
+// the figure is a pure function of the commit, so an old one is still this
+// commit's answer, and marking it stale would raise an alarm the reader cannot
+// clear — `r` re-walks only when the commit has moved, and the commit is
+// exactly what has not.
+func (m *model) measuredLocRow(now time.Time) string {
+	res := m.measured.loc
+	return fmt.Sprintf("%s%s  loc %s code · %s comment · %s blank%s · %s",
+		render.RecapIndent, measuredMarker,
+		groupThousands(res.Code), groupThousands(res.Comment), groupThousands(res.Blank),
+		recapLocShortfall(res), m.measuredAge(res.MeasuredAt, now, false))
+}
+
+// measuredGitRow is the git-state line: the three figures D-11 defines, in the
+// shape 05-01 fixed, followed by the age of the traversal that produced them.
 //
 // The context's own reading of these figures still holds: modified is every
 // path differing from HEAD, untracked counts a directory once, and conflicts is
 // the unmerged set — the numbers are read here, never recomputed (D-12).
 //
-// The age is not optional. D-17 requires every measured value to carry its own
-// age, and a count of the working tree is wrong the moment the user saves a
-// file: a reader who cannot see when it was taken cannot tell a fresh figure
-// from a stale one, which is why the age travels in the value itself rather
-// than being attached by the frame. It is rendered through render.AgeLabel —
-// the one relative-date ladder this project has — and it is composed here, on
-// the update goroutine, so render() still reads no clock and the frame stays
-// byte-stable (the setWindow rule).
-//
 // The conflict clause takes the error register as soon as it is non-zero and
 // stays quiet at zero (D-12): it is the one of the three that blocks the user
 // before anything else can proceed, and a colour that appears only when
 // something is wrong is a colour that means something. The other two figures
-// are never styled — being dirty is a normal state, not an alarm.
-func (m *model) recapGitStateLine() string {
+// are never styled — being dirty is a normal state, not an alarm — and the
+// register is spent on the clause rather than on the line, because the
+// provenance mark and the figures beside an alarming count are not themselves
+// alarming. The accessor is named for the fact the decision turns on: the
+// figures are read, never recomputed.
+func (m *model) measuredGitRow(now time.Time) string {
 	g := m.measured.git
 	noun := "conflicts"
 	if g.Counts.Conflicts == 1 {
@@ -1379,7 +1445,92 @@ func (m *model) recapGitStateLine() string {
 	if g.Counts.Conflicts > 0 {
 		conflicts = render.Style(conflicts, render.SGRBoldRed, m.profile.Enabled)
 	}
-	return fmt.Sprintf("%sgit: %d modified · %d untracked · %s · %s",
-		render.RecapIndent, g.Counts.Modified, g.Counts.Untracked, conflicts,
-		render.AgeLabel(g.MeasuredAt.Format(time.RFC3339), m.now()))
+	return fmt.Sprintf("%s%s  git: %d modified · %d untracked · %s · %s",
+		render.RecapIndent, measuredMarker, g.Counts.Modified, g.Counts.Untracked, conflicts,
+		m.measuredAge(g.MeasuredAt, now, true))
+}
+
+// measuredAge is the age clause a measured row ends with: the distance from the
+// value's own instant to now, or the staleness literal once that distance
+// exceeds measuredStaleAfter and the figure is one whose validity the distance
+// can end.
+//
+// expires is the whole asymmetry between the section's two rows, and it is
+// stated per call rather than per figure name so the reason travels with the
+// line. The git state expires: it describes a working tree, which changes
+// whether or not the tool is watching, so an old count is a claim about a
+// present that has moved on. The code figure does not: it is a pure function of
+// the commit (D-14), so an old one is still the right answer for the commit it
+// names, and marking it stale would ask the reader to act on a problem that is
+// not there — `r` re-walks only when the commit has moved, and the commit is
+// exactly what has not.
+//
+// Both forms go through the project's existing vocabulary rather than a second
+// one. The age is render.AgeLabel — the one relative-date ladder this project
+// has — and the staleness literal is the footer's own `stale`, in the dim
+// register, because a figure that has outlived its usefulness is a fact about
+// the frame rather than an error in it. D-17's requirement that every measured
+// value carries its own age is kept for the git state by the mark replacing the
+// age only at the point where the age has stopped meaning "current": past
+// measuredStaleAfter, what the reader needs is the warning, and the warning is
+// what the value's age has become.
+func (m *model) measuredAge(at time.Time, now time.Time, expires bool) string {
+	if expires && now.Sub(at) >= measuredStaleAfter {
+		return render.Style(staleLabel, render.SGRDim, m.profile.Enabled)
+	}
+	return render.AgeLabel(at.Format(time.RFC3339), now)
+}
+
+// recapLocShortfall is the qualification the figure carries when the walk left
+// anything out of it, and the empty string when it left nothing out.
+//
+// The four lists are the four ways a file can be missing from the totals
+// (KPI-02, T-05-24), and each is named by its own count rather than folded into
+// one number: `1 excluded, 1 unresolved` tells the reader which kind of gap the
+// figure has and therefore what kind of doubt to hold. A list that is empty
+// contributes nothing, and zeros are never printed — a clause that renders
+// `0 failed` on every frame teaches the reader to skip the clause, which is the
+// one habit this line cannot afford. Only the counts are rendered: the paths
+// are the walk's result, and a frame is not a log.
+func recapLocShortfall(res measured.LOCResult) string {
+	clauses := make([]string, 0, 4)
+	for _, clause := range [...]struct {
+		count int
+		noun  string
+	}{
+		{len(res.Excluded), "excluded"},
+		{len(res.Unresolved), "unresolved"},
+		{len(res.Failed), "failed"},
+		{len(res.Partial), "partial"},
+	} {
+		if clause.count > 0 {
+			clauses = append(clauses, fmt.Sprintf("%d %s", clause.count, clause.noun))
+		}
+	}
+	if len(clauses) == 0 {
+		return ""
+	}
+	return " · left out: " + strings.Join(clauses, ", ")
+}
+
+// groupThousands renders a count with its thousands separated by commas, the
+// convention D-15's own example uses. It is written out rather than taken from
+// a library for the reason the whole package avoids them: a locale-aware
+// formatter would make the frame depend on the user's environment, and these
+// are counts of lines, not currency.
+func groupThousands(n int) string {
+	digits := strconv.Itoa(n)
+	sign := ""
+	if strings.HasPrefix(digits, "-") {
+		sign, digits = "-", digits[1:]
+	}
+	var b strings.Builder
+	b.WriteString(sign)
+	for i, r := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

@@ -465,21 +465,43 @@ func recapFixtureModel(t *testing.T) (*model, gsd.Model) {
 // variant of the parse beside it — the model seam through which the annotation
 // pair and the zero-total case are produced.
 //
-// Every model built here carries the planted measured git state, so each frame
-// the harness renders carries the Measured band. It is planted rather than
-// measured for the reason plantedGitState documents — the fixture is a copied
-// `.planning/` tree with no repository around it — and it is planted here rather
-// than at each call site so the band is symmetric across every pair of frames a
-// test compares: an asymmetry would show up as a differing row in the
-// annotation test, which reads exactly one differing row as its contract.
+// Every model built here carries the planted measured figures — both of them,
+// git state and lines of code — so each frame the harness renders carries the
+// Measured section whole. They are planted rather than measured for the reason
+// plantedGitState documents — the fixture is a copied `.planning/` tree with no
+// repository around it — and they are planted here rather than at each call
+// site so the section is symmetric across every pair of frames a test compares:
+// an asymmetry would show up as a differing row in the annotation test, which
+// reads exactly one differing row as its contract.
 func renderRecapModel(t *testing.T, mdl gsd.Model) *model {
 	t.Helper()
-	m := newTestModel(render.Profile{})
+	return renderRecapModelProfile(t, mdl, render.Profile{})
+}
+
+// renderRecapModelProfile is renderRecapModel at a caller-chosen colour
+// profile. The profile is a seam rather than a constant because the measured
+// section's provenance mark has to survive both paths: the monochrome one,
+// where the mark cannot spend colour, and the coloured one, where an escape
+// sequence must not become the mark.
+func renderRecapModelProfile(t *testing.T, mdl gsd.Model, profile render.Profile) *model {
+	t.Helper()
+	m := newTestModel(profile)
 	m.width, m.height = 80, 24
 	installStubSource(m)
 	m.recapParse = func() (gsd.Model, error) { return mdl, nil }
 	enterRecapView(t, m)
-	return withMeasuredGit(m)
+	return withMeasuredLoc(withMeasuredGit(m))
+}
+
+// measuredFixtureModel is the warmed fixture: the fixture tree, read by the real
+// parser under the harness's own guard, rendered through the harness's model at
+// a caller-chosen profile, with both measured figures planted. It is the
+// fixture's warmed form rather than a second fixture, so the difference between
+// a measured frame and an unmeasured one is exactly the planted state.
+func measuredFixtureModel(t *testing.T, profile render.Profile) *model {
+	t.Helper()
+	_, parsed := recapFixtureModel(t)
+	return renderRecapModelProfile(t, parsed, profile)
 }
 
 // renderRecapFrame is the single seam a recap golden's bytes come through: the
@@ -1069,12 +1091,13 @@ func TestRecapFixtureFacts(t *testing.T) {
 		installStubSource(m2)
 		m2.recapParse = func() (gsd.Model, error) { return parsedAgain, nil }
 		enterRecapView(t, m2)
-		// The band is not part of the parse, and so is not part of the provenance
-		// this test proves: it is carried on both sides because the harness model
-		// carries it too, and a comparison of two frames that differ only in a
-		// planted figure would prove nothing about the parse. The planted value is
-		// the harness's own, so these bytes are the bytes on disk.
-		withMeasuredGit(m2)
+		// The measured figures are not part of the parse, and so are not part of
+		// the provenance this test proves: both are carried on both sides because
+		// the harness model carries them too, and a comparison of two frames that
+		// differ only in a planted figure would prove nothing about the parse.
+		// The planted values are the harness's own, so these bytes are the bytes
+		// on disk.
+		withMeasuredLoc(withMeasuredGit(m2))
 		if again := renderRecapFrame(t, m2, 80, 24); again != harness {
 			t.Fatalf("a second real parse of the fixture rendered different bytes, so the harness's model is not the parse:\n%s\n---\n%s",
 				again, harness)
@@ -1564,54 +1587,77 @@ func TestRecapKPIRules(t *testing.T) {
 
 // TestRecapMeasuredPosition is T-04-22's guard rewritten rather than deleted:
 // the reserved position is no longer empty, so the test that asserted its
-// emptiness asserts its population instead.
+// emptiness asserts its shape instead.
 //
-// What the old subtest was protecting is kept intact. A model that has measured
-// nothing still renders no rows there — no heading, no placeholder, no zero —
-// because anything rendered over an unmeasured position would read as a
-// measurement, and a zero that looks like a measurement is a lie about the
-// tree. The band appears only when a git state has actually been derived, which
-// is what makes haveGit load-bearing rather than decorative.
+// What the old subtest was protecting is kept, in the form the section now has.
+// The heading is derived text and renders whether or not anything has been
+// measured (A-05-11), so the unmeasured case asserts the heading and the
+// absence of figures under it — a zero standing where a measurement should be
+// would read as a measurement, and a placeholder would read as a figure the
+// model does not hold. That is what keeps haveGit and haveLoc load-bearing
+// rather than decorative: a row appears exactly when its value has landed.
 //
-// Three of the old test's four forbidden substrings survive verbatim: they are
-// the check that the frame does not promise a LOC figure this plan does not yet
-// compute. "Measured" comes off the list and becomes the section's heading,
-// which is the one change this plan makes to the fixture's vocabulary.
+// The order inside the section is contractual (A-05-10), and it is asserted on
+// the rows rather than on the frame's text: the two figures arrive from two
+// independent traversals, so the order they land in is genuinely arbitrary,
+// while a frame-level substring check would pass on either arrangement once the
+// rows wrap. A reader who has learned the section's shape must not find it
+// rearranged by whichever measurement happened to finish first.
 func TestRecapMeasuredPosition(t *testing.T) {
 	const band = "Measured"
 
-	t.Run("a model that has measured nothing renders no rows at all", func(t *testing.T) {
+	t.Run("a model that has measured nothing renders the heading and no figure", func(t *testing.T) {
 		// The zero state is asserted on a model that is otherwise fully wired —
-		// a landed parse, the recap entered — so the empty band cannot be an
-		// artefact of a model that failed to construct.
+		// a landed parse, the recap entered — so it cannot be an artefact of a
+		// model that failed to construct.
 		m, _ := recapFixtureModel(t)
 		m.measured = measuredState{}
 
-		if rows := m.recapMeasuredPosition(); len(rows) != 0 {
-			t.Errorf("the unmeasured position renders %d rows, want none:\n%q", len(rows), rowTexts(rows))
+		rows := m.recapMeasuredPosition()
+		if len(rows) != 1 || rows[0].text != band {
+			t.Fatalf("the unmeasured position renders %d rows, want the %q heading alone:\n%q",
+				len(rows), band, rowTexts(rows))
 		}
 		frame := renderRecapFrame(t, m, 80, 24)
-		if strings.Contains(frame, band) {
-			t.Errorf("the root frame carries the %q heading over an unmeasured position:\n%s", band, frame)
+		if !strings.Contains(frame, band) {
+			t.Errorf("the root frame lacks the %q heading over an unmeasured position:\n%s", band, frame)
+		}
+		// Neither figure is promised by an empty section: no label, no count
+		// and no provenance mark, because a reader meeting any of them would be
+		// reading a measurement the model does not hold.
+		for _, absent := range []string{"git:", "loc ", measuredMarker} {
+			if strings.Contains(frame, absent) {
+				t.Errorf("the frame renders %q over an unmeasured position:\n%s", absent, frame)
+			}
 		}
 	})
 
-	t.Run("a measured git state renders the section header and its line", func(t *testing.T) {
+	t.Run("a measured model renders the heading, the code figure and the git state, in that order", func(t *testing.T) {
 		m, _ := recapFixtureModel(t)
 		rows := m.recapMeasuredPosition()
-		if len(rows) != 2 {
-			t.Fatalf("the measured position renders %d rows, want the header and the git-state line:\n%q",
+		if len(rows) != 3 {
+			t.Fatalf("the measured position renders %d rows, want the heading and the section's two figures:\n%q",
 				len(rows), rowTexts(rows))
 		}
 		if got := rows[0].text; got != band {
-			t.Errorf("the band's first row is %q, want the %q heading", got, band)
+			t.Errorf("the section's first row is %q, want the %q heading", got, band)
 		}
-		// A-05-02: the order inside the section is contractual and fixed — the
-		// git state first, the lines later plans add after it.
-		if got := rows[1].text; !strings.Contains(got, "git: 3 modified · 2 untracked · 1 conflict") {
-			t.Errorf("the band's git-state row is %q, want the three D-11 figures", got)
+		// A-05-10: the code figure first, the git state after it.
+		if got := rows[1].text; !strings.Contains(got, "loc 1,240 code · 318 comment · 96 blank") {
+			t.Errorf("the section's second row is %q, want the three D-15 figures in their order", got)
 		}
-		// Nothing in the band is selectable yet: the measured lines carry no
+		if got := rows[2].text; !strings.Contains(got, "git: 3 modified · 2 untracked · 1 conflict") {
+			t.Errorf("the section's third row is %q, want the three D-11 figures", got)
+		}
+		// Both figures carry the provenance mark, and it leads the line: a
+		// reader scanning the left edge meets the mark before the number.
+		for i, row := range rows[1:] {
+			if !strings.HasPrefix(row.text, render.RecapIndent+measuredMarker+" ") {
+				t.Errorf("the section's figure row %d is %q, want it to lead with the %q mark",
+					i+1, row.text, measuredMarker)
+			}
+		}
+		// Nothing in the section is selectable yet: the measured lines carry no
 		// entity identity, so Enter cannot open anything behind them until the
 		// plans that add those pages land.
 		for i, row := range rows {
@@ -1624,16 +1670,25 @@ func TestRecapMeasuredPosition(t *testing.T) {
 		}
 	})
 
-	t.Run("the frame carries the figures with their age", func(t *testing.T) {
+	t.Run("the frame carries both figures, each with its own age, and what the walk left out", func(t *testing.T) {
 		m, _ := recapFixtureModel(t)
 		frame := renderRecapFrame(t, m, 80, 24)
 
 		for _, want := range []string{
 			band,
+			"loc 1,240 code · 318 comment · 96 blank",
+			// KPI-02: the omissions are on the figure's own line, so a reader
+			// can qualify the number without opening anything. The clause is
+			// asserted whole on the row below rather than here — it is longer
+			// than the root frame is wide, so a frame-level substring would be
+			// a test of where the wrap happened to fall.
+			"left out:",
 			"git: 3 modified · 2 untracked · 1 conflict",
-			// D-17: a measured figure carries its own age, taken from the
-			// value's instant and the model's clock seam, never from a clock
-			// read at render time.
+			// D-17: each figure carries its own age, taken from its own instant
+			// and the model's clock seam, never from a clock read at render
+			// time — the code figure was walked a minute before the git state,
+			// and the two ages say so.
+			"1 minute ago",
 			"2 minutes ago",
 		} {
 			if !strings.Contains(frame, want) {
@@ -1641,18 +1696,21 @@ func TestRecapMeasuredPosition(t *testing.T) {
 			}
 		}
 
-		// The values this plan does not compute are still not promised. "loc: "
-		// and "lines of code" belong to KPI-02's plan; the lowercase "measured"
-		// would be a copy line claiming a measurement rather than the heading
-		// naming the section.
-		for _, absent := range []string{"measured", "lines of code", "loc: "} {
-			if strings.Contains(frame, absent) {
-				t.Errorf("the root frame promises a measured KPI with %q:\n%s", absent, frame)
-			}
+		// The omissions clause, whole, on the figure's own row.
+		if rows := m.recapMeasuredPosition(); len(rows) != 3 ||
+			!strings.Contains(rows[1].text, "left out: 1 excluded, 1 unresolved") {
+			t.Errorf("the code figure's row does not state what the walk left out:\n%q", rowTexts(rows))
 		}
 
-		// The band grew after Attention, not around it: the section that was the
-		// last thing in the body is still intact above it.
+		// The one phrase the section must never spend: "lines of code" is prose
+		// about the figure, and the figure's own line already carries the three
+		// numbers that say what it is.
+		if strings.Contains(frame, "lines of code") {
+			t.Errorf("the root frame describes the figure instead of rendering it:\n%s", frame)
+		}
+
+		// The section grew after Attention, not around it: the section that was
+		// the last thing in the body is still intact above it.
 		texts := rowTexts(m.recapBody())
 		bandAt, problemsAt := -1, -1
 		for i, text := range texts {
@@ -1672,10 +1730,86 @@ func TestRecapMeasuredPosition(t *testing.T) {
 		}
 	})
 
-	t.Run("the populated band fits every pane the KPI frames are held at", func(t *testing.T) {
+	t.Run("the populated section fits every pane the KPI frames are held at", func(t *testing.T) {
 		m, _ := recapFixtureModel(t)
 		assertKPIFrameFits(t, m)
 	})
+}
+
+// TestProvenanceMarkers is T-05-25's assertion: a reader can tell a counted
+// figure from an inferred one from the frame alone, on the line the figure
+// appears on.
+//
+// The marker is checked where the threat is. It is not enough that it exists
+// somewhere in the section — a reader scrolled past the heading, or sitting in a
+// pane too narrow to have rendered it, must still meet the mark on the figure's
+// own line — so each measured row is asserted to lead with it. It is not enough
+// that it distinguishes the two kinds in colour either, so the whole assertion
+// is run twice, under the monochrome profile and the coloured one: a marker that
+// survives only in colour does not survive the narrow-pane case this phase is
+// built for.
+//
+// The negative half is what makes the positive half mean anything. Every row
+// above the section's heading is a derived figure — the position, the phases,
+// the attention roll-ups — and none of them may carry the mark; and the mark's
+// occurrences in the whole frame must equal the number of measured figures
+// rendered, so a derived line cannot acquire one without this test noticing.
+func TestProvenanceMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile render.Profile
+	}{
+		{"monochrome", render.Profile{}},
+		{"colour", render.Profile{Enabled: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := measuredFixtureModel(t, tc.profile)
+			frame := renderRecapFrame(t, m, 80, 24)
+
+			texts := rowTexts(m.recapBody())
+			// The heading is matched by containment rather than equality: under
+			// the coloured profile it is wrapped in the accent's escape
+			// sequences, and the marker's whole point is that it survives both
+			// renderings.
+			headingAt := -1
+			for i, text := range texts {
+				if strings.Contains(text, recapMeasuredHeading) {
+					headingAt = i
+					break
+				}
+			}
+			if headingAt < 0 {
+				t.Fatalf("the report carries no %q heading:\n%q", recapMeasuredHeading, texts)
+			}
+
+			// The section's rows, in their fixed order, each leading with the
+			// mark and each naming its own figure.
+			figures := []string{"loc 1,240 code", "git: 3 modified"}
+			section := texts[headingAt+1 : headingAt+1+len(figures)]
+			for i, want := range figures {
+				row := section[i]
+				if !strings.HasPrefix(row, render.RecapIndent+measuredMarker+" ") {
+					t.Errorf("%s: the figure row %q does not lead with %q", tc.name, row, measuredMarker)
+				}
+				if !strings.Contains(row, want) {
+					t.Errorf("%s: the figure row %q does not carry %q", tc.name, row, want)
+				}
+			}
+
+			// The derived half: everything above the heading, plus the heading
+			// itself. A measured mark anywhere here would be a derived figure
+			// claiming to have been counted.
+			for _, row := range texts[:headingAt+1] {
+				if strings.Contains(row, measuredMarker) {
+					t.Errorf("%s: a derived row carries the measured mark: %q", tc.name, row)
+				}
+			}
+			if got := strings.Count(frame, measuredMarker); got != len(figures) {
+				t.Errorf("%s: the frame carries %q %d times, want once per measured figure (%d):\n%s",
+					tc.name, measuredMarker, got, len(figures), frame)
+			}
+		})
+	}
 }
 
 // TestGitStateRefreshTriggers pins D-10's triggers and the two silences that
