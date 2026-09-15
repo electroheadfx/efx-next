@@ -1083,6 +1083,30 @@ func sgrPaintsBackground(s string) string {
 	return ""
 }
 
+// headOrder is the row each root heading first appears at, in the order the
+// caller lists them. The stacked report's order is a fact about a body whose
+// sections are one run of rows each, so it is read off the rows rather than off
+// a frame, where the band may have scrolled a section away.
+func headOrder(t *testing.T, rows []recapRow) []int {
+	t.Helper()
+	texts := rowTexts(rows)
+	heads := []string{recapMeasuredHeading, render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingAttention}
+	at := make([]int, len(heads))
+	for i, head := range heads {
+		at[i] = -1
+		for j, text := range texts {
+			if strings.Contains(stripSGR(text), head) {
+				at[i] = j
+				break
+			}
+		}
+		if at[i] < 0 {
+			t.Fatalf("the body carries no %q heading:\n%q", head, texts)
+		}
+	}
+	return at
+}
+
 // TestJoinedFrameIntegrity is this plan's gate on the frame the fold produces:
 // the grid contract on the joined rows, each column's cells in their own column
 // with the gap never spent, colour as an overlay rather than as content, the
@@ -1355,6 +1379,107 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != want {
 				t.Errorf("%s moved: digest %s, want the pre-plan %s", name, got, want)
 			}
+		}
+	})
+}
+
+// TestRecapFoldBoundary pins the one boundary the fold shares with the help
+// overlay: at the threshold width the root lays out in two columns, one cell
+// under it the shipped single-column order returns — Measured, Position, Phases,
+// Attention — and both frames fit their panes. The edge is asserted at the
+// shared constant rather than at a literal, because a boundary written twice is
+// the drift this gate exists to catch.
+//
+// The stacked tiers' bytes are pinned beside it: the 45x24 band frames and the
+// log's 30x10 frame by the digests they carried into this plan, and the recap's
+// own 30x10 frame — which carries no golden — by the fold being off at that
+// width, the block leading the stacked body and the frame fitting, the three
+// properties the shipped shape would be the first to break. The reach walk at
+// 45x24 is re-run by TestRecapRootReachability, in this task's -run set.
+func TestRecapFoldBoundary(t *testing.T) {
+	const height = 24
+
+	t.Run("at the threshold the root folds", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		frame := renderRecapFrame(t, m, twoColumnWidth, height)
+		geo, ok := m.recapColumnGeometry()
+		if !ok {
+			t.Fatalf("the %d-cell root stacks, want the two-column layout at the threshold:\n%q",
+				twoColumnWidth, rowTexts(m.recapBody()))
+		}
+		if _, cell := cellOf(t, frame, recapMeasuredHeading); cell != 0 {
+			t.Errorf("the %q heading opens at cell %d, want the pane's first cell", recapMeasuredHeading, cell)
+		}
+		if _, cell := cellOf(t, frame, render.RecapHeadingPosition); cell != geo.span() {
+			t.Errorf("the %q heading opens at cell %d, want the right column's %d (the %d-cell left column and the %d-cell gap)",
+				render.RecapHeadingPosition, cell, geo.span(), geo.left, ansi.StringWidth(geo.gap))
+		}
+		for i, row := range m.recapBody() {
+			if w := ansi.StringWidth(row.text); w > twoColumnWidth {
+				t.Errorf("joined row %d measures %d cells against the %d-cell pane:\n%q", i, w, twoColumnWidth, row.text)
+			}
+		}
+	})
+
+	t.Run("one cell under the threshold the sections stack in the shipped order", func(t *testing.T) {
+		const width = twoColumnWidth - 1
+		m := measuredFixtureModel(t, render.Profile{})
+		frame := renderRecapFrame(t, m, width, height)
+		if geo, ok := m.recapColumnGeometry(); ok {
+			t.Fatalf("the %d-cell root folded into %d/%d cells, want the stacked layout below the %d-cell threshold",
+				width, geo.left, geo.right, twoColumnWidth)
+		}
+		if _, cell := cellOf(t, frame, recapMeasuredHeading); cell != 0 {
+			t.Errorf("the %q heading opens at cell %d, want the pane's first cell", recapMeasuredHeading, cell)
+		}
+		if at := headOrder(t, m.recapBody()); at[0] >= at[1] || at[1] >= at[2] || at[2] >= at[3] {
+			t.Errorf("the %d-cell body's headings are at rows %v, want the shipped order Measured, Position, Phases, Attention", width, at)
+		}
+		// A row wider than the pane is the shipped shape below the threshold: the
+		// body's rows are logical lines and the viewport soft-wraps them (D-04), so
+		// the width contract there is the frame's — renderRecapFrame asserts it —
+		// while above it the composer's own wrap makes it the row's, which
+		// TestJoinedFrameIntegrity asserts.
+		for i, row := range m.recapBody() {
+			text := stripSGR(row.text)
+			if strings.Contains(text, recapMeasuredHeading) && strings.Contains(text, render.RecapHeadingPosition) {
+				t.Errorf("stacked row %d carries the %q and %q headings on one row, so the sections are joined:\n%q",
+					i, recapMeasuredHeading, render.RecapHeadingPosition, row.text)
+			}
+		}
+	})
+
+	t.Run("the stacked tiers keep their frozen bytes", func(t *testing.T) {
+		frozen := map[string]string{
+			"golden-recap-measured-45x24.golden":  "c0d0fc201b270ffc96906a6c0efa04f3301f5d1ce1236c3ee76f2540868dbbad",
+			"golden-recap-kpi-phase-45x24.golden": "ddec4ee2ddf2fcdf63d11214b4f204931509b0c18144d93143fa3b464622b54b",
+			"compact-30x10.golden":                "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
+		}
+		for name, want := range frozen {
+			raw, err := os.ReadFile(filepath.Join("testdata", name))
+			if err != nil {
+				t.Fatalf("read %s: %v", name, err)
+			}
+			if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != want {
+				t.Errorf("%s moved: digest %s, want the pre-plan %s", name, got, want)
+			}
+		}
+
+		m := measuredFixtureModel(t, render.Profile{})
+		frame := renderRecapFrame(t, m, 30, 10)
+		if geo, ok := m.recapColumnGeometry(); ok {
+			t.Errorf("the 30-cell root folded into %d/%d cells, want the stacked layout", geo.left, geo.right)
+		}
+		if strings.ContainsRune(frame, '\x1b') {
+			t.Errorf("the monochrome 30x10 frame carries an ESC byte:\n%s", frame)
+		}
+		// The block leads the body — read on the body, not on the frame: ten rows
+		// cannot show the block and the cursor's phase row at once, so the follow
+		// scrolls the band to the row the cursor needs and the frame's top is that
+		// row. That is the shipped behaviour at this tier, not a fold artefact,
+		// which is why the block's position is asserted where the sections live.
+		if first := stripSGR(rowTexts(m.recapBody())[0]); !strings.HasPrefix(first, recapMeasuredHeading) {
+			t.Errorf("the 30-cell body opens on %q, want the %q heading at its head", first, recapMeasuredHeading)
 		}
 	})
 }
