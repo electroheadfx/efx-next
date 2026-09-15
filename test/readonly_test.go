@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -259,5 +260,60 @@ func TestReadOnly(t *testing.T) {
 		if digest, listing := digestTree(t, filepath.Join(repo, ".planning")); digest != base.planningDigest {
 			t.Errorf("follow session: .planning digest changed:\nbefore:\n%s\nafter:\n%s", base.planningListing, listing)
 		}
+	})
+
+	// The measured rounds are the same proof for this phase's two new
+	// operations — the recap's measured side (a LOC traversal and a git-state
+	// count) and a configured command run — driven as interactive sessions,
+	// because that is where both live: the measured refresh is what entering
+	// the recap starts, and the run keys are bound only on its root frame.
+	//
+	// The configuration the run round needs is written here, before this
+	// fixture's own baseline and never committed. It has to be in the tree at
+	// all because the loader reads the project root's ConfigFileName and there
+	// is no flag or environment variable that points elsewhere; it must be
+	// written before snapshotState and stay untracked, because a fixture that
+	// appeared after the baseline or one that entered git's index would change
+	// the state these assertions compare. The command it declares prints and
+	// does nothing else — a command that wrote would make the round meaningless.
+	writeBuildConfig(t, repo, []string{"/bin/sh", "-c", "echo efx-next-command-ran"})
+	base = snapshotState(t, repo)
+
+	t.Run("recap measured", func(t *testing.T) {
+		s := startPTY(t, repo)
+		driveToRecap(t, s)
+		// "counted" is the Measured section's own marker, and its rows render
+		// only once the traversal and the git count have produced values: a
+		// wait on it is a wait on the measured side having run.
+		s.waitForOutput(t, "counted", ptyWait)
+		if _, err := io.WriteString(s.stdin, "q"); err != nil {
+			t.Fatalf("write q: %v", err)
+		}
+		if code := s.waitExit(t, ptyWait); code != 0 {
+			t.Fatalf("exit = %d, want 0", code)
+		}
+		base = assertOneShotUntouched(t, repo, base, "recap measured")
+	})
+
+	t.Run("configured command run", func(t *testing.T) {
+		s := startPTY(t, repo)
+		driveToRecap(t, s)
+
+		mark := s.mark()
+		if _, err := io.WriteString(s.stdin, "B"); err != nil {
+			t.Fatalf("write B: %v", err)
+		}
+		// The completed run's own line is what attributes the round to a
+		// command that actually executed: it appears only once the result has
+		// landed, and the command it describes writes nothing.
+		waitForOutputPast(t, s, mark, "build: 0 errors", ptyWait)
+
+		if _, err := io.WriteString(s.stdin, "q"); err != nil {
+			t.Fatalf("write q: %v", err)
+		}
+		if code := s.waitExit(t, ptyWait); code != 0 {
+			t.Fatalf("exit = %d, want 0", code)
+		}
+		base = assertOneShotUntouched(t, repo, base, "configured command run")
 	})
 }

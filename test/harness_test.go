@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -319,4 +321,23 @@ func (c *child) noLineWithin(t *testing.T, quiet time.Duration) {
 		t.Fatal("the child exited while it was expected to stay alive")
 	default:
 	}
+}
+
+// pid is the pid of the binary a PTY session runs, read from the pidfile the
+// session's payload wrote before exec'ing it. It is a method on ptySession (the
+// type lives in tui_pty_test.go) and it lives here because a failure that
+// claims a process survived has to name it: "something was still alive" is not
+// actionable, and the pid is what makes the survivor identifiable by hand after
+// the test has reported it.
+func (s *ptySession) pid(t *testing.T) int {
+	t.Helper()
+	raw, err := os.ReadFile(s.pidfile)
+	if err != nil {
+		t.Fatalf("read pidfile: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("parse pid %q: %v", raw, err)
+	}
+	return pid
 }
