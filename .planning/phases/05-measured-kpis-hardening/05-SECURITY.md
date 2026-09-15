@@ -117,6 +117,15 @@ created: "2026-09-15"
 | T-05-51 | Denial of service | 05-10 an unguarded slice index | low | mitigate | The repair removes the index whose safety rested on the absence of intervening code and resolves the phase lookup once | closed |
 | T-05-52 | Tampering | 05-10 truncation hidden from the reader | medium | mitigate | `TruncatedLines` is populated by the reader and reaches the page holding the run's evidence; the count is the run's own, never recomputed from the retained lines | closed |
 | T-05-SC | Tampering | 05-10 package installs | high | mitigate | No `go get`; `context.WithTimeoutCause`/`context.Cause` are stdlib | closed |
+| T-05-53 | Tampering | 05-11 golden regeneration | high | mitigate | Canary digests on the four band-free recap goldens and the TestRecapKPIRules digest table (`recap_test.go:1352-1383`, `:2549-2577`) | closed |
+| T-05-54 | Information disclosure | 05-11 styling primitives | medium | mitigate | `box_test.go` strip parity (`:110-130`) and zero-ESC (`:155-163`); `TestGoldenColourOverlay`; frame-level zero-ESC checks | closed |
+| T-05-55 | Denial of service | 05-11 card overflow | medium | mitigate | `assertKPIFrameFits` at 80/45/30 with per-row and card-width checks (`recap_test.go:3765-3794`); `padCells`/`WrapLine` clamp (`box.go`) | closed |
+| T-05-56 | Tampering | 05-11 card grammar vs reach | low | mitigate | `walkKeepsRowsInFrame` asserts every selectable id enters the frame at 45x24 and 80x24; run-selectability rule held in `measuredRunLine` (`recap.go:1798-1810`) | closed |
+| T-05-SC | Tampering | 05-11 package installs | high | mitigate | `go.mod`/`go.sum` untouched across the plan (diff `1d8470c~1..HEAD` empty); no install task ran | closed |
+| T-05-57 | Tampering | 05-12 join | high | mitigate | Wrap-before-join (`columns.go:143-145`); per-row width, one-wrapped-row and band-alignment gates (`TestJoinedFrameIntegrity`, `TestRecapFoldBoundary`); boundary gate at the shared constant | closed |
+| T-05-58 | Information disclosure | 05-12 SGR vs cells | medium | mitigate | ANSI-aware measurement (`ansi.StringWidth`) throughout `columns.go`; full-frame strip parity and unpainted-gap check at 80x24 (`recap_test.go:1224-1267`) | closed |
+| T-05-59 | Denial of service | 05-12 narrow pane | medium | mitigate | Threshold gate renders at 60 and 59 (`recap_test.go:1402-1450`); `columnWidths` stacks below 60 by construction (`columns_test.go:239-244`); 30x10 no-fold assertion | closed |
+| T-05-60 | Tampering | 05-12 threshold drift | low | mitigate | One constant `twoColumnWidth` (`view.go:83`) governs `helpBody` and the recap root; no other 60-literal boundary exists | closed |
 
 *Status: open · closed · closed (accepted) — documented in the Accepted Risks Log below, and therefore not resurfacing in future audit runs*
 *Severity: critical > high > medium > low — only open threats at or above `workflow.security_block_on` (`high`) count toward `threats_open`*
@@ -146,6 +155,7 @@ created: "2026-09-15"
 | Audit Date | Threats Total | Closed | Open | Run By |
 |------------|---------------|--------|------|--------|
 | 2026-09-15 | 64 | 64 | 0 | gsd-secure-phase (verification audit, ASVS L1) |
+| 2026-09-15 | 74 | 74 | 0 | gsd-secure-phase (verification audit, ASVS L1, gap-closure plans 05-11/05-12) |
 
 **Method.** State B — no SECURITY.md existed; the register was built from the ten PLAN files'
 `<threat_model>` blocks (all ten authored one, so `register_authored_at_plan_time: true`) plus
@@ -157,6 +167,17 @@ auditor dispatch was required. Corroborating evidence: the full test suite (incl
 `TestRunnerTimeoutKillsGroup`, `TestRunnerNoOrphanOnClose`, `TestBlobBatch`, `TestSoakLeakFree`,
 `TestRecapJSONDivergence` and the extended `TestReadOnly` round) ran green after both
 gap-closure waves.
+
+**Method (05-11/05-12 addendum).** Both UAT gap-closure plans carry `<threat_model>` blocks
+(register size delta: +10 rows, total 74). Each `mitigate` mechanism was verified by grep
+against the shipped code cited in the register above. ASVS L1 at presence/placement depth.
+Corroborating evidence: `go test ./internal/render/ ./internal/tui/ -count=1` green after both
+plans, plus the full tree and integration package reported green by each plan's own run.
+Nine of the ten new threats are medium/low severity (below the `high` blocking class);
+T-05-53, T-05-57 and both T-05-SC rows are high and all are closed. No SUMMARY raised a
+threat flag. One cosmetic deviation recorded: T-05-58's plan names `lipgloss.Width`; the
+implementation measures with `ansi.StringWidth` — the same ANSI-aware ladder lipgloss wraps,
+so the property (SGR bytes are never counted as cells) holds.
 
 ---
 
