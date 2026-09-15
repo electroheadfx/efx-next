@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -105,6 +108,27 @@ func TestRunnerHelperProcess(t *testing.T) {
 		os.Exit(0)
 
 	case "sleep":
+		time.Sleep(time.Minute)
+		os.Exit(0)
+
+	case "stubborn":
+		// A leader whose child refuses the polite signal and keeps running.
+		// Nothing but a kill aimed at the group removes this pair, which is
+		// what separates a runner that signals the group from one that signals
+		// the leader and hopes.
+		child := exec.Command(os.Args[0], "-test.run=TestRunnerHelperProcess", "--", "trap", "")
+		if err := child.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "helper stubborn: %v\n", err)
+			os.Exit(3)
+		}
+		writePidfile(pidfile, fmt.Sprintf("group=%d child=%d ready\n", os.Getpid(), child.Process.Pid))
+		time.Sleep(time.Minute)
+		os.Exit(0)
+
+	case "trap":
+		// The child the stubborn mode starts: it ignores the termination signal
+		// and sleeps, so only an uncatchable group kill ends it.
+		signal.Ignore(syscall.SIGTERM)
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
@@ -367,6 +391,157 @@ func TestRunnerNoOrphanOnClose(t *testing.T) {
 		t.Fatalf("the cancelled run returned after %s, want it prompt rather than waiting out the wait-delay", elapsed)
 	}
 	assertGroupGone(t, readGroupPid(t, pidfile), argv)
+}
+
+// runnerRepeat is how many runs each accumulation case repeats for. The
+// existing lifecycle tests prove one run leaves nothing behind; eight of them
+// is where a per-run residue that a single case cannot see becomes a number:
+// a reader leaked per run, a group not signalled, a wait that was skipped.
+const runnerRepeat = 8
+
+// runnerRunBound is the per-run timeout these cases use. It is long enough
+// that the command is genuinely still running when the bound fires — every
+// case here is about a run that had to be stopped — and short enough that
+// runnerRepeat runs stay well inside the package's gate.
+const runnerRunBound = 500 * time.Millisecond
+
+// runnerGoroutineSlack is the tolerance the footprint comparison allows: the
+// runtime and the testing package keep a small number of their own goroutines
+// coming and going, and a requirement of an exact match would be flaky about
+// something that is not the runner's.
+const runnerGoroutineSlack = 2
+
+// TestRunnerRepeatedRunsLeaveNothing proves the runner's lifecycle under
+// accumulation, which is the failure mode a soak exists to find and a single
+// run cannot see.
+func TestRunnerRepeatedRunsLeaveNothing(t *testing.T) {
+	t.Run("sequential", func(t *testing.T) {
+		root := t.TempDir()
+		r, err := NewRunner(root, Config{Timeout: runnerRunBound})
+		if err != nil {
+			t.Fatalf("NewRunner = %v, want no error", err)
+		}
+		for i := 0; i < runnerRepeat; i++ {
+			pidfile := filepath.Join(root, fmt.Sprintf("sequential-%d.pid", i))
+			argv := helperArgv(t, "spawn", pidfile)
+
+			got, err := r.Run(context.Background(), argv)
+
+			if err != nil {
+				t.Fatalf("run %d = %v, want no error — a run we stopped on purpose is an outcome, not a failure", i, err)
+			}
+			if !got.TimedOut {
+				t.Fatalf("run %d: TimedOut = false for a command that slept past its %s bound", i, runnerRunBound)
+			}
+			// Every run's group is asserted, not just the last: a residue that
+			// accumulates is the property under test, and checking only the
+			// final run is exactly the sampling that misses it.
+			assertGroupGone(t, readGroupPid(t, pidfile), argv)
+		}
+	})
+
+	t.Run("concurrent", func(t *testing.T) {
+		root := t.TempDir()
+		r, err := NewRunner(root, Config{Timeout: runnerRunBound})
+		if err != nil {
+			t.Fatalf("NewRunner = %v, want no error", err)
+		}
+		type outcome struct {
+			argv    []string
+			pidfile string
+			got     Result
+			err     error
+		}
+		outcomes := make([]outcome, runnerRepeat)
+		for i := range outcomes {
+			// The argv is built here rather than inside the goroutine, and the
+			// pidfile is kept beside it rather than read back out of the argv:
+			// the helper reports through the test it is given, and that
+			// belongs on the test's own goroutine.
+			outcomes[i].pidfile = filepath.Join(root, fmt.Sprintf("concurrent-%d.pid", i))
+			outcomes[i].argv = helperArgv(t, "spawn", outcomes[i].pidfile)
+		}
+		var wg sync.WaitGroup
+		for i := range outcomes {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				outcomes[i].got, outcomes[i].err = r.Run(context.Background(), outcomes[i].argv)
+			}(i)
+		}
+		wg.Wait()
+
+		for i, out := range outcomes {
+			if out.err != nil {
+				t.Fatalf("concurrent run %d = %v, want no error — one Runner is documented to serve concurrent runs", i, out.err)
+			}
+			if !out.got.TimedOut {
+				t.Fatalf("concurrent run %d: TimedOut = false for a command that slept past its bound — concurrent runs must each get their own deadline, not a shared one", i)
+			}
+			assertGroupGone(t, readGroupPid(t, out.pidfile), out.argv)
+		}
+	})
+}
+
+// TestRunnerStubbornChildKilled covers the pair the wait-delay bound exists
+// for: a command whose child ignores the termination signal. It is also where
+// the runner's own footprint is measured, because the kill path is the one
+// that can strand a reader per run.
+func TestRunnerStubbornChildKilled(t *testing.T) {
+	root := t.TempDir()
+	r, err := NewRunner(root, Config{Timeout: runnerRunBound})
+	if err != nil {
+		t.Fatalf("NewRunner = %v, want no error", err)
+	}
+	before := runtime.NumGoroutine()
+
+	for i := 0; i < runnerRepeat; i++ {
+		pidfile := filepath.Join(root, fmt.Sprintf("stubborn-%d.pid", i))
+		argv := helperArgv(t, "stubborn", pidfile)
+
+		start := time.Now()
+		got, err := r.Run(context.Background(), argv)
+		elapsed := time.Since(start)
+
+		if err != nil {
+			t.Fatalf("run %d = %v, want no error — a run stopped by its bound is an outcome", i, err)
+		}
+		if !got.TimedOut {
+			t.Fatalf("run %d: TimedOut = false for a command that slept past its bound", i)
+		}
+		// Well inside the wait-delay bound: a run that has to wait it out is
+		// one whose signal never reached the child, which is the defect this
+		// case is about.
+		if elapsed > 3*time.Second {
+			t.Fatalf("run %d returned after %s against a %s bound: the child that ignores the termination signal was not killed, only waited on", i, elapsed, runnerRunBound)
+		}
+		assertGroupGone(t, readGroupPid(t, pidfile), argv)
+	}
+
+	assertGoroutinesSettled(t, before, "repeated stubborn-child runs")
+}
+
+// assertGoroutinesSettled requires the process's goroutine count to come back
+// to what it was before the runs, within the slack the runtime's own workers
+// need. It retries with a backoff rather than probing once: a killed command's
+// readers exit after the runtime notices its pipes are closed, and a test that
+// demanded an immediate return would be flaky and then disabled.
+func assertGoroutinesSettled(t *testing.T, before int, stage string) {
+	t.Helper()
+	const tolerance = runnerGoroutineSlack
+	delay := time.Millisecond
+	now := runtime.NumGoroutine()
+	for attempt := 0; attempt < 60 && now > before+tolerance; attempt++ {
+		time.Sleep(delay)
+		if delay < 100*time.Millisecond {
+			delay *= 2
+		}
+		now = runtime.NumGoroutine()
+	}
+	if now > before+tolerance {
+		t.Fatalf("goroutines after %s: %d, want at most %d (the count before them was %d) — a reader stranded per run is a hundred stranded under the soak's hundred runs",
+			stage, now, before+tolerance, before)
+	}
 }
 
 func TestRunnerRefusesAnUnusablePattern(t *testing.T) {
