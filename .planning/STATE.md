@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-05-PLAN.md
-last_updated: "2026-09-15T13:13:30.668Z"
+stopped_at: Completed 05-06-PLAN.md
+last_updated: "2026-09-15T13:50:40.284Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 1a6ad79421587e226ff3f45d92c1a9c003955752
+state_head: 7550dfc46371df95ae1870b2f142172eb028e92e
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 29
-  completed_plans: 27
+  completed_plans: 28
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 6 of 7
+Plan: 7 of 7
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -88,6 +88,7 @@ Progress: [████████░░] 80%
 | Phase 05 P03 | ~1h12min | 3 tasks | 10 files |
 | Phase 05-measured-kpis-hardening P04 | 12min | 3 tasks | 7 files |
 | Phase 05 P05 | 28min | 3 tasks | 14 files |
+| Phase 05 P06 | 34min | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -220,6 +221,13 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: One measuredCurrent epoch guard serves both measured figures; the epoch rule belongs to the model, not to each figure
 - [Phase 05]: The provenance marker is the word 'counted', not a colour: the monochrome golden path must distinguish measured from derived figures
 - [Phase 05]: Measured ages are stored strings composed in refreshMeasuredAges and read by the renderer, so View stays a pure function and two renders of an unchanged model are byte-identical
+- [Phase 05]: The map is derived, the handlers are not guarded: keyMapFor builds the KeyMap from measured.Config, so a binding that would run nothing does not exist and no handler consults the configuration (D-03).
+- [Phase 05]: A moved HEAD marks the held run result through the label refresh and never re-runs it: the stamp is the HEAD resolved at dispatch, and the only path to the runner is a key press (D-08, T-05-30, T-05-36).
+- [Phase 05]: The run keeps its own epoch: runGen is bumped only by startMeasuredRun, so a git-state or lines-of-code refresh landing while a command runs cannot make the command's answer inert.
+- [Phase 05]: The output page is a recap level, not a fourth view: recapLevelBuild reuses the recap's cursor, path and wraparound because D-07 describes descending and returning (D-07).
+- [Phase 05]: The disclosure is one sentence in the recap overlay's footnote, present exactly when a configuration declares commands, plus a README; asserted as a substring and a 45-cell width rather than as a golden (D-05, T-05-33).
+- [Phase 05]: D-03's absence is asserted on three surfaces separately — the ladder from hintLadder, the overlay from fullHelp, the section from the rendered rows and the ids its cursor can reach — because a frame alone cannot tell an absent binding from a narrow terminal.
+- [Phase 05]: The configuration is read once in the constructor: an absent file is a state with no trace of the feature, a file that exists and cannot be read is retained as a problem for the recap to state, because a binding is a promise to run something.
 
 ### Pending Todos
 
@@ -249,6 +257,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T13:13:30.631Z
-Stopped at: Completed 05-05-PLAN.md
+Last session: 2026-09-15T13:50:40.246Z
+Stopped at: Completed 05-06-PLAN.md
 Resume file: None

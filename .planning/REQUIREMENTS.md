@@ -41,8 +41,8 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 - [x] **KPI-02**: Dashboard shows lines of code computed from git-tracked files only (`git ls-files` semantics), excluding vendor/generated/minified, cached by HEAD sha, computed off the UI thread
 - [x] **KPI-03**: Dashboard counts verification failures, human checkpoints (`autonomous: false`), and blocked UAT items from artifacts, auto-refreshed
 - [x] **KPI-04**: Dashboard shows git state (conflicts, modified/untracked file counts)
-- [ ] **KPI-05**: Build/test error count is computed on demand only: per-project configured command (argv, no shell), explicit key press, non-blocking, timeout + process-group kill on quit, bounded output, last-run time and classification method visible
-- [ ] **KPI-06**: Every KPI carries provenance (derived vs measured); measured values display staleness
+- [x] **KPI-05**: Build/test error count is computed on demand only: per-project configured command (argv, no shell), explicit key press, non-blocking, timeout + process-group kill on quit, bounded output, last-run time and classification method visible
+- [x] **KPI-06**: Every KPI carries provenance (derived vs measured); measured values display staleness
 
 ### ROBUST
 
@@ -119,8 +119,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | KPI-02 | Phase 5 | Complete |
 | KPI-03 | Phase 4 | Complete |
 | KPI-04 | Phase 5 | Complete |
-| KPI-05 | Phase 5 | Pending |
-| KPI-06 | Phase 5 | Pending |
+| KPI-05 | Phase 5 | Complete |
+| KPI-06 | Phase 5 | Complete |
 | ROBUST-01 | Phase 2 | Complete |
 | ROBUST-02 | Phase 5 | Pending |
 | ROBUST-03 | Phase 1 | Complete |
