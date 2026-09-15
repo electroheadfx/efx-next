@@ -39,6 +39,14 @@ const debounceWindow = 100 * time.Millisecond
 // `while (( ++attempt <= 4 ))` loop.
 const extractAttempts = 4
 
+// createdCap bounds the recency list of Create-announced paths the reaper
+// walks. It is a recency window, not a repertoire: the paths that matter are
+// the transient ones (git's lock files), and a bounded ring cannot grow with
+// churn. Sixty-four is generous for that — a `git gc` announces roughly 155
+// raw events, but the buffer-sized burst is exactly what the ring exists to
+// survive, not to record in full.
+const createdCap = 64
+
 // Options are the window options one refresh extracts with: the same values
 // cmd/efx-next resolves from --limit/--skip for the one-shot path, so a
 // refresh is always the bounded window the CLI would have printed.
@@ -109,6 +117,16 @@ type Follower struct {
 	// through internal/watch, so no path outside the bounded set can ever be
 	// added and the health invariant always covers everything registered.
 	watcher *watch.Watcher
+	// created is the bounded recency list of paths fsnotify announced with a
+	// Create event, reaped on tick once they no longer exist. It is the only
+	// handle on the registrations fsnotify creates internally for files inside
+	// a watched directory: those never appear in WatchList(), so a path whose
+	// creation raced its own unlink keeps its descriptor with no way to find
+	// it — except through the Create event that named it first (watch.Drop).
+	//
+	// It is touched only from Run's goroutine, by onEvent and onTick, so it
+	// needs no lock.
+	created []string
 	// lastFP is the fingerprint of the repository state the last emitted
 	// window reflects. It is the gate: an event burst whose fingerprint lands
 	// back on this value emits nothing.
@@ -398,8 +416,49 @@ func (f *Follower) onEvent(ev fsnotify.Event) error {
 			return f.checkHealth(ev.Name)
 		}
 	}
+	// Every Create is remembered, namespace directories included: fsnotify
+	// sends this event before it opens its own descriptor, so it is the only
+	// announcement a registration that outlives its file will ever get.
+	if ev.Op.Has(fsnotify.Create) {
+		f.rememberCreated(ev.Name)
+	}
 	f.arm()
 	return nil
+}
+
+// rememberCreated records one Create-announced path in the bounded recency
+// list the reaper walks. Duplicates are not collapsed: a path created twice is
+// registered twice, and the newest entry is the one that matters, so
+// collapsing would be bookkeeping with nothing to buy. The oldest entry is
+// evicted once the list is full.
+func (f *Follower) rememberCreated(name string) {
+	if len(f.created) == createdCap {
+		copy(f.created, f.created[1:])
+		f.created = f.created[:createdCap-1]
+	}
+	f.created = append(f.created, name)
+}
+
+// reapCreated closes registrations fsnotify is still holding for
+// Create-announced paths that no longer exist. The delete event that would
+// close them normally never arrives when the file was unlinked inside the
+// window between the Create event and fsnotify's own open, and the descriptor
+// is then held for the life of the process — the accumulation the soak finds
+// after ref churn, on a path no WatchList can enumerate.
+//
+// A path that still exists keeps its entry: its registration is real coverage,
+// and it leaves the list the moment it is gone.
+func (f *Follower) reapCreated() {
+	if len(f.created) == 0 {
+		return
+	}
+	kept := f.created[:0]
+	for _, p := range f.created {
+		if !f.watcher.Drop(p) {
+			kept = append(kept, p)
+		}
+	}
+	f.created = kept
 }
 
 // onTick is the refresh gate: it runs after a debounced event burst has
@@ -413,6 +472,12 @@ func (f *Follower) onTick(ctx context.Context) error {
 	// extraction.
 	f.refreshMu.Lock()
 	defer f.refreshMu.Unlock()
+
+	// The reaper runs before the fingerprint gate can return early: returning a
+	// churned repository's descriptor count to its baseline is not conditional
+	// on the repository having changed, and this tick is the end of the same
+	// debounced burst that produced the transient paths.
+	f.reapCreated()
 
 	fp, err := f.fingerprint(ctx)
 	if err != nil {

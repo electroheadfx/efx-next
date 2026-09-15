@@ -248,6 +248,34 @@ func (w *Watcher) Remove(path string) error {
 	return nil
 }
 
+// Drop closes the registration fsnotify still holds for a path that no longer
+// exists on disk, and reports whether it reaped one.
+//
+// It exists because a file watched through its parent directory can outlive
+// its own registration: fsnotify sends the Create event *before* it opens a
+// descriptor on the new file, so a path unlinked inside that window gets a
+// live registration whose delete event will never arrive — the descriptor is
+// then held for the life of the process. The soak finds exactly one such
+// descriptor after ref churn (`.git/packed-refs.lock`), and it cannot be
+// reached through the public API, because WatchList lists only what a caller
+// explicitly added: fsnotify's directory scan registers children internally,
+// where no enumeration can see them. The *path*, however, is public — it
+// arrived as a Create event — and Remove resolves a path internally, so a path
+// known to be gone is enough to release whatever registration is there.
+//
+// The existence check is enforced here rather than left to the caller: this is
+// the one entry point that can end coverage, and a live path's registration is
+// coverage. A path that still exists is left strictly alone. Everything else
+// about the drop is silent — a path fsnotify already reaped is the normal case
+// (remove returns ErrNonExistentWatch) and needs no error channel to say so.
+func (w *Watcher) Drop(path string) bool {
+	if _, err := os.Lstat(path); err == nil {
+		return false
+	}
+	_ = w.raw.Remove(path)
+	return true
+}
+
 // Events exposes the kernel event channel. Every consumer must drain Errors
 // alongside it: a loop that reads Events but never Errors is the silent-death
 // signature (Pitfall 4).
