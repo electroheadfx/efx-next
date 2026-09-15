@@ -33,6 +33,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -846,7 +847,7 @@ func (m *model) recapRootRows() []recapRow {
 
 	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingAttention))...)
 	rows = append(rows, recapTextRows(m.recapAttentionBody(mdl)...)...)
-	rows = append(rows, recapMeasuredPosition()...)
+	rows = append(rows, m.recapMeasuredPosition()...)
 	rows = append(rows, recapTextRows("")...)
 	return rows
 }
@@ -1311,11 +1312,69 @@ func recapCoverageLine(c gsd.Coverage) string {
 	return fmt.Sprintf("coverage %d%% (%d/%d plans)", c.Percent, c.Summaries, c.Plans)
 }
 
-// recapMeasuredPosition is D-13's reserved slot: the position in the report's
-// grammar where Phase 5's measured KPIs will land, after Attention and in the
-// section shape its neighbours have. It renders no rows this phase — no
-// heading, no placeholder, no zero — because anything rendered here would read
-// as a measured value the model does not derive, and a zero that looks like a
-// measurement is a lie about the artifacts (T-04-22). Phase 5 fills this slot;
-// until then the frame carries nothing at all here.
-func recapMeasuredPosition() []recapRow { return nil }
+// recapMeasuredHeading is the Measured section's heading. It is a constant of
+// this package rather than of internal/render for D-13's reason: the headless
+// mirror carries no measured value, and a mirrored heading would advertise a
+// section the mirror never renders.
+const recapMeasuredHeading = "Measured"
+
+// recapMeasuredPosition is D-13's reserved slot, filling at last: the position
+// in the report's grammar where the measured KPIs land, after Attention and in
+// the section shape its neighbours have. Its first occupant is the git state,
+// and the phase's later plans add their own lines beneath it in the order they
+// arrive (A-05-02).
+//
+// It renders nothing until a git state has actually been measured — no heading,
+// no placeholder, no zero — because a zero standing where a measurement should
+// be reads as a measurement, and a heading over an empty band promises a figure
+// the model does not hold. That is T-04-22's intent kept rather than deleted:
+// the guard test now asserts the populated shape where it used to assert the
+// empty one.
+//
+// It is a method because the band is built from a value the model holds, never
+// from anything the view could derive: presenters derive nothing (Phase 3 D-01,
+// Phase 4 D-12).
+func (m *model) recapMeasuredPosition() []recapRow {
+	if !m.measured.haveGit {
+		return nil
+	}
+	rows := recapTextRows(m.recapSectionHeader(recapMeasuredHeading))
+	return append(rows, recapRow{kind: recapRowText, text: m.recapGitStateLine()})
+}
+
+// recapGitStateLine is the measured band's git-state line: the three figures
+// D-11 defines, in the shape the phase fixed, followed by the age of the
+// traversal that produced them.
+//
+// The context's own reading of these figures still holds: modified is every
+// path differing from HEAD, untracked counts a directory once, and conflicts is
+// the unmerged set — the numbers are read here, never recomputed (D-12).
+//
+// The age is not optional. D-17 requires every measured value to carry its own
+// age, and a count of the working tree is wrong the moment the user saves a
+// file: a reader who cannot see when it was taken cannot tell a fresh figure
+// from a stale one, which is why the age travels in the value itself rather
+// than being attached by the frame. It is rendered through render.AgeLabel —
+// the one relative-date ladder this project has — and it is composed here, on
+// the update goroutine, so render() still reads no clock and the frame stays
+// byte-stable (the setWindow rule).
+//
+// The conflict clause takes the error register as soon as it is non-zero and
+// stays quiet at zero (D-12): it is the one of the three that blocks the user
+// before anything else can proceed, and a colour that appears only when
+// something is wrong is a colour that means something. The other two figures
+// are never styled — being dirty is a normal state, not an alarm.
+func (m *model) recapGitStateLine() string {
+	g := m.measured.git
+	noun := "conflicts"
+	if g.Counts.Conflicts == 1 {
+		noun = "conflict"
+	}
+	conflicts := fmt.Sprintf("%d %s", g.Counts.Conflicts, noun)
+	if g.Counts.Conflicts > 0 {
+		conflicts = render.Style(conflicts, render.SGRBoldRed, m.profile.Enabled)
+	}
+	return fmt.Sprintf("%sgit: %d modified · %d untracked · %s · %s",
+		render.RecapIndent, g.Counts.Modified, g.Counts.Untracked, conflicts,
+		render.AgeLabel(g.MeasuredAt.Format(time.RFC3339), m.now()))
+}

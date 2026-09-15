@@ -1515,10 +1515,10 @@ func TestRecapKPIRules(t *testing.T) {
 		// will land would read as a measurement. The position exists in the
 		// report's grammar and its renderer produces no rows, and the frame
 		// carries no copy about a value that is not computed.
-		if rows := recapMeasuredPosition(); len(rows) != 0 {
+		m, _ := recapFixtureModel(t)
+		if rows := m.recapMeasuredPosition(); len(rows) != 0 {
 			t.Errorf("the reserved measured position renders %d rows, want none:\n%q", len(rows), rowTexts(rows))
 		}
-		m, _ := recapFixtureModel(t)
 		frame := renderRecapFrame(t, m, 80, 24)
 		for _, absent := range []string{"Measured", "measured", "lines of code", "loc: "} {
 			if strings.Contains(frame, absent) {

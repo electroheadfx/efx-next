@@ -243,6 +243,13 @@ type model struct {
 	// watcher; its production value is newPlanningSource, and it is written only
 	// by the constructor.
 	newPlanningSource func(root string, parse func() (gsd.Model, error), gen int, emit func(tea.Msg)) (planningSource, error)
+	// measured is the measured side's state: the last git state derived for
+	// this repository, its dispatch epoch and its last failure (D-11). It is a
+	// field of the model for the recap's own reason — the value outlives the
+	// frame that showed it — and it is written only on the update goroutine, so
+	// it needs no lock. It carries no measured value into this package's
+	// published surfaces: measured values are dashboard-only (D-13).
+	measured measuredState
 	// loading is true while one extraction is in flight (D-07: at most one).
 	// It is what the trailing status row reports and what makes a second
 	// request a no-op.
@@ -670,6 +677,34 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The banner row appears or leaves, which moves the body band: the
 		// frame's own row arithmetic is re-run here rather than left to the
 		// next event.
+		m.syncBody()
+		return m, nil
+
+	case measuredGitMsg:
+		// The epoch guard is every measured message's first line, exactly as it
+		// is every planning message's: the result of a refresh the model has
+		// since superseded must not overwrite a newer state (A-05-01).
+		if !m.measuredCurrent(msg.gen) {
+			return m, nil
+		}
+		if msg.err != nil {
+			// A failed refresh is a state, not a blank. The counts already on
+			// screen stay: they were measured, they carry their own age, and a
+			// traversal that could not run is no reason to hide a figure the
+			// reader is looking at.
+			m.measured.err = msg.err
+			return m, nil
+		}
+		// The value is already dated by the traversal that produced it, so
+		// there is no follow-up command: nothing here polls, and a count that
+		// is only wrong until the next event is exactly the acknowledged lag
+		// D-10 chose over a watcher.
+		m.measured.git = msg.state
+		m.measured.haveGit = true
+		m.measured.err = nil
+		// The band is part of the frame, so the body is rebuilt here rather than
+		// waiting for the next event to carry it (the planning publication's own
+		// rule).
 		m.syncBody()
 		return m, nil
 
