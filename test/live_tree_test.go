@@ -137,10 +137,14 @@ func TestRecapCurrentRepository(t *testing.T) {
 		t.Errorf("layout = %q, want the flat one", env.Project.Layout)
 	}
 
-	// The count is a literal measured from the ROADMAP's own checkbox bullets —
-	// this repository declares five phases while four directories exist, so it
-	// also pins that a declared phase with no directory is still inventoried,
-	// and that it produces no problem.
+	// The count is a literal measured from the ROADMAP's own checkbox bullets:
+	// this repository declares five phases and five phase directories exist.
+	// The declared-without-a-directory state is pinned by fixture tests instead
+	// of by this tree: internal/gsd/tolerance_test.go
+	// (TestDegradedCorpusInventoryIsComplete), internal/gsd/walk_test.go
+	// (TestPhaseLookupNeverBuildsAPathFromRoadmapText) and
+	// internal/gsd/roadmap_test.go (TestSectionOptionality, its subtest for that
+	// state), each asserting the phase is inventoried and owes no problem.
 	bullets := readPhaseBullets(t, roadmapPath)
 	if len(bullets) != 5 {
 		t.Fatalf("the ROADMAP declares %d phase bullets, want the counted 5: %v", len(bullets), bullets)
@@ -165,11 +169,12 @@ func TestRecapCurrentRepository(t *testing.T) {
 
 	// The directories are a subset of the declared phases, and the phases whose
 	// directory is absent are state rather than damage: they are inventoried and
-	// they owe no problem entry. The literal was re-measured when phase 04's own
-	// directory landed: it holds four directories and one phase without one.
+	// they owe no problem entry, as the three fixtures named above pin. The
+	// literal was re-measured when phase 05's own directory landed: it holds
+	// five directories and no phase without one.
 	dirTokens, dirCount := phaseDirTokens(t, filepath.Join(planning, "phases"))
-	if dirCount != 4 {
-		t.Errorf("the tree holds %d phase directories, want the counted 4", dirCount)
+	if dirCount != 5 {
+		t.Errorf("the tree holds %d phase directories, want the counted 5", dirCount)
 	}
 	for token := range dirTokens {
 		if _, ok := idx[token]; !ok {
@@ -182,8 +187,8 @@ func TestRecapCurrentRepository(t *testing.T) {
 			absent++
 		}
 	}
-	if absent != 1 {
-		t.Errorf("%d phases have no directory, want the counted 1", absent)
+	if absent != 0 {
+		t.Errorf("%d phases have no directory, want the counted 0", absent)
 	}
 
 	// No new damage: every problem the live tree publishes is the one recorded
