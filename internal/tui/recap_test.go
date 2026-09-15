@@ -681,16 +681,14 @@ func TestGoldenRecapRoot(t *testing.T) {
 // carry no ESC byte under the monochrome profile, which is what makes the
 // marker's legibility without colour a frozen fact rather than a claim.
 //
-// The 45x24 frame freezes the section's head only, and that is a finding
-// rather than a convenience: the report at 45 cells wraps past the band, and
-// the measured rows are not selectable, so no key the root level honours can
-// scroll them into view. The frame is frozen as it is rather than scrolled into
-// a shape a reader cannot reach — a golden of an unreachable state would be the
-// dishonest one. What the narrow tier can show it does show whole: the heading,
-// the provenance mark, the three D-15 figures and the omissions clause, wrapped
-// rather than truncated. The git row's unreachability at this tier is recorded
-// in the plan's summary; changing it is a layout decision this task's file list
-// does not carry.
+// The 45x24 frame is the scrolled one. The report at 45 cells wraps past the
+// band and the measured rows are not selectable, so the frame a reader can
+// reach is not the frame the level opens on: the movement key at the end of the
+// cursor's path falls through to the band (B-1, WINDOWS #36), and the frozen
+// bytes are what that key shows — the section's heading, the code figure's age
+// and the git row, reached by pressing the key the level honours rather than
+// assembled by hand. The two frames remain two states of one model: the walk is
+// the whole of what stands between them.
 func TestGoldenRecapMeasured(t *testing.T) {
 	// The two figures are planted rather than measured for plantedGitState's
 	// reason — the fixture is a copied `.planning/` tree with no repository
@@ -699,7 +697,14 @@ func TestGoldenRecapMeasured(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		w, h int
-		want []string
+		// presses is how many down presses the case drives from the level's
+		// opening cursor: the first takes the cursor to the end of its path and
+		// every press after it scrolls the band, so a non-zero count freezes the
+		// frame the reader reaches rather than the one the level opens on. The
+		// count must exceed the body's scroll room, which makes it idempotent
+		// once the offset clamps at the content's end.
+		presses int
+		want    []string
 	}{
 		{
 			name: "golden-recap-measured-80x24", w: 80, h: 24,
@@ -710,18 +715,35 @@ func TestGoldenRecapMeasured(t *testing.T) {
 			},
 		},
 		{
-			name: "golden-recap-measured-45x24", w: 45, h: 24,
+			name: "golden-recap-measured-45x24", w: 45, h: 24, presses: 12,
 			want: []string{
 				recapMeasuredHeading,
 				// The mark and the figure share a line at this tier, which is the
 				// narrow case the mark exists for.
 				measuredMarker + "  loc 1,240 code",
 				"318 comment",
+				// The git row, in the frame only because the walk below scrolled
+				// it there; the fragment survives the 45-cell wrap.
+				"git: 3 modified",
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := measuredFixtureModel(t, render.Profile{})
+			if tc.presses > 0 {
+				// The tier is applied before the walk — the viewport's height is
+				// what the scroll and the follow measure with — and the frame
+				// rendered at the level's own top is asserted not to carry the
+				// git row: without that, the regenerated fixture could look right
+				// for the wrong reason.
+				top := renderRecapFrame(t, m, tc.w, tc.h)
+				if strings.Contains(top, "git: 3 modified") {
+					t.Fatalf("the git row is inside the band before the walk, so the frame below is not the scrolled one:\n%s", top)
+				}
+				for range tc.presses {
+					pressKey(m, keyMsg('j'))
+				}
+			}
 			got := renderRecapFrame(t, m, tc.w, tc.h)
 			goldenBytes(t, tc.name, got, render.Profile{})
 
