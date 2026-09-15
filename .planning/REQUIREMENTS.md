@@ -38,16 +38,16 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 ### KPI
 
 - [x] **KPI-01**: Dashboard shows project progress (phases/plans) derived from artifacts with one documented precedence rule; divergences between sources surface as diagnostics
-- [x] **KPI-02**: Dashboard shows lines of code computed from git-tracked files only (`git ls-files` semantics), excluding vendor/generated/minified, cached by HEAD sha, computed off the UI thread
+- [ ] **KPI-02**: Dashboard shows lines of code computed from git-tracked files only (`git ls-files` semantics), excluding vendor/generated/minified, cached by HEAD sha, computed off the UI thread
 - [x] **KPI-03**: Dashboard counts verification failures, human checkpoints (`autonomous: false`), and blocked UAT items from artifacts, auto-refreshed
-- [x] **KPI-04**: Dashboard shows git state (conflicts, modified/untracked file counts)
-- [x] **KPI-05**: Build/test error count is computed on demand only: per-project configured command (argv, no shell), explicit key press, non-blocking, timeout + process-group kill on quit, bounded output, last-run time and classification method visible
-- [x] **KPI-06**: Every KPI carries provenance (derived vs measured); measured values display staleness
+- [ ] **KPI-04**: Dashboard shows git state (conflicts, modified/untracked file counts)
+- [ ] **KPI-05**: Build/test error count is computed on demand only: per-project configured command (argv, no shell), explicit key press, non-blocking, timeout + process-group kill on quit, bounded output, last-run time and classification method visible
+- [ ] **KPI-06**: Every KPI carries provenance (derived vs measured); measured values display staleness
 
 ### ROBUST
 
 - [x] **ROBUST-01**: Terminal state is always restored on quit and crash (SIGINT, panics) — no mangled alt-screen
-- [x] **ROBUST-02**: No goroutine or file-descriptor leaks under soak (watcher and subprocess lifecycles are clean across repeated commits/checkouts)
+- [ ] **ROBUST-02**: No goroutine or file-descriptor leaks under soak (watcher and subprocess lifecycles are clean across repeated commits/checkouts)
 - [x] **ROBUST-03**: Untrusted content (commit messages, branch names, `.planning/` text) is sanitized at parse boundaries — terminal escape/OSC injection is neutralized
 - [x] **ROBUST-04**: Tool is strictly read-only toward the repository and `.planning/` (never creates locks; sets `GIT_OPTIONAL_LOCKS=0`)
 
@@ -116,13 +116,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | RECAP-04 | Phase 3 | Complete |
 | RECAP-05 | Phase 4 | Complete |
 | KPI-01 | Phase 4 | Complete |
-| KPI-02 | Phase 5 | Complete |
+| KPI-02 | Phase 5 | Gaps Found |
 | KPI-03 | Phase 4 | Complete |
-| KPI-04 | Phase 5 | Complete |
-| KPI-05 | Phase 5 | Complete |
-| KPI-06 | Phase 5 | Complete |
+| KPI-04 | Phase 5 | Gaps Found |
+| KPI-05 | Phase 5 | Gaps Found |
+| KPI-06 | Phase 5 | Gaps Found |
 | ROBUST-01 | Phase 2 | Complete |
-| ROBUST-02 | Phase 5 | Complete |
+| ROBUST-02 | Phase 5 | Gaps Found |
 | ROBUST-03 | Phase 1 | Complete |
 | ROBUST-04 | Phase 1 | Complete |
 
