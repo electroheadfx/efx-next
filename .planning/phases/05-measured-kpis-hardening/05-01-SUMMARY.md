@@ -17,10 +17,10 @@ affects:
 tech-stack:
   added: []
   patterns:
-    - one traversal per fact, added beside `refs.go`: `internal/git/status.go` shells out only through the package's existing seam and reads the working tree through the porcelain stream
+    - "one traversal per fact, added beside `refs.go`: `internal/git/status.go` shells out only through the package's existing seam and reads the working tree through the porcelain stream"
     - "an epoch-guarded message: every `measuredGitMsg` carries `gen`, the receiving branch's first statement is the guard, and `startMeasuredGitRefresh` is the only increment site"
     - the band participates in the existing row grammar as rows, never as text appended to the rendered string
-    - the golden harness grows with the band rather than around it: the measured state is planted inside `renderRecapModel`, so every pair of frames a test compares carries it symmetrically
+    - "the golden harness grows with the band rather than around it: the measured state is planted inside `renderRecapModel`, so every pair of frames a test compares carries it symmetrically"
 key-files:
   created:
     - internal/git/status.go
