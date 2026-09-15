@@ -267,9 +267,9 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 		// succeeding, and it is not a schedule.
 		if src := m.planningRunning(); src != nil {
 			src.Force()
-			return m.startMeasuredGitRefresh()
+			return m.startMeasuredRefresh()
 		}
-		return tea.Batch(m.startPlanningSource(), m.startMeasuredGitRefresh())
+		return tea.Batch(m.startPlanningSource(), m.startMeasuredRefresh())
 	case keyMatches(msg, m.keys.Up, m.keys.Down, m.keys.PageDown, m.keys.PageUp,
 		m.keys.HalfDown, m.keys.HalfUp):
 		if m.recapScrollsViewport() {
