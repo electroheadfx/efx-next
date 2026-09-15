@@ -5,10 +5,10 @@ current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: verifying
 stopped_at: Completed 05-07-PLAN.md
-last_updated: "2026-09-15T14:30:38.397Z"
+last_updated: "2026-09-15T14:53:48.718Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 7227a13e422af863d6b48b760a58595e7a03acf9
+state_head: 2fd4cabc85f315ad9ba9d00590d4f7eebf7bed7f
 progress:
   total_phases: 5
   completed_phases: 4
@@ -234,6 +234,7 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: fsnotify's internal child registrations are invisible to WatchList, so the follower keeps a bounded recency list of the paths a Create event announced and reaps a path that no longer exists on the next tick
 - [Phase 05]: The orphan tests judge runs by the fixture command's own appends, because identical repeated runs can repaint nothing (the renderer skips a byte-identical frame) and the model ignores a press while a run is in flight
 - [Phase 05]: Descent run rounds are driven as PTY sessions: the measured refresh starts on entering the recap and the run keys are bound only on its root frame, and measured.Load has no flag or environment override, so the fixture config lives in the tree and stays untracked
+- [Phase 05]: Phase 05 gap closure — product call: 'exclude:' entries that name FILES (e.g. '*.pb.go', 'main.go') must be HONORED, not refused: extend the exclusion chain with a basename-matched file rule (glob + exact-basename forms) alongside the existing directory-segment rule. Chosen by Laurent 2026-09-15 over (a) refusing file-shaped entries at load and (b) correcting the README to directory-only. Rationale: README.md:46 and config.go:325's refusal message already advertise the '*.pb.go' glob, so the documented contract is the intended one; CR-01 in 05-REVIEW.md is the implementation falling short of it.
 
 ### Pending Todos
 
