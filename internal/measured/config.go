@@ -121,11 +121,19 @@ func (e *ConfigError) Unwrap() error { return e.Err }
 //
 // Timeout is never zero on a successful load: a file that declares none gets
 // DefaultTimeout. Exclude is D-16's optional user key and is nil when absent.
+//
+// ErrorPattern is D-06's optional override of the error-classification rule,
+// empty when the file declares none. The loader checks only that it is a
+// non-empty scalar string; whether it is a pattern the regexp engine can run is
+// the classifier's question, asked once when the classifier is built, and a
+// pattern that does not compile is a configuration problem reported there
+// rather than a rule silently ignored here.
 type Config struct {
-	Build   []string
-	Test    []string
-	Timeout time.Duration
-	Exclude []string
+	Build        []string
+	Test         []string
+	Timeout      time.Duration
+	Exclude      []string
+	ErrorPattern string
 }
 
 // BuildDeclared reports whether the configuration carries a build key.
@@ -221,10 +229,11 @@ func insideDir(dir, path string) bool {
 // preserves all three distinctions that decoding straight into the typed struct
 // would collapse into one decoder error.
 type wireConfig struct {
-	Build   yaml.Node `yaml:"build"`
-	Test    yaml.Node `yaml:"test"`
-	Timeout yaml.Node `yaml:"timeout"`
-	Exclude yaml.Node `yaml:"exclude"`
+	Build        yaml.Node `yaml:"build"`
+	Test         yaml.Node `yaml:"test"`
+	Timeout      yaml.Node `yaml:"timeout"`
+	Exclude      yaml.Node `yaml:"exclude"`
+	ErrorPattern yaml.Node `yaml:"error_pattern"`
 }
 
 // parseConfig translates a decoded file into a Config. Every value here is
@@ -242,9 +251,9 @@ func parseConfig(path string, raw []byte) (Config, error) {
 	// user is told rather than left with a file that appears to do nothing.
 	// This is also where a misspelled key surfaces — `bulid:` is not silently
 	// a repository with no build command (A-05-06).
-	if absent(wire.Build) && absent(wire.Test) && absent(wire.Timeout) && absent(wire.Exclude) {
-		return Config{}, &ConfigError{Path: path, Err: fmt.Errorf("%w: the file declares none of the keys this tool understands (%s, %s, %s, %s)",
-			ErrConfigMalformed, "build", "test", "timeout", "exclude")}
+	if absent(wire.Build) && absent(wire.Test) && absent(wire.Timeout) && absent(wire.Exclude) && absent(wire.ErrorPattern) {
+		return Config{}, &ConfigError{Path: path, Err: fmt.Errorf("%w: the file declares none of the keys this tool understands (%s, %s, %s, %s, %s)",
+			ErrConfigMalformed, "build", "test", "timeout", "exclude", "error_pattern")}
 	}
 
 	cfg := Config{}
@@ -259,6 +268,9 @@ func parseConfig(path string, raw []byte) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.Timeout, err = timeoutValue(path, wire.Timeout); err != nil {
+		return Config{}, err
+	}
+	if cfg.ErrorPattern, err = patternValue(path, wire.ErrorPattern); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -344,4 +356,32 @@ func timeoutValue(path string, n yaml.Node) (time.Duration, error) {
 		return 0, &ConfigError{Path: path, Key: "timeout", Err: fmt.Errorf("%w: the timeout must be positive", ErrConfigMalformed)}
 	}
 	return d, nil
+}
+
+// patternValue validates D-06's optional `error_pattern` key: an absent key is
+// the empty string, a non-empty scalar is the pattern text, anything else is
+// malformed.
+//
+// The loader deliberately stops at the shape. Whether the text is something the
+// regexp engine can run is the classifier's question, asked once when the
+// classifier is built (classify.go), where the answer is a typed error naming
+// both the key and the pattern. Splitting it that way keeps this file free of
+// the regexp package and keeps the refusal where the rule lives.
+//
+// A declared-but-empty pattern is refused rather than treated as no pattern:
+// the empty regular expression matches every line, so accepting it would turn
+// "count my errors" into "count my output" while looking like an unset key.
+func patternValue(path string, n yaml.Node) (string, error) {
+	if absent(n) {
+		return "", nil
+	}
+	if n.Kind != yaml.ScalarNode || n.Tag == "!!null" {
+		return "", &ConfigError{Path: path, Key: "error_pattern", Err: fmt.Errorf(
+			"%w: the error pattern must be a single regular expression — e.g. \"^FAIL\"", ErrConfigMalformed)}
+	}
+	if n.Value == "" {
+		return "", &ConfigError{Path: path, Key: "error_pattern", Err: fmt.Errorf(
+			"%w: the error pattern is empty, and an empty pattern matches every line; remove the key instead", ErrConfigMalformed)}
+	}
+	return n.Value, nil
 }

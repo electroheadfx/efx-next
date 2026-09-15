@@ -191,6 +191,37 @@ func TestConfigLoad(t *testing.T) {
 		}
 	})
 
+	t.Run("error-pattern", func(t *testing.T) {
+		const declared = `^(FAIL|ERROR)\s+\S+`
+		cfg, err := Load(tempRoot(t, "test: [go, test, ./...]\nerror_pattern: \"^(FAIL|ERROR)\\\\s+\\\\S+\"\n"))
+		if err != nil {
+			t.Fatalf("Load(error_pattern) = %v, want no error", err)
+		}
+		if cfg.ErrorPattern != declared {
+			t.Fatalf("ErrorPattern = %q, want the declared %q — the loader validates the shape and leaves the regexp engine to the classifier", cfg.ErrorPattern, declared)
+		}
+	})
+
+	t.Run("malformed-error-pattern", func(t *testing.T) {
+		_, err := Load(tempRoot(t, "test: [go, test, ./...]\nerror_pattern: [\"^FAIL\"]\n"))
+
+		if !errors.Is(err, ErrConfigMalformed) {
+			t.Fatalf("Load(list pattern) = %v, want ErrConfigMalformed", err)
+		}
+		var ce *ConfigError
+		if !errors.As(err, &ce) || ce.Key != "error_pattern" {
+			t.Fatalf("want a *ConfigError naming the error_pattern key, got %v", err)
+		}
+	})
+
+	t.Run("empty-error-pattern", func(t *testing.T) {
+		_, err := Load(tempRoot(t, "test: [go, test, ./...]\nerror_pattern: \"\"\n"))
+
+		if !errors.Is(err, ErrConfigMalformed) {
+			t.Fatalf("Load(pattern: \"\") = %v, want ErrConfigMalformed — the empty regular expression matches every line", err)
+		}
+	})
+
 	t.Run("symlink", func(t *testing.T) {
 		root := t.TempDir()
 		target := filepath.Join(t.TempDir(), "elsewhere.yaml")
