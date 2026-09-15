@@ -1,195 +1,142 @@
 ---
 phase: 05-measured-kpis-hardening
-reviewed: 2026-09-15T16:33:19Z
+reviewed: 2026-09-15T21:32:39Z
 depth: standard
-files_reviewed: 14
+files_reviewed: 15
 files_reviewed_list:
-  - README.md
-  - internal/measured/exclude.go
-  - internal/measured/exclude_test.go
-  - internal/measured/loc_test.go
-  - internal/measured/runner.go
-  - internal/measured/runner_test.go
-  - internal/tui/buildpage.go
-  - internal/tui/keys_test.go
-  - internal/tui/live.go
-  - internal/tui/measuredstate.go
+  - internal/render/box.go
+  - internal/render/box_test.go
+  - internal/tui/columns.go
+  - internal/tui/columns_test.go
   - internal/tui/measuredstate_test.go
-  - internal/tui/model.go
   - internal/tui/recap.go
   - internal/tui/recap_test.go
+  - internal/tui/testdata/golden-recap-kpi-clear-80x24.golden
+  - internal/tui/testdata/golden-recap-measured-45x24.golden
+  - internal/tui/testdata/golden-recap-measured-80x24.golden
+  - internal/tui/testdata/golden-recap-measured-build-80x24.golden
+  - internal/tui/testdata/golden-recap-root-80x24.golden
+  - internal/tui/testdata/golden-recap-stale-80x24.golden
+  - internal/tui/testdata/golden-recap-updating-80x24.golden
+  - internal/tui/view.go
 findings:
   critical: 0
-  warning: 2
-  info: 4
-  total: 6
+  warning: 1
+  info: 6
+  total: 7
 status: issues_found
 ---
 
 # Phase 05: Code Review Report
 
-**Reviewed:** 2026-09-15T16:33:19Z
+**Reviewed:** 2026-09-15T21:32:39Z
 **Depth:** standard
-**Files Reviewed:** 14
+**Files Reviewed:** 15
 **Status:** issues_found
 
 ## Summary
 
-Incremental review of the delta since `1997ccca843ae88ff32cf299a3c0d149dfe509f8` (1997ccc) on
-`gsd/phase-05-measured-kpis-hardening`: the three gap-closure plans 05-08 (the recap states a
-refused configuration and a failed refresh), 05-09 (file-shaped `exclude` entries honoured by a
-fourth chain stage), and 05-10 (the runner's two deadlines told apart, the plan-level phase
-lookup resolved once, `Result.TruncatedLines` reaching the output page). Those plans close the
-prior phase review's CR-01, CR-02 and WR-01 through WR-04, and all six repairs hold under
-reading: the truncation notice's `measured.MaxLineBytes` matches `lineReader.next()`'s cap
-exactly, the fourth exclusion stage is appended after `configured` so no path's reported rule
-changed, the `errRunTimeout` sentinel is compared through `context.Cause` and is the only path
-that sets `TimedOut`, and the epoch guards remain the first statement of every measured arm, so
-a superseded failure cannot raise a clause.
+Scope: the incremental diff since the phase's prior review (`9baa675`) — plan 05-11 (bordered KPI cards leading the recap root, rail-aware cursor marker, run cards) and plan 05-12 (two-column root at W >= 60, wrap-before-join), plus quick-fix `56ca59a` that hands a movement key to the band when the cursor cannot consume it. The diff adds two production files (`internal/render/box.go`, `internal/tui/columns.go`), rewrites the root composition in `internal/tui/recap.go`, renames the shared threshold constants in `internal/tui/view.go`, and re-freezes six goldens.
 
-No critical findings. Two warnings: the rewritten `exclude` paragraph understates what a
-configured entry does (every entry is still a directory run at any depth, which is silent
-over-exclusion), and `Runner.Run` states a rule it only implements for a zero exit, so a
-non-zero exit racing the bound is reported as `timed out`. Four info items, none of them
-behavioural on their own.
+No critical issues found. The four product contracts this review was asked to attack were each checked and held:
 
-Verification run: `go test ./internal/measured/ ./internal/tui/` both ok, `go vet ./...` clean.
-The prior review's IN-01 (the `cap` parameter shadowing the builtin, `internal/measured/loc.go:157`)
-is still present and is outside this delta's files; IN-02 (symlinks and gitlinks) is likewise
-untouched by 05-08/09/10.
+- **Zero ESC bytes in monochrome.** `render.Box`, `recapMarkerText` and the marker path all gate styling through `Profile.Enabled`; `boxCells`/`boxLine` decode and re-emit SGR, and the strip-equality test plus the monochrome goldens confirm the styled and unstyled frames agree. No unconditional escape emission was found in the new code.
+- **No frame row wider than the pane.** Joined rows cost exactly `geo.left + gap + geo.right == recapPaneWidth()`; left-only rows are emitted alone and right-only rows carry `span()` of padding, so no line reaches the viewport over-width. Cards are drawn at `recapCardWidth()`, which resolves to the same left column by construction. The viewport's soft wrap is a pure cell cut (bubbles v2.2.1 `viewport.go:429-441`), never word wrap, so the composer's pre-wrap is never reopened and `recapWrappedHeights`' ceiling matches it exactly. No overflow path found.
+- **Every selectable row reachable by keyboard.** The fall-through at recap.go:352-365 scrolls the band through the reader branch's own two calls when `recapMove` reports no change, and every declared movement key (`k/up`, `j/down`, `space/f/pgdown`, `b/pgup`, `ctrl+d/d`, `ctrl+u/u`) exists in the viewport's default keymap (bubbles v2.2.1 `viewport/keymap.go`), so no declared key is dead at a cursor level.
+- **Never pans horizontally.** Left/Right/h/l are matched nowhere in `recapKey`; they reach the final `return nil` and never `vp.Update`, so no horizontal offset can be produced.
+
+`go build ./...`, `go vet ./internal/...` and `go test ./internal/render/... ./internal/tui/...` are clean at HEAD. The one WARNING is an unchecked index whose live trigger I could not demonstrate; the Info items record contract/doc mismatches and one duplication rather than defects that misbehave today. Each finding states its reachability rather than implying more.
 
 ## Narrative Findings (AI reviewer)
 
+No structural pre-pass was supplied for this scope, so every finding below is narrative: one WARNING and six Info items, ordered by severity. No critical finding is recorded.
+
 ## Warnings
 
-### WR-01: The `exclude` paragraph now reads as a file-only grammar, but every entry is still a directory run at any depth
+### WR-01: `measuredRunLine` indexes `rows[at]` without checking that the composer returned any rows
 
-**File:** `README.md:64-68` (code: `internal/measured/exclude.go:225-233`, `:494-498`, `:139-145`)
-**Issue:** The pre-delta sentence named both readings ("a trailing `/` matches a directory,
-anything else matches path components or globs"). The replacement enumerates three shapes — a
-trailing slash names a directory, a `*`-leading last component names files, "any other entry
-names a file by its own name" — and a reader now concludes that `exclude: ["vendor"]` names a
-file called `vendor`. The chain still does what it always did: `NewExcluder` passes every entry
-through `newPattern` into `e.configured`, and `Path` tries `e.configured` before `e.files`, so
-`["vendor"]` leaves out the entire `vendor` tree wherever it sits, and `["dist"]` does the same
-to every `dist` directory. The over-exclusion is invisible in the figure it shortens, and it is
-invisible in the reported rules too: a file excluded by the directory reading reports `vendor`,
-which the new paragraph says means a file. The README's own configuration line (`README.md:46`,
-`exclude: ["vendor/", "*.pb.go"]`) cannot reveal this, because the built-in `vendor/` rule fires
-first on that path (`TestLocREADMEExample` records that masking honestly).
-**Fix:** State both readings in the paragraph, e.g. after the first sentence:
-```markdown
-**`exclude`** leaves paths out of the lines-of-code figure. Every entry is also read as a
-directory name, so `vendor` leaves out everything under any directory called `vendor` at any
-depth — write the trailing `/` when that is what you mean and the three rules below otherwise.
-A trailing `/` names a directory and matches it at any depth. ...
-```
-If the file-only reading is the one that should be offered, the change is not in the sentence
-but in `NewExcluder` — and it would change the rule some paths report, so the sentence is the
-repair to make here.
+**File:** `internal/tui/recap.go:1803-1809`
+**Issue:** `measuredFigureRows` returns whatever `render.Box` produced, and `render.Box` returns `nil` for `width <= 0` (`internal/render/box.go:90-92`). `measuredRunLine` takes the `at` index from that call and then writes through it unguarded:
 
-### WR-02: A completed non-zero exit is reported as `timed out` or as abandoned when the bound expires in the window before the cause is read
-
-**File:** `internal/measured/runner.go:303-336` (arms at `:305-323`)
-**Issue:** The switch's own comment states the rule: "a command that finished before its context
-ended is a result whatever the context did afterwards", and calls the first arm deliberate. The
-first arm implements that only for a clean exit (`waitErr == nil`). A build that exits non-zero
-at the instant `r.timeout` elapses — or at the instant the caller cancels — produces `waitErr` as
-an `*exec.ExitError` and `cause` as a live cause, so the second or third arm wins: the pane says
-`timed out` and invites raising a bound the command had already finished within, and the
-caller-cancel arm throws away a `Result` that describes a run which did complete. The window is
-the interval between the process exiting and `context.Cause` being read (plus the output-copy
-tail that `cmd.Wait` covers), so it is narrow, but it is real and it is exactly the seam 05-10a
-exists for. `waitErr` alone cannot discriminate the two cases: a group SIGKILLed by `cmd.Cancel`
-also returns an `*exec.ExitError`.
-**Fix:** Put the process's own ending before the cause arms, and discriminate on how it ended.
-`ExitCode()` is `-1` for a signalled process, and this runner's kill is a SIGKILL to the group,
-so a non-negative code means the command exited under its own steam:
 ```go
-switch {
-case waitErr == nil:
-	return result, nil
-
-case cmd.ProcessState != nil && cmd.ProcessState.ExitCode() >= 0:
-	// The process exited on its own — not our signal, which leaves it
-	// signalled and the code at -1. A result whatever the context did next.
-	return result, nil
-
-case errors.Is(cause, errRunTimeout):
-	...
+rows, at := m.measuredFigureRows(text)
+if !m.measuredRun(kind).held {
+    return rows, true
+}
+rows[at].kind = recapRowBuild   // index out of range when rows is empty
 ```
-The existing tests still hold: both caller-ending cases run a process that never exits, so their
-codes are `-1` and the cause arms are still the ones that answer.
+
+`at` is 1 when the box drew and 0 otherwise, so an empty `rows` is an index-out-of-range on the update goroutine — the path `recapPublish` runs on — which takes the whole TUI down rather than degrading one frame. Reachability, stated honestly: `recapCardWidth()` collapses to zero only when `recapBodyWidth(m.recap.vp)` and `m.width` are both <= 0, and `syncRecap` forces `vp.SetWidth(max(1, m.width))` before each publish, so the panic needs a held run rendered before the model has ever been sized. I could not construct that ordering through the production paths, which is why this is a WARNING and not a BLOCKER — but the invariant that saves the index lives in `syncRecap`, not here, and the code reads as though `rows` were guaranteed non-empty.
+**Fix:** guard where the assumption is made, so the precondition is local:
+
+```go
+rows, at := m.measuredFigureRows(text)
+if len(rows) == 0 {
+	// The composer drew nothing (render.Box got width <= 0): there is no
+	// line to carry the identity, so there is no selectable row to return.
+	return nil, false
+}
+if !m.measuredRun(kind).held {
+	return rows, true
+}
+rows[at].kind = recapRowBuild
+```
+
+Clamping `recapCardWidth()` to a floor of 1 also makes `render.Box` non-empty by construction, but the guard is the smaller change and states the invariant where it is needed.
 
 ## Info
 
-### IN-01: The two measured rows put the same `refresh failed` clause on opposite sides of their age
+### IN-01: `render.Box`'s width guarantee is documented universally and only holds on the drawn path
 
-**File:** `internal/tui/recap.go:1643-1655` (loc) and `:1719-1728` (git)
-**Issue:** The loc row reads `figure · shortfall · age · refresh failed`; the git row reads
-`figure · refresh failed · age`. Both are composed through the one `measuredFailureClause`, and
-the clause's doc says it is "stated once for both figures", but the placement rule is written
-down only on the loc row ("appended after the figure, the shortfall and the age"); the git row's
-comment says only that the clause "sits beside the age rather than replacing it". No test pins
-either order (the git subtest at `internal/tui/measuredstate_test.go:270` asserts presence, not
-position), so the asymmetry is free to drift further.
-**Fix:** Unify on the loc row's order — append the clause after the age on both:
+**File:** `internal/render/box.go:80-81` (claim), `internal/render/box.go:93-98` (degrade path)
+**Issue:** The doc states "Every returned line measures exactly width cells", but the degrade branch (`0 < width < boxMinWidth`) returns `wrapCells(c, width)` with no padding: those lines measure at most `width`, never exactly. The drawn branch is exact because `padCells` spends the whole interior. No live caller is harmed — `columnWidths` refuses to split below 60 and `measuredFigureRows` tolerates short lines — but the promise as written is false for widths 1..5, and an exact-width contract is exactly what a column composer would want to lean on.
+**Fix:** qualify the sentence, e.g. "Every returned line measures exactly `width` cells when the box is drawn (`BoxDrawn(width)`); below that the content is wrapped to `width` and left short." Padding the degrade branch to `width` would restore the claim literally; the doc-only fix is smaller.
+
+### IN-02: `columnPad` duplicates `render.padCells` byte-for-byte
+
+**File:** `internal/tui/columns.go:182-192` (duplicate), `internal/render/box.go:124-134` (original)
+**Issue:** The two functions have identical bodies — `w <= 0` → "", wider → `ansi.Cut`, narrower → space padding — and their doc comments state the same rule ("refuses to emit an over-wide line") twice. `columns.go` already imports `render`, and the composer's whole guarantee is that one owner decides where a line is padded or cut; a change to one copy (a zero-width rune, a trailing-ANSI adjustment) leaves the other behind without a compile error.
+**Fix:** export the primitive (`func PadCells(s string, w int) string` in `internal/render`) and have `columns.go` call it, deleting `columnPad` or leaving it as a one-line alias.
+
+### IN-03: A selectable figure row in the card-degraded path has neither rail nor indent for the marker to replace
+
+**File:** `internal/tui/recap.go:683-688` (`recapMarkerText`), reached from `internal/tui/recap.go:1803-1809` via `internal/render/box.go:93-98`
+**Issue:** `recapMarkerText` strips either `render.BoxRailPrefix(profile)` (a drawn card's rail) or `render.RecapIndent` (a plain row's indent), and `recapLines` then prepends the 2-cell marker. At pane widths 1..5 the card is not drawn, so `render.Box` returns bare wrapped content whose figure line starts with `loc`/`git`/`build` and matches neither prefix: the marker *prepends* its two cells instead of replacing them, and the selected line becomes two cells wider than every other line. The viewport soft-wraps it (so the frame still fits the pane), but the selected row visibly re-flows as the cursor lands on it. Reachable only below `boxMinWidth` (6 cells), hence Info.
+**Fix:** give the degraded path a stable 2-cell prefix so the marker always has cells to replace — e.g. in `measuredFigureRows`, when `!render.BoxDrawn(width)`, indent each line with `render.RecapIndent` before wrapping; or make `recapMarkerText` replace the first two cells unconditionally when neither prefix matches.
+
+### IN-04: The "one number" two-column threshold is read from two different sources
+
+**File:** `internal/tui/view.go:386` (`m.width < twoColumnWidth`), `internal/tui/recap.go:1126` (`columnWidths(m.recapPaneWidth(), columnGap)`)
+**Issue:** The renamed constant's comment claims the boundary is "one number rather than one per surface — a pane that has room for two columns has room for both", but the help overlay measures the frame (`m.width`) while the recap root measures the viewport's own body (`recapBodyWidth`: viewport width minus frame and gutter). They agree today only because `syncRecap` sets the recap viewport's width to `max(1, m.width)` and its style adds no horizontal frame or gutter. The day a padding or gutter is added to the recap viewport, the overlay folds at 60 columns and the root at 62, silently, and the comment is the only warning.
+**Fix:** have both surfaces ask one helper (e.g. `helpBody` consults a shared `m.twoColumnBody()` predicate), or add a gate that drives both surfaces across the 59/60/61 boundary and asserts they fold together.
+
+### IN-05: The run card's cursor identity shares the phase-ID namespace with no prefix
+
+**File:** `internal/tui/recap.go:1809` (`rows[at].id = kind.label()`), with `internal/gsd/order.go:261-264`
+**Issue:** The function documents the identity as "the command's own name, in a namespace of its own beside the phase IDs it shares the root level with", but nothing enforces a namespace: `recapResolved` and `recapRowIndex` match identities by plain string equality over the level's rows, and the root level holds phase rows (`id: mdl.Phases[i].ID`) beside the run rows (`"build"`, `"test"`). Phase IDs are normally numeric — `canonicalPhaseKey` builds them from a parsed token — but an unparseable token is returned verbatim (`strings.TrimSpace(token)`), so a hand-written heading like `### Phase test: ...` yields the phase ID `test`, and the cursor would then resolve to whichever of the two rows comes first while Enter acts on that one.
+**Fix:** give the run rows a prefixed identity (`rows[at].id = "run:" + kind.label()`) and translate back where the identity is read, or key the row lookup by (kind, id). The identity is only the cursor key — `descend` routes on `row.kind`/`row.run` — so the change is local.
+
+### IN-06: `recapMove`'s not-moved path mutates the cursor before returning false
+
+**File:** `internal/tui/recap.go:619` (write), `internal/tui/recap.go:632-633` (early return), `internal/tui/recap.go:362-364` (caller)
+**Issue:** The contract added in `56ca59a` is stated precisely — "a key the cursor cannot consume must leave the frame untouched" — and the caller relies on it to hand the press to the band. But the function assigns `m.recap.selectedID = m.recapResolved(rows)` before it can know whether anything moved, and the `moved == m.recap.selectedID` return does not roll that assignment back; the fall-through then persists the resolved cursor through `recapStore()` while publishing nothing. I traced the effect and it is benign today — the write is idempotent with `recapPublish`'s own resolution, so the stored cursor equals the one the next publish shows — but it sits on the one path whose entire purpose is "no state change", and every future reader must re-derive that argument.
+**Fix:** resolve into a local and assign only on the moved branch:
+
 ```go
-	row += " · " + m.measuredAge(g.MeasuredAt, now, true)
-	if clause != "" {
-		row += " · " + clause
-	}
-	return row
+selected := m.recapResolved(rows)
+...
+if moved == selected {
+	return false
+}
+m.recap.selectedID = moved
+m.recapPublish()
+return true
 ```
-or, if the age must end the git row, say so in its comment.
 
-### IN-02: The git row's failure-only branch is justified by a mechanism that cannot reach it
-
-**File:** `internal/tui/recap.go:1697-1704`
-**Issue:** The comment justifies the figure-less row with "It is the systematic case — a refused
-configuration makes every traversal fail". The git traversal never reads the configuration
-(`internal/tui/measuredstate.go:594-604` calls `git.WorktreeRoot` and `git.Status` only), so a
-refused `.efx-next.yaml` cannot produce this branch. The systematic case belongs to the code
-figure: `deriveLoc` re-loads the configuration at walk time and returns its error
-(`internal/tui/measuredstate.go:639-642`), so every walk fails and no code figure ever lands —
-which is the loc row's branch at `internal/tui/recap.go:1632-1642`. The design decision (state
-the failure as a row of its own) is right; the reason attached to it is not, and a maintainer
-reasoning about when the git row can be figure-less would be reasoning from a false premise.
-**Fix:** Name the walk: "the systematic case belongs to the code figure — a refused
-configuration fails every walk — and the same rule is stated here so neither figure's absence is
-silent."
-
-### IN-03: A `dir/*` entry is a silent no-op, while the paragraph's rule implies it names files under `dir`
-
-**File:** `README.md:65-67` (code: `internal/measured/exclude.go:350-353`, guard doc `:320-333`)
-**Issue:** The guard is keyed on the last component alone (`if len(last) == 1 { return r }`), so
-`foo/*` carries no file reading; its directory reading can only match a directory literally
-named `*`, so the entry excludes nothing whatever. The paragraph says a last component that
-"begins with `*`" names files "whose name ends with the text after the `*`" — for `foo/*` that
-text is empty, i.e. every file under `foo`, which is precisely what does not happen. Because the
-figure states what it left out and never what it failed to leave out, the user gets no signal
-that the entry did nothing. The safe direction is deliberate and documented in the code; the
-documented grammar is what does not match it.
-**Fix:** Add the condition to the sentence, e.g.: "the text after the `*` must not be empty — a
-wildcard with nothing behind it (`*`, `dir/*`) names nothing and is ignored."
-
-### IN-04: The repaired plan arm still resolves the phase twice
-
-**File:** `internal/tui/recap.go:774-794` (and `recapPlanIndex` at `:818-830`)
-**Issue:** The arm now guards `pi` and indexes `Phases[pi]` with that guarded value, which is the
-repair. But the plan lookup it calls, `recapPlanIndex`, re-runs `recapPhaseIndex` itself, so the
-comment's claim that "the plan lookup is justified by that one resolution" is not literally
-true — there are two resolutions. Nothing mutates between them, so both return the same index
-and no reader is affected today; the residual is the same class T-05-51 was written against, and
-the new guard would not catch it if a future edit ever made the window between the calls
-non-empty.
-**Fix:** Either note the second resolution in the comment, or resolve once and pass it:
-`func (m *model) recapPlanIndexAt(pi int) int` with `recapPlanIndex()` calling it as
-`m.recapPlanIndexAt(m.recapPhaseIndex())`, and the plan arm calling the inner form with its own
-`pi`.
+(the `at` lookup loop compares against `selected` rather than `m.recap.selectedID`), or extend the doc to say explicitly that the field may be re-resolved on the false path.
 
 ---
 
-_Reviewed: 2026-09-15T16:33:19Z_
+_Reviewed: 2026-09-15T21:32:39Z_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
