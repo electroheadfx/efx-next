@@ -8,7 +8,10 @@ Measured
 │ git: 3 modified · 2 untracked · 1 conflict                                   │
 │ counted · 2 minutes ago                                                      │
 └──────────────────────────────────────────────────────────────────────────────┘
-  build: 3 errors · generic · 2 minutes ago                                     
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ build: 3 errors                                                              │
+│ generic · 2 minutes ago                                                      │
+└──────────────────────────────────────────────────────────────────────────────┘
                                                                                 
 Position                                                                        
   Phase 01 — Fixture Diverging                                                  
@@ -18,7 +21,4 @@ Position
                                                                                 
 Phases                                                                          
 > ▸ 01 Fixture Diverging  0/1 plans                                             
-  ○ 02 Fixture Phase      0/1 plans                                             
-                                                                                
-Attention                                                                       
 j/k move  B run build  T run tests  tab log  ? help

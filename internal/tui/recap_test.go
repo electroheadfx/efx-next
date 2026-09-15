@@ -1032,11 +1032,22 @@ func TestGoldenRecapMeasuredBuild(t *testing.T) {
 	got := renderRecapFrame(t, m, 80, 24)
 	goldenBytes(t, "golden-recap-measured-build-80x24", got, render.Profile{})
 
-	line := m.measured.runRow(runBuild)
-	for _, want := range []string{recapMeasuredHeading, line, "2 minutes ago"} {
+	// The frame carries the run's card line by line: the stored row is the card's
+	// content, so its figure line and the clause line beneath it each have to be
+	// in the frozen bytes, and "2 minutes ago" is asserted on the clause line
+	// rather than anywhere in the frame — the age is what says the figure was
+	// measured rather than read from the run that produced it.
+	card := strings.Split(m.measured.runRow(runBuild), "\n")
+	if len(card) < 2 {
+		t.Fatalf("the run's stored row %q is a plain line, want a card", m.measured.runRow(runBuild))
+	}
+	for _, want := range append([]string{recapMeasuredHeading}, card...) {
 		if !strings.Contains(got, want) {
 			t.Errorf("the frozen frame lacks %q:\n%s", want, got)
 		}
+	}
+	if clause := card[1]; !strings.Contains(clause, "2 minutes ago") {
+		t.Errorf("the frozen card's clause line is %q, want the run's age on it", clause)
 	}
 	if strings.ContainsRune(got, '\x1b') {
 		t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
@@ -2169,6 +2180,38 @@ func TestRecapMeasuredPosition(t *testing.T) {
 				t.Errorf("the block's row %d carries identity %q, so it would be selectable", i, row.id)
 			}
 		}
+
+		// The other half of the rule: the same block with a held result earns
+		// exactly one identity — the command's own name — and it sits on the run
+		// card's figure line, the line the count is read on and the marker
+		// replaces, with the qualifications beneath it read rather than stepped
+		// onto. The code and git figures are readings of the repository and stay
+		// identity-free beside it.
+		run := runFixtureModel(t, runBuild, plantedRunResult())
+		runRows := run.recapMeasuredPosition()
+		if ids := run.recapSelectableIDs(runRows); len(ids) != 1 || ids[0] != runBuild.label() {
+			t.Fatalf("the block with a held %s result carries the cursor path %q, want the one selectable run row",
+				runBuild.label(), ids)
+		}
+		at := -1
+		for i, row := range runRows {
+			if row.id != "" {
+				at = i
+			}
+		}
+		if at < 0 || runRows[at].kind != recapRowBuild || runRows[at].run != runBuild {
+			t.Fatalf("the block holds no %s card line on its cursor path: %q", runBuild.label(), rowTexts(runRows))
+		}
+		if !strings.HasPrefix(runRows[at].text, render.BoxRailPrefix(run.profile)) ||
+			!strings.Contains(runRows[at].text, "build: 3 errors") {
+			t.Errorf("the selectable row is %q, want the run card's figure line", runRows[at].text)
+		}
+		if at+1 >= len(runRows) {
+			t.Fatalf("the run's figure line is the block's last row, want the card's clause line beneath it")
+		}
+		if clause := runRows[at+1]; clause.id != "" || !strings.HasPrefix(clause.text, render.BoxRailPrefix(run.profile)) {
+			t.Errorf("the line beneath the run's figure is %+v, want the card's unselectable clause line", clause)
+		}
 	})
 
 	t.Run("the frame carries both figures, each with its own age, and what the walk left out", func(t *testing.T) {
@@ -2331,32 +2374,48 @@ func runFixtureModel(t *testing.T, kind measuredRunKind, res measured.Result) *m
 }
 
 // TestMeasuredLineShape is T-05-32's assertion at the resolution a reader meets:
-// the counted figure on the section's command line states the count, the rule
-// that produced it and how long ago the run was accepted, in that order, on one
-// line — and the rule is the classification's own value rather than a second
-// derivation from the configuration that could name a rule the count did not
-// come from.
+// the counted card on the section's command block states the count the rule
+// accepted on its figure line, with the rule that produced it and how long ago
+// the run was accepted on the clause line beneath — and the rule is the
+// classification's own value rather than a second derivation from the
+// configuration that could name a rule the count did not come from.
+//
+// The card's two lines are what the legs read, rather than the whole row as one
+// string: the figure is alone above its qualifications so the count is the thing
+// the reader scans, and a leg that kept reading one flat line would assert the
+// old shape back onto the new one. The prose above each leg names the property
+// it keeps, because the split moved the bytes it used to compare.
 //
 // The last leg is the one the golden frames cannot make: a line long enough to
 // wrap is still a correct line, so "it fits the narrow tier" has to be asserted
 // against the viewport's own wrapped-line arithmetic rather than against the
-// frame's shape.
+// frame's shape — and it is asserted per card line, since the card is two lines
+// by construction.
 func TestMeasuredLineShape(t *testing.T) {
-	t.Run("the count, the rule and the age render on one line in that order", func(t *testing.T) {
+	t.Run("the count, the rule and the age render on the card in that order", func(t *testing.T) {
 		m := runFixtureModel(t, runBuild, plantedRunResult())
 		line := m.measured.buildRow
-		if want := render.RecapIndent + "build: 3 errors · generic · 2 minutes ago"; line != want {
-			t.Fatalf("the build's line is %q, want %q", line, want)
+		if want := "build: 3 errors\ngeneric · 2 minutes ago"; line != want {
+			t.Fatalf("the build's card is %q, want %q", line, want)
 		}
 		// The order is the contract and not the exact string: the three facts
 		// are asserted to appear in it, so a change that kept them all and moved
-		// one is still caught by the equality above and explained here.
+		// one is still caught by the equality above and explained here. The order
+		// now crosses the card's own break, which is what makes the figure the
+		// count alone: everything that qualifies it is beneath it.
 		count, rule, age := strings.Index(line, "3 errors"), strings.Index(line, "generic"), strings.Index(line, "2 minutes ago")
 		if count < 0 || rule < 0 || age < 0 || !(count < rule && rule < age) {
-			t.Fatalf("the line %q does not state the count, the rule and the age in that order", line)
+			t.Fatalf("the card %q does not state the count, the rule and the age in that order", line)
 		}
-		if !strings.HasPrefix(line, render.RecapIndent+"build: ") {
-			t.Errorf("the line %q does not name the command it belongs to", line)
+		figure, clauses, ok := strings.Cut(line, "\n")
+		if !ok {
+			t.Fatalf("the build's card is one line %q, want the figure with its clauses beneath", line)
+		}
+		if figure != "build: 3 errors" {
+			t.Errorf("the card's figure line is %q, want the count alone, under the command's own name and inside the card's own gutter", figure)
+		}
+		if clauses != "generic · 2 minutes ago" {
+			t.Errorf("the card's clause line is %q, want the rule and the age", clauses)
 		}
 	})
 
@@ -2366,16 +2425,17 @@ func TestMeasuredLineShape(t *testing.T) {
 		m := runFixtureModel(t, runTest, res)
 
 		line := m.measured.testRow
-		if !strings.Contains(line, " · pattern · ") {
-			t.Fatalf("a run classified by the user's own pattern renders %q, want the classification's value", line)
+		_, clauses, ok := strings.Cut(line, "\n")
+		if !ok || !strings.HasPrefix(clauses, measured.MethodPattern+" · ") {
+			t.Fatalf("a run classified by the user's own pattern renders %q, want the classification's value on its clause line", line)
 		}
 		if strings.Contains(line, measured.MethodGeneric) {
-			t.Fatalf("the line %q names the default rule for a run that did not use it", line)
+			t.Fatalf("the card %q names the default rule for a run that did not use it", line)
 		}
-		// And the build holds nothing: the two commands' lines are kept apart,
+		// And the build holds nothing: the two commands' cards are kept apart,
 		// so one run cannot appear under the other's name.
 		if got := m.measured.buildRow; got != "" {
-			t.Errorf("the test's run put a line in the build's slot: %q", got)
+			t.Errorf("the test's run put a card in the build's slot: %q", got)
 		}
 	})
 
@@ -2393,13 +2453,16 @@ func TestMeasuredLineShape(t *testing.T) {
 		m.Update(measuredArrival("bbbb222"))
 
 		marked := m.measured.buildRow
+		// The mark lands in the age's slot — the end of the clause line — rather
+		// than beside the count, so the figure a reader scans is untouched by a
+		// judgement about whether it can still be stood behind (measuredRunAge).
 		if !strings.HasSuffix(marked, staleLabel) {
-			t.Fatalf("the line after the commit moved is %q, want it to end with the %q marker", marked, staleLabel)
+			t.Fatalf("the card after the commit moved is %q, want it to end with the %q marker", marked, staleLabel)
 		}
 		prefix, _ := measuredRowClause(current)
 		after, _ := measuredRowClause(marked)
 		if after != prefix {
-			t.Errorf("the commitment moved and the line changed with it beyond the marker:\n was: %s\nnow: %s",
+			t.Errorf("the commitment moved and the card changed with it beyond the marker:\n was: %s\nnow: %s",
 				current, marked)
 		}
 		if got := m.measuredRun(runBuild); !got.held {
@@ -2423,8 +2486,9 @@ func TestMeasuredLineShape(t *testing.T) {
 		if !strings.HasSuffix(marked, staleLabel) {
 			t.Fatalf("the run at its age bound is %q, want the %q marker", marked, staleLabel)
 		}
-		if prefix, _ := measuredRowClause(marked); !strings.Contains(prefix, "3 errors · generic") {
-			t.Errorf("the marked line %q no longer states its count and its rule", marked)
+		figure, clauses, ok := strings.Cut(marked, "\n")
+		if !ok || !strings.Contains(figure, "3 errors") || !strings.Contains(clauses, measured.MethodGeneric) {
+			t.Errorf("the marked card %q no longer states its count on the figure line and its rule beneath", marked)
 		}
 	})
 
@@ -2441,12 +2505,18 @@ func TestMeasuredLineShape(t *testing.T) {
 		if !strings.Contains(line, runTimedOut) {
 			t.Fatalf("a run stopped by its bound renders %q, want the %q clause", line, runTimedOut)
 		}
+		// The bound is one of the outcomes the count alone cannot state, so it
+		// rides the figure line with the count rather than waiting beneath it: a
+		// zero on its own reads as a clean run (measuredRunQualifier).
+		if figure, _, _ := strings.Cut(line, "\n"); !strings.Contains(figure, runTimedOut) {
+			t.Errorf("the stopped run's figure line is %q, want the %q clause beside the count", figure, runTimedOut)
+		}
 		if strings.Contains(line, "exit -1") {
-			t.Errorf("the line %q states a signalled process's status as one a reader can act on", line)
+			t.Errorf("the card %q states a signalled process's status as one a reader can act on", line)
 		}
 
 		// The dispatch that never produced a result at all, driven through the
-		// run's own message path so the line is the one the acceptance composes.
+		// run's own message path so the row is the one the acceptance composes.
 		// Without the clause the section would render nothing for a key press the
 		// reader made, which reads as a key that did nothing.
 		failed := measuredFixtureModel(t, render.Profile{})
@@ -2460,31 +2530,45 @@ func TestMeasuredLineShape(t *testing.T) {
 		if !strings.Contains(failedLine, runCouldNotRun) {
 			t.Fatalf("a command that could not be started renders %q, want the %q clause", failedLine, runCouldNotRun)
 		}
+		// There is no count behind the statement, so it is one plain row rather
+		// than a card: nothing to isolate, nothing to qualify.
+		if strings.Contains(failedLine, "\n") {
+			t.Errorf("the figure-less statement was drawn as a card: %q", failedLine)
+		}
 		// And it is a statement, not a page: nothing ran, so there is no output to
 		// open and the row carries no identity for the cursor to land on.
-		if row, ok := failed.measuredRunLine(runBuild); !ok || row.id != "" {
-			t.Fatalf("the failure row is %+v, want a row with no page behind it", row)
+		if rows, ok := failed.measuredRunLine(runBuild); !ok || rows[0].id != "" {
+			t.Fatalf("the failure row is %+v, want a row with no page behind it", rows)
 		}
 	})
 
-	t.Run("the line fits the narrow tier without wrapping", func(t *testing.T) {
+	t.Run("each of the card's lines fits the narrow tier without wrapping", func(t *testing.T) {
 		const width, height = 45, 24
 		m := runFixtureModel(t, runBuild, plantedRunResult())
 		renderRecapFrame(t, m, width, height)
 
 		if got := m.measured.buildRow; !strings.Contains(got, "2 minutes ago") {
-			t.Fatalf("the line under test is %q, want a plain current run", got)
+			t.Fatalf("the card under test is %q, want a plain current run", got)
 		}
-		// The viewport's own arithmetic, on the row the frame drew: a height of
+		// The viewport's own arithmetic, on the lines the frame drew: a height of
 		// one is "this line did not wrap", measured the way the component
 		// measures it rather than by a second width computation beside it.
-		heights := recapWrappedHeights([]string{m.measured.buildRow}, recapBodyWidth(m.recap.vp))
-		if len(heights) != 1 || heights[0] != 1 {
-			t.Fatalf("the line takes %v wrapped rows at %d cells, want the one it states its facts on",
-				heights, recapBodyWidth(m.recap.vp))
+		for _, line := range strings.Split(m.measured.buildRow, "\n") {
+			heights := recapWrappedHeights([]string{line}, recapBodyWidth(m.recap.vp))
+			if len(heights) != 1 || heights[0] != 1 {
+				t.Fatalf("the card line %q takes %v wrapped rows at %d cells, want the one it states its facts on",
+					line, heights, recapBodyWidth(m.recap.vp))
+			}
+			if got := lipglossWidth(line); got > width {
+				t.Errorf("the card line is %d cells wide, want it inside the %d-cell tier", got, width)
+			}
 		}
-		if got := lipglossWidth(m.measured.buildRow); got > width {
-			t.Errorf("the line is %d cells wide, want it inside the %d-cell tier", got, width)
+		// And the card is drawn in the frame, its lines one above the other.
+		frame := m.render()
+		for _, want := range []string{"build: 3 errors", "generic · 2 minutes ago"} {
+			if !strings.Contains(frame, want) {
+				t.Errorf("the narrow frame lacks %q:\n%s", want, frame)
+			}
 		}
 	})
 }
@@ -2706,9 +2790,9 @@ func TestBuildPageNavigation(t *testing.T) {
 			t.Fatalf("a model with no run carries command lines: %q, %q", m.measured.buildRow, m.measured.testRow)
 		}
 		for _, kind := range []measuredRunKind{runBuild, runTest} {
-			row, ok := m.measuredRunLine(kind)
+			rows, ok := m.measuredRunLine(kind)
 			if ok {
-				t.Errorf("the section renders a line for the %s with no run behind it: %q", kind.label(), row.text)
+				t.Errorf("the section renders a line for the %s with no run behind it: %q", kind.label(), rowTexts(rows))
 			}
 			if ids := m.recapSelectableIDs(m.recapBody()); containsString(ids, kind.label()) {
 				t.Errorf("the %s is on the cursor path with nothing to open: %q", kind.label(), ids)
@@ -2977,58 +3061,77 @@ func TestProvenanceMarkers(t *testing.T) {
 }
 
 // TestRecapMarkerKeepsColumn is the marker's column contract at the surface the
-// block creates: a selectable row inside the measured block — the run row a held
-// result earns — keeps its body text in the same cell column whether the cursor
-// is on it or not.
+// block creates: a selectable row inside the measured block — the run card a
+// held result earns — keeps its figure in the same cell column whether the
+// cursor is on it or not.
 //
 // The marker is the log's own gutter cell, and it replaces the row's leading two
 // cells rather than being prepended to them: the row's own indent, or the rail
-// of a card the row sits in, is what it spends. The assertion is about the cell
-// column rather than about the bytes because "the text did not move" is the
-// property a reader has — a marker that displaced its row by two cells would be
-// a page that jumps every time the cursor steps onto a row.
+// of a card the row sits in, is what it spends. The run's row is a card line
+// now, so the cells it spends are the rail — which is what makes this the gate
+// that would catch a marker written against a plain indent while the row is
+// drawn behind a border. The assertion is about the cell column rather than
+// about the bytes because "the text did not move" is the property a reader has —
+// a marker that displaced its row by two cells would be a page that jumps every
+// time the cursor steps onto a row.
 func TestRecapMarkerKeepsColumn(t *testing.T) {
 	m := configuredRunModel(t, runBuild, plantedRunResult())
-	row, ok := m.measuredRunLine(runBuild)
-	if !ok || row.id == "" {
-		t.Fatalf("a held run result earns a selectable row, got %+v", row)
+	rows, ok := m.measuredRunLine(runBuild)
+	if !ok {
+		t.Fatal("a held run result renders no row at all")
 	}
-	body := m.recapMarkerText(row.text)
-	if body == "" || !strings.HasPrefix(row.text, render.RecapIndent) {
-		t.Fatalf("the run row %q is not the indented plain row this gate needs", row.text)
+	at := -1
+	for i, row := range rows {
+		if row.id != "" {
+			at = i
+		}
 	}
-	indent := ansi.StringWidth(render.RecapIndent)
+	if at < 0 {
+		t.Fatalf("a held run result earns no selectable row: %v", rowTexts(rows))
+	}
+	// The needle is the figure text as it was composed, and the column it must
+	// keep is the one behind the card's rail. The row under test is the one the
+	// identity sits on, which is the card's figure line: the selection marks the
+	// line a reader reads the count on, not the rule above it.
+	figure, _, ok := strings.Cut(m.measured.buildRow, "\n")
+	if !ok {
+		t.Fatalf("the run's stored row %q is not a card", m.measured.buildRow)
+	}
+	if !strings.Contains(rows[at].text, figure) {
+		t.Fatalf("the selectable row %q does not carry the figure %q", rows[at].text, figure)
+	}
+	rail := ansi.StringWidth(render.BoxRailPrefix(m.profile))
 
-	// The line carrying the row, read off the frame rather than rebuilt: the
+	// The line carrying the figure, read off the frame rather than rebuilt: the
 	// assertion is about what the reader sees.
 	find := func(frame string) string {
 		t.Helper()
 		for _, line := range strings.Split(frame, "\n") {
-			if strings.Contains(line, body) {
+			if strings.Contains(line, figure) {
 				return line
 			}
 		}
-		t.Fatalf("the frame carries no line with the run row's text %q:\n%s", body, frame)
+		t.Fatalf("the frame carries no line with the run figure's text %q:\n%s", figure, frame)
 		return ""
 	}
 
 	frame := renderRecapFrame(t, m, 80, 24)
-	if got := m.recapResolved(m.recapBody()); got == row.id {
+	if got := m.recapResolved(m.recapBody()); got == rows[at].id {
 		t.Fatalf("the cursor opens on the run row %q, so the unselected frame would prove nothing", got)
 	}
-	if at := strings.Index(find(frame), body); at < 0 || ansi.StringWidth(find(frame)[:at]) != indent {
-		t.Errorf("with the cursor elsewhere the run row's text sits at cell %v, want %d:\n%s",
-			ansi.StringWidth(find(frame)[:max(at, 0)]), indent, find(frame))
+	if at := strings.Index(find(frame), figure); at < 0 || ansi.StringWidth(find(frame)[:at]) != rail {
+		t.Errorf("with the cursor elsewhere the run figure sits at cell %v, want the rail's %d:\n%s",
+			ansi.StringWidth(find(frame)[:max(at, 0)]), rail, find(frame))
 	}
 
-	stepTo(t, m, row.id)
+	stepTo(t, m, rows[at].id)
 	selected := find(renderRecapFrame(t, m, 80, 24))
 	if !strings.HasPrefix(selected, gutterMarker+" ") {
 		t.Errorf("the selected run row does not open with the gutter marker %q: %q", gutterMarker, selected)
 	}
-	if at := strings.Index(selected, body); at < 0 || ansi.StringWidth(selected[:at]) != indent {
-		t.Errorf("selecting the run row moved its text to cell %v, want the %d it had:\n%s",
-			ansi.StringWidth(selected[:max(at, 0)]), indent, selected)
+	if at := strings.Index(selected, figure); at < 0 || ansi.StringWidth(selected[:at]) != rail {
+		t.Errorf("selecting the run row moved its figure to cell %v, want the %d it had:\n%s",
+			ansi.StringWidth(selected[:max(at, 0)]), rail, selected)
 	}
 }
 

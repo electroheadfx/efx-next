@@ -836,13 +836,21 @@ func TestRunResultStaleOnHeadChange(t *testing.T) {
 		t.Fatal("a commit arrival started a run: the figure is marked, never recomputed")
 	}
 	// The held result survives the marking: a stale figure is evidence with an
-	// age, not a figure to erase, and the marked line is still the run's own
-	// count and rule rather than a placeholder.
+	// age, not a figure to erase, and the marked card is still the run's own
+	// count and rule rather than a placeholder — the count on the card's figure
+	// line, the rule and the marker in the age's slot on the clause line beneath.
 	if held := m.measuredRun(runBuild); !held.held || held.res.ExitCode != 7 {
 		t.Fatalf("the marked result was erased: %+v", held)
 	}
-	if !strings.Contains(line, "0 errors · generic") {
-		t.Fatalf("the marked line lost the run's own figure: %q", line)
+	figure, clauses, ok := strings.Cut(line, "\n")
+	if !ok {
+		t.Fatalf("the marked result's card is the plain row %q, want a figure with its clauses beneath", line)
+	}
+	if !strings.Contains(figure, "build: 0 errors") {
+		t.Fatalf("the marked card's figure line lost the run's own count: %q", figure)
+	}
+	if !strings.Contains(clauses, measured.MethodGeneric) || !strings.Contains(clauses, staleLabel) {
+		t.Fatalf("the marked card's clause line lost the rule or the marker: %q", clauses)
 	}
 
 	// A run dispatched at the new commit is current again — the rule compares

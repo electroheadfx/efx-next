@@ -162,6 +162,25 @@ func TestBox(t *testing.T) {
 		}
 	})
 
+	t.Run("BoxDrawn is the threshold Box itself branches on", func(t *testing.T) {
+		// The predicate is exported so a caller can find a boxed block's content
+		// without counting lines, which is only sound while it agrees with what Box
+		// drew: the assertion is against the drawn bytes, not against the constant.
+		for _, w := range []int{boxMinWidth - 1, boxMinWidth, 40} {
+			lines := Box([]string{"body"}, w, plain)
+			draws := strings.HasPrefix(lines[0], BoxTopLeft)
+			if draws != BoxDrawn(w) {
+				t.Fatalf("Box(%d) opened with a top rule = %v, while BoxDrawn(%d) = %v", w, draws, w, BoxDrawn(w))
+			}
+			if !draws && BoxDrawn(w) {
+				t.Fatalf("BoxDrawn(%d) promises a rectangle Box did not draw", w)
+			}
+		}
+		if BoxDrawn(0) || BoxDrawn(-3) {
+			t.Fatalf("BoxDrawn claims a rectangle at a width Box draws nothing at")
+		}
+	})
+
 	t.Run("narrow and empty inputs degrade predictably", func(t *testing.T) {
 		if lines := Box([]string{"body"}, 0, plain); lines != nil {
 			t.Fatalf("Box at zero width = %q, want nil", lines)

@@ -66,6 +66,16 @@ func BoxRailPrefix(p Profile) string {
 // rather than to broken box drawing.
 const boxMinWidth = BoxInset + 2
 
+// BoxDrawn reports whether Box draws a rectangle at width — a top rule, the
+// content beneath it, a bottom rule — rather than degrading to the content's own
+// wrapped lines. It is the threshold Box itself branches on, exported because a
+// caller that has to know where a boxed block's content begins (the recap places
+// a selectable card's identity on the figure's own line) must ask the primitive
+// rather than count lines and re-derive a width it does not own.
+func BoxDrawn(width int) bool {
+	return width >= boxMinWidth
+}
+
 // Box draws a bordered block: a top rule, every content line wrapped to the
 // interior and padded to it, and a bottom rule. Every returned line measures
 // exactly width cells.
@@ -80,7 +90,7 @@ func Box(content []string, width int, p Profile) []string {
 	if width <= 0 {
 		return nil
 	}
-	if width < boxMinWidth {
+	if !BoxDrawn(width) {
 		lines := make([]string, 0, len(content))
 		for _, c := range content {
 			lines = append(lines, wrapCells(c, width)...)

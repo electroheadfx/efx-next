@@ -1625,12 +1625,16 @@ const measuredStaleAfter = 5 * time.Minute
 // the body actually has.
 func (m *model) recapMeasuredPosition() []recapRow {
 	rows := recapTextRows(m.recapSectionHeader(recapMeasuredHeading))
-	rows = append(rows, m.measuredFigureRows(m.measured.locRow)...)
-	rows = append(rows, m.measuredFigureRows(m.measured.gitRow)...)
+	for _, stored := range [...]string{m.measured.locRow, m.measured.gitRow} {
+		figureRows, _ := m.measuredFigureRows(stored)
+		rows = append(rows, figureRows...)
+	}
 	for _, kind := range [...]measuredRunKind{runBuild, runTest} {
-		if row, ok := m.measuredRunLine(kind); ok {
-			rows = append(rows, row)
+		runRows, ok := m.measuredRunLine(kind)
+		if !ok {
+			continue
 		}
+		rows = append(rows, runRows...)
 	}
 	return rows
 }
@@ -1647,51 +1651,76 @@ func (m *model) recapMeasuredPosition() []recapRow {
 // it, because the two shapes are exactly "the whole section's answer for this
 // figure" and "the statement that there is none"; the composition sites in
 // measuredLocRow and measuredGitRow are the one place either is written.
-func (m *model) measuredFigureRows(stored string) []recapRow {
+//
+// The index it returns is the figure's own first row, which is the row a
+// selectable card's identity belongs on: the cursor's marker replaces the
+// leading cells of the row it lands on, so the identity has to sit on the line
+// the figure is read on rather than on the rule above it. Whether a rule is
+// there at all is the primitive's own answer (render.BoxDrawn), read at the same
+// width the card was drawn at, so nothing here counts lines to find the content.
+func (m *model) measuredFigureRows(stored string) ([]recapRow, int) {
 	if stored == "" {
-		return nil
+		return nil, 0
 	}
 	content := strings.Split(stored, "\n")
 	if len(content) == 1 {
-		return recapTextRows(stored)
+		return recapTextRows(stored), 0
 	}
 	content[0] = render.Style(content[0], render.SGRBoldYellow, m.profile.Enabled)
-	return recapTextRows(m.measuredCard(content)...)
+	width := m.recapCardWidth()
+	at := 0
+	if render.BoxDrawn(width) {
+		at = 1
+	}
+	return recapTextRows(render.Box(content, width, m.profile)...), at
 }
 
-// measuredCard draws one figure's card at the width the body wraps at. The
-// width is the viewport's own (recapBodyWidth), so a card line and the pane's
-// soft wrap cannot disagree by a cell; the frame's width is the fallback for a
-// model whose viewport has not been sized yet.
-func (m *model) measuredCard(content []string) []string {
+// recapCardWidth is the width a figure's card is drawn at: the viewport's own
+// (recapBodyWidth), so a card line and the pane's soft wrap cannot disagree by a
+// cell, with the frame's width as the fallback for a model whose viewport has
+// not been sized yet. It is one function because the card's drawing and the
+// question of whether the card drew a border at all (measuredFigureRows) must be
+// asked at one width.
+func (m *model) recapCardWidth() int {
 	width := recapBodyWidth(m.recap.vp)
 	if width <= 0 {
 		width = m.width
 	}
-	return render.Box(content, width, m.profile)
+	return width
 }
 
-// measuredRunLine is one command's row in the section, or false when the
+// measuredRunLine is one command's rows in the section, or false when the
 // section says nothing about it — the same rule the two figures obey, for the
 // same reason: a command that has never been run has no count, and a zero
 // standing where a count should be would read as a clean run.
 //
-// The row's identity is set exactly when a page stands behind it, which is the
-// one thing that makes it reachable: the cursor path is built from rows that
-// carry an identity, so "selectable only while there is somewhere to go" is a
-// property of the row rather than a second condition for the Enter handler to
-// remember. The identity is the command's own name, in a namespace of its own
-// beside the phase IDs it shares the root level with.
-func (m *model) measuredRunLine(kind measuredRunKind) (recapRow, bool) {
+// The rows are the card's own lines, drawn by the block's one composer
+// (measuredFigureRows) rather than by a second one of its own, so a run's figure
+// is emphasised, bordered and wrapped exactly as the code and git figures are.
+// The identity sits on the card's figure line — the row the composer reports as
+// the figure's own — because that is the line the cursor's marker replaces and
+// the line Enter opens the page from: a reader's selection is the figure, and
+// the qualifications beneath it are read, not stepped onto.
+//
+// The identity is set exactly when a page stands behind it, which is the one
+// thing that makes it reachable: the cursor path is built from rows that carry
+// an identity, so "selectable only while there is somewhere to go" is a property
+// of the row rather than a second condition for the Enter handler to remember.
+// The identity is the command's own name, in a namespace of its own beside the
+// phase IDs it shares the root level with.
+func (m *model) measuredRunLine(kind measuredRunKind) ([]recapRow, bool) {
 	text := m.measured.runRow(kind)
 	if text == "" {
-		return recapRow{}, false
+		return nil, false
 	}
-	row := recapRow{kind: recapRowBuild, run: kind, text: text}
-	if m.measuredRun(kind).held {
-		row.id = kind.label()
+	rows, at := m.measuredFigureRows(text)
+	if !m.measuredRun(kind).held {
+		return rows, true
 	}
-	return row, true
+	rows[at].kind = recapRowBuild
+	rows[at].run = kind
+	rows[at].id = kind.label()
+	return rows, true
 }
 
 // measuredLocRow is the code figure's line: the three numbers D-15 splits the
@@ -1827,15 +1856,17 @@ func (m *model) measuredGitRow(now time.Time) string {
 	return figure + "\n" + qualification
 }
 
-// measuredRunRow is one configured command's line in the Measured section: the
-// count the rule accepted, the rule's own name, the run's outcome when it is not
-// a clean one, and how long ago it was accepted — D-09's three facts in one
-// string, in that order.
+// measuredRunRow is one configured command's card content in the Measured
+// section: the figure D-09 asks for — the count the rule accepted, with the
+// outcome the count alone cannot state — isolated on the card's first line, and
+// the rule's own name with the age of the acceptance on the line beneath it.
 //
 // It is composed on the update goroutine, never here at render time, and the
 // instant it uses is the one the label refresh was handed: the renderer reads a
 // string and never a clock, which is what keeps two renders of an unchanged
-// model byte-identical.
+// model byte-identical. The break between the two lines is the same one the
+// other figures carry (measuredFigureRows reads it), so the run's card is drawn
+// by the block's one composer rather than by a second one of its own.
 //
 // The method is read out of the classification rather than recomposed from the
 // configuration: the count and the rule that produced it are one value, and a
@@ -1843,16 +1874,19 @@ func (m *model) measuredGitRow(now time.Time) string {
 // (T-05-32).
 //
 // The register is D-12's rule for conflicts, applied to a count of errors: a
-// non-zero count draws the eye and a zero does not. Like the git row's, it is
-// spent on the clause rather than on the line, because the command's name and
-// the rule's name beside an alarming count are not themselves alarming.
+// non-zero count draws the eye and a zero does not. Like the git card's, it is
+// spent inside the figure — on the count alone — because the command's name and
+// the rule's name beside an alarming count are not themselves alarming, and
+// because the card's emphasis is a claim about the figure rather than an alarm.
 //
-// A line is written for a command that has never produced a result in two cases:
+// A row is written for a command that has never produced a result in two cases:
 // while a run is in flight, where the word is the footer's own and stands in the
 // age's place because the age is what the reader is waiting to see replaced, and
-// after a dispatch that failed outright, where the line states that the command
-// could not be started. The second case is the reason the failure is a line and
-// not an empty row: a reader who pressed a key and watched the section say
+// after a dispatch that failed outright, where the row states that the command
+// could not be started. Both are one plain line rather than a card, on the
+// figures' rule: there is no count behind them, so there is no figure to isolate
+// and nothing to qualify. The second case is the reason the failure is a row and
+// not an empty one: a reader who pressed a key and watched the section say
 // nothing has been told that the key did nothing, and a binding that appears to
 // run nothing is exactly the disagreement T-05-31 rates high. A command that
 // simply has not been asked for yet — no run, no failure — still renders
@@ -1860,25 +1894,30 @@ func (m *model) measuredGitRow(now time.Time) string {
 func (m *model) measuredRunRow(kind measuredRunKind, now time.Time) string {
 	r := m.measuredRun(kind)
 	inFlight := m.measured.running && m.measured.runKind == kind
-	prefix := render.RecapIndent + kind.label() + ": "
+	// A card's figure line is not indented: the card's own rail is the gutter the
+	// block's figures are drawn behind, and an indent on top of it would set the
+	// run's figure two cells right of the code and git figures it stands beside.
+	// The figure-less statements below are plain rows outside any card, so they
+	// carry the indent those rows carry.
+	label := kind.label() + ": "
 	if !r.held {
 		if inFlight {
-			return prefix + m.updatingMark()
+			return render.RecapIndent + label + m.updatingMark()
 		}
 		if r.err != nil {
-			return prefix + runCouldNotRun
+			return render.RecapIndent + label + runCouldNotRun
 		}
 		return ""
 	}
-	line := fmt.Sprintf("%s%s · %s", prefix,
-		m.measuredRunCount(r.res), r.res.Classification.Method)
+	figure := label + m.measuredRunCount(r.res)
 	if qual := measuredRunQualifier(r); qual != "" {
-		line += " · " + qual
+		figure += " · " + qual
 	}
+	clauses := r.res.Classification.Method
 	if inFlight {
-		return line + " · " + m.updatingMark()
+		return figure + "\n" + clauses + " · " + m.updatingMark()
 	}
-	return line + " · " + m.measuredRunAge(kind, now)
+	return figure + "\n" + clauses + " · " + m.measuredRunAge(kind, now)
 }
 
 // measuredRunCount is the run's count clause as D-09's example writes it, in the
