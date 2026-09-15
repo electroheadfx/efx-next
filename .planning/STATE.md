@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-07-PLAN.md
-last_updated: "2026-09-15T15:32:26.920Z"
+stopped_at: Completed 05-08-PLAN.md
+last_updated: "2026-09-15T15:50:32.612Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 740e630c428736de72b5125deb65f60601fbb834
+state_head: 9351d96c496a3e867fc6388e292c6d965785ebee
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 32
-  completed_plans: 29
+  completed_plans: 30
 ---
 
 # Project State
@@ -27,8 +27,8 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 
 ## Current Position
 
-Phase: 05 (Measured KPIs & Hardening) — READY TO EXECUTE
-Plan: 7 of 7
+Phase: 05 (Measured KPIs & Hardening) — EXECUTING
+Plan: 2 of 10
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -90,6 +90,7 @@ Progress: [████████░░] 80%
 | Phase 05 P05 | 28min | 3 tasks | 14 files |
 | Phase 05 P06 | 34min | 3 tasks | 13 files |
 | Phase 05 P07 | 39min | 3 tasks | 7 files |
+| Phase 05 P08 | 16min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -235,6 +236,12 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: The orphan tests judge runs by the fixture command's own appends, because identical repeated runs can repaint nothing (the renderer skips a byte-identical frame) and the model ignores a press while a run is in flight
 - [Phase 05]: Descent run rounds are driven as PTY sessions: the measured refresh starts on entering the recap and the run keys are bound only on its root frame, and measured.Load has no flag or environment override, so the fixture config lives in the tree and stays untracked
 - [Phase 05]: Phase 05 gap closure — product call: 'exclude:' entries that name FILES (e.g. '*.pb.go', 'main.go') must be HONORED, not refused: extend the exclusion chain with a basename-matched file rule (glob + exact-basename forms) alongside the existing directory-segment rule. Chosen by Laurent 2026-09-15 over (a) refusing file-shaped entries at load and (b) correcting the README to directory-only. Rationale: README.md:46 and config.go:325's refusal message already advertise the '*.pb.go' glob, so the documented contract is the intended one; CR-01 in 05-REVIEW.md is the implementation falling short of it.
+- [Phase 05]: A refused configuration is stated above every recap body state, `!valid` included: a refused configuration is a fact about the project, not about the page, and it disables the feature rather than the dashboard
+- [Phase 05]: The configuration statement names only a remedy the tool implements (fix the file and restart): the config is read once at construction and no key re-reads it, so promising a retry key would be the same class of lie as the silence being repaired
+- [Phase 05]: A failure with no figure behind it still earns a row: the alternative is a band that is absent, which the reader cannot tell apart from a band that has not loaded yet — and only one of those states is a problem the reader can fix
+- [Phase 05]: The failure clause is additive and never replaces the age or the stale mark: the age is a fact about when the figure was measured, and a failed refresh changes nothing about that instant
+- [Phase 05]: Both figures state the failure in one literal and one dim register, composed by measuredFailureClause: a failure is the section's fact and not either traversal's, and two spellings would be two grammars for one state
+- [Phase 05]: The recap harness's fixture models drop the failure their own entry refresh leaves (their root is not a repository), because that artifact would put `git: refresh failed` into every golden; the failure rendering is asserted by tests that plant the error on the model instead
 
 ### Pending Todos
 
@@ -264,6 +271,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T14:30:33.390Z
-Stopped at: Completed 05-07-PLAN.md
+Last session: 2026-09-15T15:50:32.574Z
+Stopped at: Completed 05-08-PLAN.md
 Resume file: None
