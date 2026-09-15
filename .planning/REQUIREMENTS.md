@@ -47,7 +47,7 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 ### ROBUST
 
 - [x] **ROBUST-01**: Terminal state is always restored on quit and crash (SIGINT, panics) — no mangled alt-screen
-- [ ] **ROBUST-02**: No goroutine or file-descriptor leaks under soak (watcher and subprocess lifecycles are clean across repeated commits/checkouts)
+- [x] **ROBUST-02**: No goroutine or file-descriptor leaks under soak (watcher and subprocess lifecycles are clean across repeated commits/checkouts)
 - [x] **ROBUST-03**: Untrusted content (commit messages, branch names, `.planning/` text) is sanitized at parse boundaries — terminal escape/OSC injection is neutralized
 - [x] **ROBUST-04**: Tool is strictly read-only toward the repository and `.planning/` (never creates locks; sets `GIT_OPTIONAL_LOCKS=0`)
 
@@ -122,7 +122,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | KPI-05 | Phase 5 | Complete |
 | KPI-06 | Phase 5 | Complete |
 | ROBUST-01 | Phase 2 | Complete |
-| ROBUST-02 | Phase 5 | Pending |
+| ROBUST-02 | Phase 5 | Complete |
 | ROBUST-03 | Phase 1 | Complete |
 | ROBUST-04 | Phase 1 | Complete |
 

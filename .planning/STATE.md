@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
-status: executing
-stopped_at: Completed 05-06-PLAN.md
-last_updated: "2026-09-15T13:50:40.284Z"
+status: verifying
+stopped_at: Completed 05-07-PLAN.md
+last_updated: "2026-09-15T14:30:38.397Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 7550dfc46371df95ae1870b2f142172eb028e92e
+state_head: 7227a13e422af863d6b48b760a58595e7a03acf9
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 29
-  completed_plans: 28
+  completed_plans: 29
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
 Plan: 7 of 7
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-09-15 — Phase 05 execution started
 
 Progress: [████████░░] 80%
@@ -89,6 +89,7 @@ Progress: [████████░░] 80%
 | Phase 05-measured-kpis-hardening P04 | 12min | 3 tasks | 7 files |
 | Phase 05 P05 | 28min | 3 tasks | 14 files |
 | Phase 05 P06 | 34min | 3 tasks | 13 files |
+| Phase 05 P07 | 39min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -228,6 +229,11 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: The disclosure is one sentence in the recap overlay's footnote, present exactly when a configuration declares commands, plus a README; asserted as a substring and a 45-cell width rather than as a golden (D-05, T-05-33).
 - [Phase 05]: D-03's absence is asserted on three surfaces separately — the ladder from hintLadder, the overlay from fullHelp, the section from the rendered rows and the ids its cursor can reach — because a frame alone cannot tell an absent binding from a narrow terminal.
 - [Phase 05]: The configuration is read once in the constructor: an absent file is a state with no trace of the feature, a file that exists and cannot be read is retained as a problem for the recap to state, because a binding is a promise to run something.
+- [Phase 05]: The soak's stressors run in sequence, not concurrently (A-05-16): a concurrent soak's failure is ambiguous between a leak and a race, while the leaks this phase can cause are lifecycle leaks, which sequencing reproduces
+- [Phase 05]: The soak's descriptor instrument names what is open through the platform reporter rather than counting alone: five more descriptors says nothing about which lifecycle leaked them, and Darwin's fdescfs refuses readlink on /dev/fd/N
+- [Phase 05]: fsnotify's internal child registrations are invisible to WatchList, so the follower keeps a bounded recency list of the paths a Create event announced and reaps a path that no longer exists on the next tick
+- [Phase 05]: The orphan tests judge runs by the fixture command's own appends, because identical repeated runs can repaint nothing (the renderer skips a byte-identical frame) and the model ignores a press while a run is in flight
+- [Phase 05]: Descent run rounds are driven as PTY sessions: the measured refresh starts on entering the recap and the run keys are bound only on its root frame, and measured.Load has no flag or environment override, so the fixture config lives in the tree and stays untracked
 
 ### Pending Todos
 
@@ -257,6 +263,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T13:50:40.246Z
-Stopped at: Completed 05-06-PLAN.md
+Last session: 2026-09-15T14:30:33.390Z
+Stopped at: Completed 05-07-PLAN.md
 Resume file: None
