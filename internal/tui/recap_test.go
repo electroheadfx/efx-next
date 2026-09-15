@@ -463,6 +463,14 @@ func recapFixtureModel(t *testing.T) (*model, gsd.Model) {
 // wiring recapFixtureModel uses, without the parse, so a test can render a
 // variant of the parse beside it — the model seam through which the annotation
 // pair and the zero-total case are produced.
+//
+// Every model built here carries the planted measured git state, so each frame
+// the harness renders carries the Measured band. It is planted rather than
+// measured for the reason plantedGitState documents — the fixture is a copied
+// `.planning/` tree with no repository around it — and it is planted here rather
+// than at each call site so the band is symmetric across every pair of frames a
+// test compares: an asymmetry would show up as a differing row in the
+// annotation test, which reads exactly one differing row as its contract.
 func renderRecapModel(t *testing.T, mdl gsd.Model) *model {
 	t.Helper()
 	m := newTestModel(render.Profile{})
@@ -470,7 +478,7 @@ func renderRecapModel(t *testing.T, mdl gsd.Model) *model {
 	installStubSource(m)
 	m.recapParse = func() (gsd.Model, error) { return mdl, nil }
 	enterRecapView(t, m)
-	return m
+	return withMeasuredGit(m)
 }
 
 // renderRecapFrame is the single seam a recap golden's bytes come through: the
@@ -1054,6 +1062,12 @@ func TestRecapFixtureFacts(t *testing.T) {
 		m2.width, m2.height = 80, 24
 		m2.recapParse = func() (gsd.Model, error) { return parsedAgain, nil }
 		enterRecapView(t, m2)
+		// The band is not part of the parse, and so is not part of the provenance
+		// this test proves: it is carried on both sides because the harness model
+		// carries it too, and a comparison of two frames that differ only in a
+		// planted figure would prove nothing about the parse. The planted value is
+		// the harness's own, so these bytes are the bytes on disk.
+		withMeasuredGit(m2)
 		if again := renderRecapFrame(t, m2, 80, 24); again != harness {
 			t.Fatalf("a second real parse of the fixture rendered different bytes, so the harness's model is not the parse:\n%s\n---\n%s",
 				again, harness)
@@ -1510,34 +1524,6 @@ func TestRecapKPIRules(t *testing.T) {
 		assertKPIFrameFits(t, clear)
 	})
 
-	t.Run("the reserved measured position renders no text at all", func(t *testing.T) {
-		// T-04-22: a zero or a placeholder standing where Phase 5's measured KPIs
-		// will land would read as a measurement. The position exists in the
-		// report's grammar and its renderer produces no rows, and the frame
-		// carries no copy about a value that is not computed.
-		m, _ := recapFixtureModel(t)
-		if rows := m.recapMeasuredPosition(); len(rows) != 0 {
-			t.Errorf("the reserved measured position renders %d rows, want none:\n%q", len(rows), rowTexts(rows))
-		}
-		frame := renderRecapFrame(t, m, 80, 24)
-		for _, absent := range []string{"Measured", "measured", "lines of code", "loc: "} {
-			if strings.Contains(frame, absent) {
-				t.Errorf("the root frame promises a measured KPI with %q:\n%s", absent, frame)
-			}
-		}
-		// The last non-blank body row is the Attention section's own last line:
-		// the reserved position grew no band after it.
-		last := ""
-		for _, text := range rowTexts(m.recapBody()) {
-			if strings.TrimSpace(text) != "" {
-				last = text
-			}
-		}
-		if !strings.Contains(last, "- parse problems: ") {
-			t.Errorf("the root body's last line is %q, want the parse-problems line: the reserved position grew a band", last)
-		}
-	})
-
 	t.Run("the frames this plan did not move are byte-identical", func(t *testing.T) {
 		// The log view's frames are the phase's regression net, and 04-06's empty
 		// state renders no KPI line: each is asserted against its pre-plan digest
@@ -1566,6 +1552,122 @@ func TestRecapKPIRules(t *testing.T) {
 				t.Errorf("%s moved: digest %s, want the pre-plan %s", name, got, want)
 			}
 		}
+	})
+}
+
+// TestRecapMeasuredPosition is T-04-22's guard rewritten rather than deleted:
+// the reserved position is no longer empty, so the test that asserted its
+// emptiness asserts its population instead.
+//
+// What the old subtest was protecting is kept intact. A model that has measured
+// nothing still renders no rows there — no heading, no placeholder, no zero —
+// because anything rendered over an unmeasured position would read as a
+// measurement, and a zero that looks like a measurement is a lie about the
+// tree. The band appears only when a git state has actually been derived, which
+// is what makes haveGit load-bearing rather than decorative.
+//
+// Three of the old test's four forbidden substrings survive verbatim: they are
+// the check that the frame does not promise a LOC figure this plan does not yet
+// compute. "Measured" comes off the list and becomes the section's heading,
+// which is the one change this plan makes to the fixture's vocabulary.
+func TestRecapMeasuredPosition(t *testing.T) {
+	const band = "Measured"
+
+	t.Run("a model that has measured nothing renders no rows at all", func(t *testing.T) {
+		// The zero state is asserted on a model that is otherwise fully wired —
+		// a landed parse, the recap entered — so the empty band cannot be an
+		// artefact of a model that failed to construct.
+		m, _ := recapFixtureModel(t)
+		m.measured = measuredState{}
+
+		if rows := m.recapMeasuredPosition(); len(rows) != 0 {
+			t.Errorf("the unmeasured position renders %d rows, want none:\n%q", len(rows), rowTexts(rows))
+		}
+		frame := renderRecapFrame(t, m, 80, 24)
+		if strings.Contains(frame, band) {
+			t.Errorf("the root frame carries the %q heading over an unmeasured position:\n%s", band, frame)
+		}
+	})
+
+	t.Run("a measured git state renders the section header and its line", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		rows := m.recapMeasuredPosition()
+		if len(rows) != 2 {
+			t.Fatalf("the measured position renders %d rows, want the header and the git-state line:\n%q",
+				len(rows), rowTexts(rows))
+		}
+		if got := rows[0].text; got != band {
+			t.Errorf("the band's first row is %q, want the %q heading", got, band)
+		}
+		// A-05-02: the order inside the section is contractual and fixed — the
+		// git state first, the lines later plans add after it.
+		if got := rows[1].text; !strings.Contains(got, "git: 3 modified · 2 untracked · 1 conflict") {
+			t.Errorf("the band's git-state row is %q, want the three D-11 figures", got)
+		}
+		// Nothing in the band is selectable yet: the measured lines carry no
+		// entity identity, so Enter cannot open anything behind them until the
+		// plans that add those pages land.
+		for i, row := range rows {
+			if row.kind != recapRowText {
+				t.Errorf("the band's row %d has kind %v, want a plain text row", i, row.kind)
+			}
+			if row.id != "" {
+				t.Errorf("the band's row %d carries identity %q, so it would be selectable", i, row.id)
+			}
+		}
+	})
+
+	t.Run("the frame carries the figures with their age", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		frame := renderRecapFrame(t, m, 80, 24)
+
+		for _, want := range []string{
+			band,
+			"git: 3 modified · 2 untracked · 1 conflict",
+			// D-17: a measured figure carries its own age, taken from the
+			// value's instant and the model's clock seam, never from a clock
+			// read at render time.
+			"2 minutes ago",
+		} {
+			if !strings.Contains(frame, want) {
+				t.Errorf("the root frame lacks %q:\n%s", want, frame)
+			}
+		}
+
+		// The values this plan does not compute are still not promised. "loc: "
+		// and "lines of code" belong to KPI-02's plan; the lowercase "measured"
+		// would be a copy line claiming a measurement rather than the heading
+		// naming the section.
+		for _, absent := range []string{"measured", "lines of code", "loc: "} {
+			if strings.Contains(frame, absent) {
+				t.Errorf("the root frame promises a measured KPI with %q:\n%s", absent, frame)
+			}
+		}
+
+		// The band grew after Attention, not around it: the section that was the
+		// last thing in the body is still intact above it.
+		texts := rowTexts(m.recapBody())
+		bandAt, problemsAt := -1, -1
+		for i, text := range texts {
+			if text == band && bandAt < 0 {
+				bandAt = i
+			}
+			if strings.Contains(text, "- parse problems: ") {
+				problemsAt = i
+			}
+		}
+		if problemsAt < 0 || bandAt < 0 {
+			t.Fatalf("the body is missing the parse-problems line (%d) or the %q heading (%d):\n%q",
+				problemsAt, band, bandAt, texts)
+		}
+		if bandAt <= problemsAt {
+			t.Errorf("the %q heading is at row %d, above the Attention section's last line at %d", band, bandAt, problemsAt)
+		}
+	})
+
+	t.Run("the populated band fits every pane the KPI frames are held at", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		assertKPIFrameFits(t, m)
 	})
 }
 
