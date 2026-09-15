@@ -210,7 +210,7 @@ Plans:
   4. Every KPI is visibly sourced as derived or measured, and measured values display staleness.
   5. Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing.
 
-**Plans**: 1/7 plans executed
+**Plans**: 2/7 plans executed
 Plans:
 **Wave 1**
 
@@ -218,7 +218,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 05-02-PLAN.md — The commit's blobs: the stdin exec seam, the HEAD tree walk and the batch content reader
+- [x] 05-02-PLAN.md — The commit's blobs: the stdin exec seam, the HEAD tree walk and the batch content reader
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -253,4 +253,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
 | 4. Recap Dashboard & Derived KPIs | 6/6 | Complete    | 2026-09-15 |
-| 5. Measured KPIs & Hardening | 1/7 | In Progress|  |
+| 5. Measured KPIs & Hardening | 2/7 | In Progress|  |

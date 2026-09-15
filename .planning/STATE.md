@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-01-PLAN.md
-last_updated: "2026-09-15T10:56:00.209Z"
+stopped_at: Completed 05-02-PLAN.md
+last_updated: "2026-09-15T11:15:59.038Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 114a89accba0ac1cfb5466fef13bf0cd945ec73d
+state_head: d46d5bfadd78f9da20c684891351b3678e1bc817
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 29
-  completed_plans: 23
+  completed_plans: 24
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 2 of 7
+Plan: 3 of 7
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -84,6 +84,7 @@ Progress: [████████░░] 80%
 | Phase 04 P04 | 35min | 3 tasks | 11 files |
 | Phase 04 P05 | 18min | 3 tasks | 8 files |
 | Phase 05 P01 | ~21min | 3 tasks | 16 files |
+| Phase 05 P02 | ~15min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -201,6 +202,11 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: [Phase 05]: 05-01: filepath.Dir(gitDir) survives only as git.WorktreeRoot's error fallback; both CLI entry points route Options.ProjectRoot through the worktree top level
 - [Phase 05]: [Phase 05]: 05-01: startMeasuredGitRefresh is the only m.measured.gen increment site — one helper, three call sites (recap entry, r, a moved HEAD), and no view gating on the HEAD trigger
 - [Phase 05]: [Phase 05]: 05-01: the TUI test harness gained runCmdTree (batch-aware command expansion, since tea.Batch returns a BatchMsg that Update silently ignores) and plants the measured state inside renderRecapModel so every compared pair of frames is symmetric
+- [Phase 05]: 05-02: only modes 100644 and 100755 are yielded by HeadTree — a symlink is a blob whose contents are a path, a gitlink is a commit, and neither is a file whose lines can be counted (the plan's action text and its behaviour bullet disagreed; the test now states the contract)
+- [Phase 05]: 05-02: the two new traversals stream through startGitIn, the package's second exec entry point — it owns gitEnv() exactly as runGitIn does, because a caller that builds its own exec.Command silently loses GIT_OPTIONAL_LOCKS=0, GIT_PAGER=cat and GIT_TERMINAL_PROMPT=0 with no compile error to say so
+- [Phase 05]: 05-02: cat-file --batch replies are framed by the size their header declares (io.ReadFull for the body, exactly one delimiter after it) and a miss consumes nothing at all — the asymmetry a line-oriented reader gets wrong; a framing error retires the batch permanently, a missing object does not
+- [Phase 05]: 05-02: Read refuses an object name carrying a newline before writing it, since the request protocol is line-delimited and an embedded newline would send a second request the caller never made
+- [Phase 05]: 05-02: KPI-02 is deliberately not marked complete — it is claimed by 05-02, 05-04 and 05-05, and its text is about the dashboard showing a lines-of-code figure, which does not exist until those land
 
 ### Pending Todos
 
@@ -230,6 +236,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T10:56:00.170Z
-Stopped at: Completed 05-01-PLAN.md
+Last session: 2026-09-15T11:15:59.002Z
+Stopped at: Completed 05-02-PLAN.md
 Resume file: None
