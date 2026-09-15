@@ -85,23 +85,44 @@ func withMeasuredLoc(m *model) *model {
 	return m
 }
 
-// measuredRowMatching returns the Measured section's row that carries want, or
+// measuredRowMatching returns the Measured section's card that carries want —
+// the figure line and the clause lines beneath it, joined with line breaks — or
 // false when the body holds no such row. It reads the body rather than the
 // composed strings because the body is where the defect lives: a row that is
 // written on the model and never reaches the report is exactly the state this
 // plan repairs.
 //
+// The card comes back whole rather than line by line because a figure's clauses
+// live on the line beneath its figure: a leg that read only the row the figure's
+// text sits on would pass on half a card. A figure the walk never produced —
+// the failure-only statement a failure arm composes — has no card and comes back
+// as its one plain line, which is the shape the absences below are asserted on.
+//
 // The rows are matched by substring rather than by prefix because the two forms
-// of a figure's line start differently — the measured form opens with the
-// provenance mark, the failure-only form does not — and both are the same
-// figure's row.
+// of a figure's row start differently — the measured form's card opens with the
+// block's border, the failure-only form opens with the row's own indent — and
+// both are the same figure's row.
 func measuredRowMatching(m *model, want string) (string, bool) {
-	for _, row := range m.recapBody() {
+	rows := m.recapBody()
+	for i, row := range rows {
 		if strings.Contains(row.text, want) {
-			return row.text, true
+			return strings.Join(measuredCardContent(rows, i), "\n"), true
 		}
 	}
 	return "", false
+}
+
+// measuredCardParts splits the value measuredRowMatching returns into the card's
+// figure line and the clause lines beneath it, failing when the row is not a
+// card: the figure-less statement is one plain line, and the break between the
+// two is what tells the shapes apart (measuredFigureRows).
+func measuredCardParts(t *testing.T, content, want string) (figure, clauses string) {
+	t.Helper()
+	figure, clauses, ok := strings.Cut(content, "\n")
+	if !ok {
+		t.Fatalf("the row carrying %q is a plain row, want a card's figure line and its clauses: %q", want, content)
+	}
+	return figure, clauses
 }
 
 // epochModel is the model the retention subtests read the frame from: a recap
@@ -216,7 +237,7 @@ func TestMeasuredEpochGuard(t *testing.T) {
 		if m.measured.git != accepted {
 			t.Errorf("a superseded failure changed the counts: got %+v, want %+v", m.measured.git, accepted)
 		}
-		// The frame leg: the accepted figure is on the row and the superseded
+		// The frame leg: the accepted figure is on its card and the superseded
 		// failure raised no statement about it — the guard's purpose read at the
 		// surface the reader actually sees.
 		row, ok := measuredRowMatching(m, "git: ")
@@ -225,10 +246,14 @@ func TestMeasuredEpochGuard(t *testing.T) {
 				strings.Join(rowTexts(m.recapBody()), "\n"))
 		}
 		if strings.Contains(row, measuredRefreshFailed) {
-			t.Errorf("a superseded failure was stated on the row: %q", row)
+			t.Errorf("a superseded failure was stated on the card: %q", row)
 		}
-		if !strings.Contains(row, "3 modified") {
-			t.Errorf("the accepted counts are not on the row: %q", row)
+		figure, clauses := measuredCardParts(t, row, "git: ")
+		if !strings.Contains(figure, "3 modified") {
+			t.Errorf("the accepted counts are not on the card's figure line: %q", figure)
+		}
+		if !strings.Contains(clauses, measuredMarker) {
+			t.Errorf("the measured card's clause line does not carry the provenance mark: %q", clauses)
 		}
 	})
 
@@ -259,21 +284,31 @@ func TestMeasuredEpochGuard(t *testing.T) {
 		}
 
 		// The frame leg: retaining the counts is not the same as stating the
-		// failure. The row carries the figure, the age of the traversal that
-		// produced it, and the fixed statement beside them — appended, never
-		// substituted, and never in the traversal's own words (A-05-20, T-05-42).
+		// failure. The card carries the figure on its figure line, and the age of
+		// the traversal that produced it with the fixed statement beside it on the
+		// clause line beneath — appended, never substituted, and never in the
+		// traversal's own words (A-05-20, T-05-42).
 		row, ok := measuredRowMatching(m, "git: ")
 		if !ok {
 			t.Fatalf("a failed refresh left no git row in the body:\n%s",
 				strings.Join(rowTexts(m.recapBody()), "\n"))
 		}
-		for _, want := range []string{measuredRefreshFailed, "3 modified", "1 untracked", "2 minutes ago"} {
-			if !strings.Contains(row, want) {
-				t.Errorf("the retained git row lacks %q: %q", want, row)
+		figure, clauses := measuredCardParts(t, row, "git: ")
+		for _, want := range []string{"3 modified", "1 untracked"} {
+			if !strings.Contains(figure, want) {
+				t.Errorf("the retained git card's figure line lacks %q: %q", want, figure)
 			}
 		}
+		for _, want := range []string{"2 minutes ago", measuredRefreshFailed} {
+			if !strings.Contains(clauses, want) {
+				t.Errorf("the retained git card's clause line lacks %q: %q", want, clauses)
+			}
+		}
+		if at, failed := strings.Index(clauses, "2 minutes ago"), strings.Index(clauses, measuredRefreshFailed); at > failed {
+			t.Errorf("the failure statement precedes the age it is appended to (A-05-20): %q", clauses)
+		}
 		if strings.Contains(row, failure.Error()) {
-			t.Errorf("the traversal's own message reached the row: %q", row)
+			t.Errorf("the traversal's own message reached the card: %q", row)
 		}
 	})
 
@@ -308,6 +343,12 @@ func TestMeasuredEpochGuard(t *testing.T) {
 					absent, failureRow)
 			}
 		}
+		// It is one plain row, not a card: there is no figure to isolate and
+		// nothing to qualify, and the block's border would draw an enclosure
+		// around an absence.
+		if strings.Contains(failureRow, "\n") {
+			t.Errorf("the figure-less statement was drawn as a card: %q", failureRow)
+		}
 
 		m.Update(measuredGitMsg{gen: 1, state: accepted})
 		if m.measured.err != nil {
@@ -318,16 +359,18 @@ func TestMeasuredEpochGuard(t *testing.T) {
 		}
 
 		// The second half: a success is a new fact about now, so the statement
-		// goes — and the row that replaces it is the measured one.
+		// goes — and the row that replaces it is the measured card, the mark on the
+		// clause line beneath the figure.
 		row, ok := measuredRowMatching(m, "git: ")
 		if !ok {
 			t.Fatal("a successful refresh left no git row behind")
 		}
 		if strings.Contains(row, measuredRefreshFailed) {
-			t.Errorf("a successful refresh left the statement on the row: %q", row)
+			t.Errorf("a successful refresh left the statement on the card: %q", row)
 		}
-		if !strings.Contains(row, measuredMarker) {
-			t.Errorf("the row a success wrote is not the measured form: %q", row)
+		_, clauses := measuredCardParts(t, row, "git: ")
+		if !strings.Contains(clauses, measuredMarker) {
+			t.Errorf("the card a success wrote is not the measured form: %q", clauses)
 		}
 	})
 
@@ -542,21 +585,29 @@ func TestMeasuredLocDispatch(t *testing.T) {
 			t.Errorf("the walk's failure was not retained: got %v, want %v", m.measured.locErr, failure)
 		}
 
-		// The frame leg: the row keeps the figure, the shortfall the walk recorded
-		// and the age of the walk that produced them, and states the failure beside
-		// them — appended after the age, never substituted for it (A-05-20).
+		// The frame leg: the card keeps the figure on its figure line, the
+		// shortfall the walk recorded and the age of the walk that produced them on
+		// the clause line beneath, and states the failure beside them — appended
+		// after the age, never substituted for it (A-05-20).
 		row, ok := measuredRowMatching(m, "1,240 code")
 		if !ok {
 			t.Fatalf("a failed walk left no loc row in the body:\n%s",
 				strings.Join(rowTexts(m.recapBody()), "\n"))
 		}
-		for _, want := range []string{measuredRefreshFailed, "1 excluded", "1 minute ago"} {
-			if !strings.Contains(row, want) {
-				t.Errorf("the retained loc row lacks %q: %q", want, row)
+		figure, clauses := measuredCardParts(t, row, "1,240 code")
+		if !strings.Contains(figure, "1,240 code") {
+			t.Errorf("the retained loc card's figure line lost the figure: %q", figure)
+		}
+		for _, want := range []string{"1 excluded", "1 minute ago", measuredRefreshFailed} {
+			if !strings.Contains(clauses, want) {
+				t.Errorf("the retained loc card's clause line lacks %q: %q", want, clauses)
 			}
 		}
+		if at, failed := strings.Index(clauses, "1 minute ago"), strings.Index(clauses, measuredRefreshFailed); at > failed {
+			t.Errorf("the failure statement precedes the age it is appended to (A-05-20): %q", clauses)
+		}
 		if strings.Contains(row, failure.Error()) {
-			t.Errorf("the walk's own message reached the row: %q", row)
+			t.Errorf("the walk's own message reached the card: %q", row)
 		}
 	})
 
@@ -576,17 +627,18 @@ func TestMeasuredLocDispatch(t *testing.T) {
 		}
 
 		// The frame leg: a success is a new fact about now, so the statement goes
-		// and the row that replaces it is the measured form.
+		// and the card that replaces it is the measured form.
 		row, ok := measuredRowMatching(m, "1,240 code")
 		if !ok {
 			t.Fatalf("a successful walk left no loc row behind:\n%s",
 				strings.Join(rowTexts(m.recapBody()), "\n"))
 		}
 		if strings.Contains(row, measuredRefreshFailed) {
-			t.Errorf("a successful walk left the statement on the row: %q", row)
+			t.Errorf("a successful walk left the statement on the card: %q", row)
 		}
-		if !strings.Contains(row, measuredMarker) {
-			t.Errorf("the row a success wrote is not the measured form: %q", row)
+		_, clauses := measuredCardParts(t, row, "1,240 code")
+		if !strings.Contains(clauses, measuredMarker) {
+			t.Errorf("the card a success wrote is not the measured form: %q", clauses)
 		}
 	})
 
@@ -616,15 +668,18 @@ func TestMeasuredLocDispatch(t *testing.T) {
 					absent, row)
 			}
 		}
+		if strings.Contains(row, "\n") {
+			t.Errorf("the figure-less statement was drawn as a card: %q", row)
+		}
 	})
 
 	t.Run("a shortfall and a failure are distinguishable on one row", func(t *testing.T) {
 		m, _ := warm(t)
 
 		// A walk that ran and left files out: the shortfall clause is the whole of
-		// what the row says beyond the figure, and the failure statement is absent
-		// — the walk did what it was asked and reported what it could not count
-		// (KPI-02).
+		// what the card's clause line says beyond the figure, and the failure
+		// statement is absent — the walk did what it was asked and reported what it
+		// could not count (KPI-02).
 		fresh := plantedLocResult()
 		fresh.Commit = first
 		m.Update(measuredLocMsg{gen: m.measured.gen, commit: first, result: fresh})
@@ -633,28 +688,30 @@ func TestMeasuredLocDispatch(t *testing.T) {
 			t.Fatalf("a successful walk left no loc row in the body:\n%s",
 				strings.Join(rowTexts(m.recapBody()), "\n"))
 		}
-		if !strings.Contains(ran, "left out:") {
-			t.Errorf("the successful walk's row dropped its shortfall: %q", ran)
+		_, ranClauses := measuredCardParts(t, ran, "1,240 code")
+		if !strings.Contains(ranClauses, "left out:") {
+			t.Errorf("the successful walk's card dropped its shortfall: %q", ranClauses)
 		}
 		if strings.Contains(ran, measuredRefreshFailed) {
 			t.Errorf("a walk that ran states that it failed: %q", ran)
 		}
 
-		// The same row after a walk that could not run: both facts are on it at
-		// once, and a reader can tell the omission from the failure.
+		// The same card after a walk that could not run: both facts are on its
+		// clause line at once, and a reader can tell the omission from the failure.
 		m.Update(measuredLocMsg{gen: m.measured.gen, commit: first, err: errors.New("cat-file: exit 128")})
 		failed, ok := measuredRowMatching(m, "1,240 code")
 		if !ok {
 			t.Fatalf("a failed walk left no loc row in the body:\n%s",
 				strings.Join(rowTexts(m.recapBody()), "\n"))
 		}
+		_, failedClauses := measuredCardParts(t, failed, "1,240 code")
 		for _, want := range []string{"left out:", measuredRefreshFailed} {
-			if !strings.Contains(failed, want) {
-				t.Errorf("the row after a failed walk lacks %q: %q", want, failed)
+			if !strings.Contains(failedClauses, want) {
+				t.Errorf("the card after a failed walk lacks %q: %q", want, failedClauses)
 			}
 		}
 		if failed == ran {
-			t.Errorf("a failed walk changed nothing on the row: %q", failed)
+			t.Errorf("a failed walk changed nothing on the card: %q", failed)
 		}
 	})
 }

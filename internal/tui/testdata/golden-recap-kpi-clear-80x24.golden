@@ -1,4 +1,6 @@
 recap > efx-next · milestone v0.1.0
+Measured                                                                        
+                                                                                
 Position                                                                        
   Phase 01 — Fixture Diverging                                                  
   status: executing                                                             
@@ -15,8 +17,6 @@ her than only figures.
   - verification: 1 gaps, 1 human checkpoints                                   
   - blocked UAT: 1                                                              
   - parse problems: none                                                        
-Measured                                                                        
-                                                                                
                                                                                 
                                                                                 
                                                                                 

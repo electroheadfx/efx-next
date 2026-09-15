@@ -14,6 +14,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/measured"
@@ -681,14 +682,11 @@ func TestGoldenRecapRoot(t *testing.T) {
 // carry no ESC byte under the monochrome profile, which is what makes the
 // marker's legibility without colour a frozen fact rather than a claim.
 //
-// The 45x24 frame is the scrolled one. The report at 45 cells wraps past the
-// band and the measured rows are not selectable, so the frame a reader can
-// reach is not the frame the level opens on: the movement key at the end of the
-// cursor's path falls through to the band (B-1, WINDOWS #36), and the frozen
-// bytes are what that key shows — the section's heading, the code figure's age
-// and the git row, reached by pressing the key the level honours rather than
-// assembled by hand. The two frames remain two states of one model: the walk is
-// the whole of what stands between them.
+// The 45x24 frame is the level's own top. The block leads the body now, so the
+// frame the level opens on is the frame that carries both figures at the narrow
+// tier — the reach that B-1 needed a walk to prove is what the move makes free,
+// and the walk's own proof lives in TestRecapRootReachability, shape-independent.
+// Both cases freeze what the level opens on.
 func TestGoldenRecapMeasured(t *testing.T) {
 	// The two figures are planted rather than measured for plantedGitState's
 	// reason — the fixture is a copied `.planning/` tree with no repository
@@ -698,11 +696,9 @@ func TestGoldenRecapMeasured(t *testing.T) {
 		name string
 		w, h int
 		// presses is how many down presses the case drives from the level's
-		// opening cursor: the first takes the cursor to the end of its path and
-		// every press after it scrolls the band, so a non-zero count freezes the
-		// frame the reader reaches rather than the one the level opens on. The
-		// count must exceed the body's scroll room, which makes it idempotent
-		// once the offset clamps at the content's end.
+		// opening cursor. Both cases freeze the opening frame, so it is zero for
+		// both; the plumbing stays because a case that needs a walk to reach its
+		// frame is a case this table can express without a second loop.
 		presses int
 		want    []string
 	}{
@@ -712,44 +708,38 @@ func TestGoldenRecapMeasured(t *testing.T) {
 				recapMeasuredHeading,
 				"loc 1,240 code · 318 comment · 96 blank",
 				"git: 3 modified · 2 untracked · 1 conflict",
+				// The mark is on the card's clause line at this tier, under the
+				// figure it belongs to.
+				measuredMarker + " · left out: 1 excluded, 1 unresolved · 1 minute ago",
 			},
 		},
 		{
-			name: "golden-recap-measured-45x24", w: 45, h: 24, presses: 12,
+			name: "golden-recap-measured-45x24", w: 45, h: 24,
 			want: []string{
 				recapMeasuredHeading,
-				// The mark and the figure share a line at this tier, which is the
-				// narrow case the mark exists for.
-				measuredMarker + "  loc 1,240 code",
-				"318 comment",
-				// The git row, in the frame only because the walk below scrolled
-				// it there; the fragment survives the 45-cell wrap.
-				"git: 3 modified",
+				// The card grammar at the narrow tier: the figure on its own line
+				// under the card's top rule, wrapped where the pane ends, and the
+				// mark on the clause line beneath it.
+				"loc 1,240 code · 318 comment · 96 blank",
+				"git: 3 modified · 2 untracked ·",
+				// The count and its noun survive the wrap together.
+				"1 conflict",
+				measuredMarker + " · 2 minutes ago",
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := measuredFixtureModel(t, render.Profile{})
-			if tc.presses > 0 {
-				// The tier is applied before the walk — the viewport's height is
-				// what the scroll and the follow measure with — and the frame
-				// rendered at the level's own top is asserted not to carry the
-				// git row: without that, the regenerated fixture could look right
-				// for the wrong reason.
-				top := renderRecapFrame(t, m, tc.w, tc.h)
-				if strings.Contains(top, "git: 3 modified") {
-					t.Fatalf("the git row is inside the band before the walk, so the frame below is not the scrolled one:\n%s", top)
-				}
-				for range tc.presses {
-					pressKey(m, keyMsg('j'))
-				}
+			for range tc.presses {
+				pressKey(m, keyMsg('j'))
 			}
 			got := renderRecapFrame(t, m, tc.w, tc.h)
 			goldenBytes(t, tc.name, got, render.Profile{})
 
-			// The section is in the frozen frame rather than below its band: a
-			// golden of the frame the section is not in would freeze the very
-			// thing this test exists to prove the opposite of.
+			// The block is in the frozen frame and it leads it: a golden of a
+			// frame the block had scrolled off, or of one with the planning
+			// sections above it, would freeze the very thing this test exists to
+			// prove the opposite of.
 			for _, want := range tc.want {
 				if !strings.Contains(got, want) {
 					t.Errorf("the frozen frame lacks %q:\n%s", want, got)
@@ -758,27 +748,65 @@ func TestGoldenRecapMeasured(t *testing.T) {
 			if strings.ContainsRune(got, '\x1b') {
 				t.Errorf("the measured frame carries an ESC byte under the monochrome profile:\n%s", got)
 			}
-
-			// The figures and the omissions clause are asserted on the rows rather
-			// than on the frame: both are longer than the narrow pane is wide, and
-			// where the soft wrap falls is not part of the contract — that the
-			// figure and its qualification survive it whole is. A frame-level
-			// substring here would be a test of where the wrap happened to break.
-			rows := m.recapMeasuredPosition()
-			if len(rows) != 3 {
-				t.Fatalf("the section renders %d rows, want the heading and its two figures:\n%q",
-					len(rows), rowTexts(rows))
+			if first := stripSGR(rowTexts(m.recapBody())[0]); first != recapMeasuredHeading {
+				t.Errorf("the body opens on %q, want the %q heading", first, recapMeasuredHeading)
 			}
+
+			// The block's shape, pinned as structure rather than as a line count:
+			// the heading, then one card per figure, loc before git. How many lines a
+			// card takes is the pane's business — at 45 cells both clauses wrap — so
+			// the pins are the heading's position and the cards' order, never the
+			// block's height.
+			rows := m.recapMeasuredPosition()
+			if first := stripSGR(rowTexts(rows)[0]); first != recapMeasuredHeading {
+				t.Fatalf("the block opens on %q, want the %q heading:\n%q", first, recapMeasuredHeading, rowTexts(rows))
+			}
+			locAt, gitAt := measuredCardAt(t, rows, "loc 1,240 code"), measuredCardAt(t, rows, "git: 3 modified")
+			if locAt >= gitAt {
+				t.Errorf("the git card opens before the code card, want the code figure first:\n%q", rowTexts(rows))
+			}
+			if rule := stripSGR(rowTexts(rows)[1]); !strings.HasPrefix(rule, render.BoxTopLeft) {
+				t.Errorf("the row under the heading is %q, want the first card's top rule:\n%q", rule, rowTexts(rows))
+			}
+
+			// The figures and their qualifications survive the card whole. The card's
+			// lines are read joined with the single space the wrap broke them at, so
+			// the property is "the figure and its clause are all there" rather than
+			// "the wrap fell where this test guessed": at 80 cells each clause is one
+			// line, at 45 each is two, and both tiers carry the same words.
+			locCard := strings.Join(measuredCardLines(t, rows, "loc 1,240 code"), " ")
+			gitCard := strings.Join(measuredCardLines(t, rows, "git: 3 modified"), " ")
 			for _, want := range []struct {
-				row  int
+				card string
 				text string
+				line string
 			}{
-				{1, "loc 1,240 code · 318 comment · 96 blank"},
-				{1, "left out: 1 excluded, 1 unresolved"},
-				{2, "git: 3 modified · 2 untracked · 1 conflict"},
+				{locCard, "loc 1,240 code · 318 comment · 96 blank", "the code card's figure"},
+				{locCard, "left out: 1 excluded, 1 unresolved", "the code card's shortfall"},
+				{locCard, measuredMarker, "the code card's provenance mark"},
+				{gitCard, "git: 3 modified · 2 untracked · 1 conflict", "the git card's figure"},
+				{gitCard, measuredMarker, "the git card's provenance mark"},
 			} {
-				if !strings.Contains(rows[want.row].text, want.text) {
-					t.Errorf("the section's row %d does not carry %q whole:\n%q", want.row, want.text, rows[want.row].text)
+				if !strings.Contains(want.card, want.text) {
+					t.Errorf("%s does not survive the card whole: %q", want.line, want.card)
+				}
+			}
+
+			// The block is built from the stored rows, and the split the card draws is
+			// theirs: the figure alone on the first line, its qualifications beneath —
+			// the one shape that holds at every width, since the wrap moves the drawn
+			// lines and never the stored ones (measuredFigureRows).
+			for _, want := range []struct{ stored, figure, name string }{
+				{m.measured.locRow, "loc 1,240 code · 318 comment · 96 blank", "the code card"},
+				{m.measured.gitRow, "git: 3 modified · 2 untracked · 1 conflict", "the git card"},
+			} {
+				figure, clauses, ok := strings.Cut(want.stored, "\n")
+				if !ok || figure != want.figure {
+					t.Fatalf("%s's stored row is %q, want the figure %q alone on its first line",
+						want.name, want.stored, want.figure)
+				}
+				if !strings.Contains(clauses, measuredMarker) {
+					t.Errorf("%s's stored qualifications lost the provenance mark: %q", want.name, clauses)
 				}
 			}
 
@@ -790,8 +818,8 @@ func TestGoldenRecapMeasured(t *testing.T) {
 
 // recapRootPath is the premise every reachability leg shares: the measured
 // fixture carries no configuration, so the root's cursor path is exactly its
-// phases — nothing selectable sits below the measured rows, and the movement
-// key's fall-through to the band is the only path to them. It fails the test
+// phases — nothing selectable sits beside the measured rows, and the movement
+// key's fall-through to the band is the only path past them. It fails the test
 // rather than returning a shorter path, because a path of another shape means
 // the fixture moved, not the rule.
 func recapRootPath(t *testing.T, m *model) []string {
@@ -799,7 +827,7 @@ func recapRootPath(t *testing.T, m *model) []string {
 	ids := m.recapSelectableIDs(m.recapBody())
 	phases := m.recap.model.Phases
 	if len(ids) != len(phases) {
-		t.Fatalf("the root's cursor path is %q, want the fixture's %d phases: a command row below the measured rows would make this walk prove something else",
+		t.Fatalf("the root's cursor path is %q, want the fixture's %d phases: a configured command row would make this walk prove something else",
 			ids, len(phases))
 	}
 	for i := range phases {
@@ -810,52 +838,97 @@ func recapRootPath(t *testing.T, m *model) []string {
 	return ids
 }
 
+// frameCarriesRow reports whether the frame the model renders right now shows
+// the row that carries id.
+//
+// The needle is the row's own text with the two cells the cursor marker replaces
+// removed — so it reads the same whether the row is selected or not — cut to the
+// cells that fit on the row's first wrapped line: the viewport wraps by cells,
+// so a row's opening cells are on screen whenever any of the row is, and the
+// fragment cannot be split by the wrap the way an arbitrarily placed substring
+// could. It is read against the frame rather than against the offset because the
+// frame is what the reader sees, and because a containment the row's own text
+// earns cannot be satisfied by a neighbouring row that merely looks like it.
+func frameCarriesRow(t *testing.T, m *model, frame, id string) bool {
+	t.Helper()
+	rows := m.recapBody()
+	index := recapRowIndex(rows, id)
+	if index < 0 {
+		t.Fatalf("the body carries no row with id %q", id)
+	}
+	// The viewport's wrap is a cell count, so the first `width` cells of the row
+	// are the row's first wrapped line; the marker takes its two opening cells.
+	body := m.recapMarkerText(rows[index].text)
+	if cut := recapBodyWidth(m.recap.vp) - 2; cut > 0 && ansi.StringWidth(body) > cut {
+		body = ansi.Cut(body, 0, cut)
+	}
+	body = strings.TrimRight(body, " ")
+	if body == "" {
+		return false
+	}
+	return strings.Contains(frame, body)
+}
+
 // TestRecapRootReachability is B-1's proof at the surface the defect names: at
 // 45x24, in the measured fixture with no configuration — so no command row sits
-// below the measured rows and the cursor's path ends above them — the movement
-// key at the end of that path scrolls the band and brings the git row into the
-// frame (WINDOWS #36). The assertions are written on the frame rather than on
-// the offset alone, because the frame is what the reader sees and the offset is
-// only the mechanism that gets them there.
+// beside the measured rows and the cursor's path is the level's own — the walk
+// down that path keeps every selectable row in the frame, and the movement key
+// past the path's end scrolls the band (WINDOWS #36). The assertions are written
+// on the frame rather than on the offset alone, because the frame is what the
+// reader sees and the offset is only the mechanism that gets them there.
+//
+// The reach is asserted shape-independently — the walk and the frame, never a
+// row index — because the section's shape is the reader's question, not the
+// fixture's: where the measured figures sit may move, while a selectable row the
+// reader can put the cursor on and not see is a defect at any shape.
 //
 // Its four legs pin the whole rule rather than the one direction the defect
-// names: the reach, the one-owner split (a press either moves the cursor or
-// scrolls the band, never both — Pitfall 8), the stored offset that survives a
-// re-publish (D-06), and the degenerate body with nothing below the path at all,
-// where every press must stay reversible and leave the frame untouched.
+// names: the walk's reach, the one-owner split (a press either moves the cursor
+// or scrolls the band, never both — Pitfall 8), the stored offset that survives
+// a re-publish (D-06), and the degenerate body with nothing below the path at
+// all, where every press must stay reversible and leave the frame untouched.
 func TestRecapRootReachability(t *testing.T) {
 	const (
 		width  = 45
 		height = 24
-		// The fragment the frame assertions read: short enough to survive the
-		// 45-cell wrap, so it is present whichever wrapped line of the row the
+		// The fragment the fall-through assertions read: short enough to survive
+		// the 45-cell wrap, so it is present whichever wrapped line of the row the
 		// band happens to show.
 		gitFragment = "git: 3 modified"
 	)
 
-	t.Run("the movement key at the end of the root's path brings the git row into the frame", func(t *testing.T) {
+	t.Run("the cursor's whole walk keeps every selectable row in the frame", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
 		ids := recapRootPath(t, m)
-		before := renderRecapFrame(t, m, width, height)
-		if got := m.recap.vp.YOffset(); got != 0 {
-			t.Fatalf("the frame before the walk is scrolled to offset %d, want the level's own top", got)
-		}
-		if strings.Contains(before, gitFragment) {
-			t.Fatalf("the git row is already inside the band, so the walk below would prove nothing:\n%s", before)
+
+		seen := make(map[string]bool, len(ids))
+		record := func() {
+			frame := renderRecapFrame(t, m, width, height)
+			for _, id := range ids {
+				if frameCarriesRow(t, m, frame, id) {
+					seen[id] = true
+				}
+			}
 		}
 
-		last := ids[len(ids)-1]
-		stepTo(t, m, last)
-		offset := m.recap.vp.YOffset()
-		pressKey(m, keyMsg('j'))
-		if got := m.recapResolved(m.recapBody()); got != last {
-			t.Errorf("the press at the end of the path moved the selection to %q, want it left on %q", got, last)
+		// The walk is the user's: the level opens on the first row of the path and
+		// the movement key steps to each next one, the frame read after every press.
+		if got := m.recapResolved(m.recapBody()); got != ids[0] {
+			t.Fatalf("the root opens on %q, want the first row of the path %q", got, ids[0])
 		}
-		if got := m.recap.vp.YOffset(); got != offset+1 {
-			t.Errorf("the press left the offset at %d, want %d: the band did not scroll", got, offset+1)
+		record()
+		for _, id := range ids[1:] {
+			pressKey(m, keyMsg('j'))
+			if got := m.recapResolved(m.recapBody()); got != id {
+				t.Fatalf("the press left the cursor on %q, want %q", got, id)
+			}
+			record()
 		}
-		if frame := m.render(); !strings.Contains(frame, gitFragment) {
-			t.Errorf("the git row is still not in the frame after the fall-through:\n%s", frame)
+
+		for _, id := range ids {
+			if !seen[id] {
+				t.Errorf("the row %q never entered the frame during the walk:\n%s", id, m.render())
+			}
 		}
 	})
 
@@ -2036,43 +2109,64 @@ func TestRecapMeasuredPosition(t *testing.T) {
 		}
 	})
 
-	t.Run("a measured model renders the heading, the code figure and the git state, in that order", func(t *testing.T) {
+	t.Run("a measured model renders the heading, the code card and the git card, in that order", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
 		rows := m.recapMeasuredPosition()
-		if len(rows) != 3 {
-			t.Fatalf("the measured position renders %d rows, want the heading and the section's two figures:\n%q",
+		// The block's line count is the heading plus one card per figure, and a
+		// card is a top rule, the figure line, its clause line and the bottom
+		// rule: nine lines for the two figures this fixture holds.
+		if len(rows) != 9 {
+			t.Fatalf("the measured block renders %d lines, want the heading and two four-line cards:\n%q",
 				len(rows), rowTexts(rows))
 		}
 		if got := rows[0].text; got != band {
-			t.Errorf("the section's first row is %q, want the %q heading", got, band)
+			t.Errorf("the block's first row is %q, want the %q heading", got, band)
 		}
-		// A-05-10: the code figure first, the git state after it.
-		if got := rows[1].text; !strings.Contains(got, "loc 1,240 code · 318 comment · 96 blank") {
-			t.Errorf("the section's second row is %q, want the three D-15 figures in their order", got)
+		if got := stripSGR(rows[1].text); !strings.HasPrefix(got, render.BoxTopLeft) {
+			t.Errorf("the first line under the heading is %q, want a card's top rule", got)
 		}
-		if got := rows[2].text; !strings.Contains(got, "git: 3 modified · 2 untracked · 1 conflict") {
-			t.Errorf("the section's third row is %q, want the three D-11 figures", got)
+
+		// A-05-10: the code figure first, the git state after it, each on the
+		// first line of its own card and each qualified beneath it.
+		loc := measuredCardLines(t, rows, "loc 1,240 code")
+		if len(loc) != 2 {
+			t.Fatalf("the code card's interior is %d lines, want the figure line and its clause:\n%q", len(loc), loc)
 		}
-		// Both figures carry the provenance mark, and it leads the line: a
-		// reader scanning the left edge meets the mark before the number.
-		for i, row := range rows[1:] {
-			if !strings.HasPrefix(row.text, render.RecapIndent+measuredMarker+" ") {
-				t.Errorf("the section's figure row %d is %q, want it to lead with the %q mark",
-					i+1, row.text, measuredMarker)
+		if !strings.Contains(loc[0], "loc 1,240 code · 318 comment · 96 blank") {
+			t.Errorf("the code card's figure line is %q, want the three D-15 figures in their order", loc[0])
+		}
+		git := measuredCardLines(t, rows, "git: 3 modified")
+		if len(git) != 2 {
+			t.Fatalf("the git card's interior is %d lines, want the figure line and its clause:\n%q", len(git), git)
+		}
+		if !strings.Contains(git[0], "git: 3 modified · 2 untracked · 1 conflict") {
+			t.Errorf("the git card's figure line is %q, want the three D-11 figures", git[0])
+		}
+		if locAt, gitAt := measuredCardAt(t, rows, "loc 1,240 code"), measuredCardAt(t, rows, "git: 3 modified"); locAt >= gitAt {
+			t.Errorf("the code card opens at line %d and the git card at %d, want the code figure first", locAt, gitAt)
+		}
+
+		// Both figures carry the provenance mark on the line that qualifies them,
+		// and it leads that line: a reader scanning the left edge of the clause
+		// meets the mark before the age it belongs to.
+		for _, card := range [][]string{loc, git} {
+			if !strings.HasPrefix(card[1], measuredMarker+" ") {
+				t.Errorf("the card's clause line is %q, want it to lead with the %q mark", card[1], measuredMarker)
 			}
 		}
-		// Nothing in this section is selectable: the two figures are readings of
+
+		// Nothing in this block is selectable: the two figures are readings of
 		// the repository rather than runs, so they carry no entity identity and
 		// Enter has nothing to open behind them. The command rows are the one
-		// selectable kind the section has, and they are selectable exactly while
+		// selectable kind the block has, and they are selectable exactly while
 		// a result stands behind them — this model holds none, so none is
 		// rendered.
 		for i, row := range rows {
 			if row.kind != recapRowText {
-				t.Errorf("the band's row %d has kind %v, want a plain text row", i, row.kind)
+				t.Errorf("the block's row %d has kind %v, want a plain text row", i, row.kind)
 			}
 			if row.id != "" {
-				t.Errorf("the band's row %d carries identity %q, so it would be selectable", i, row.id)
+				t.Errorf("the block's row %d carries identity %q, so it would be selectable", i, row.id)
 			}
 		}
 	})
@@ -2103,37 +2197,70 @@ func TestRecapMeasuredPosition(t *testing.T) {
 			}
 		}
 
-		// The omissions clause, whole, on the figure's own row.
-		if rows := m.recapMeasuredPosition(); len(rows) != 3 ||
-			!strings.Contains(rows[1].text, "left out: 1 excluded, 1 unresolved") {
-			t.Errorf("the code figure's row does not state what the walk left out:\n%q", rowTexts(rows))
+		// The omissions clause, whole, on the code card's clause line — the line
+		// that qualifies the figure rather than the figure line itself.
+		rows := m.recapMeasuredPosition()
+		if got := measuredCardLines(t, rows, "loc 1,240 code"); len(got) != 2 ||
+			!strings.Contains(got[1], "left out: 1 excluded, 1 unresolved") {
+			t.Errorf("the code card's clause line does not state what the walk left out:\n%q", rowTexts(rows))
 		}
 
-		// The one phrase the section must never spend: "lines of code" is prose
+		// The one phrase the block must never spend: "lines of code" is prose
 		// about the figure, and the figure's own line already carries the three
 		// numbers that say what it is.
 		if strings.Contains(frame, "lines of code") {
 			t.Errorf("the root frame describes the figure instead of rendering it:\n%s", frame)
 		}
 
-		// The section grew after Attention, not around it: the section that was
-		// the last thing in the body is still intact above it.
+		// The block leads the report: the %q heading is above the parse-problems
+		// line and no lower than the Position heading. The headings are matched by
+		// containment and the Position relation is at-or-above rather than
+		// strictly above, because one form has to hold on this plan's
+		// single-column frames and on the joined frame 05-12 composes: there no
+		// row equals a heading — it is the padded left column, the gap and the
+		// right column — and the two headings share the top row.
 		texts := rowTexts(m.recapBody())
-		bandAt, problemsAt := -1, -1
+		bandAt, positionAt, problemsAt := -1, -1, -1
 		for i, text := range texts {
-			if text == band && bandAt < 0 {
+			if bandAt < 0 && strings.Contains(text, band) {
 				bandAt = i
 			}
-			if strings.Contains(text, "- parse problems: ") {
+			if positionAt < 0 && strings.Contains(text, render.RecapHeadingPosition) {
+				positionAt = i
+			}
+			if problemsAt < 0 && strings.Contains(text, "- parse problems: ") {
 				problemsAt = i
 			}
 		}
-		if problemsAt < 0 || bandAt < 0 {
-			t.Fatalf("the body is missing the parse-problems line (%d) or the %q heading (%d):\n%q",
-				problemsAt, band, bandAt, texts)
+		if problemsAt < 0 || positionAt < 0 || bandAt < 0 {
+			t.Fatalf("the body is missing the parse-problems line (%d), the Position heading (%d) or the %q heading (%d):\n%q",
+				problemsAt, positionAt, band, bandAt, texts)
 		}
-		if bandAt <= problemsAt {
-			t.Errorf("the %q heading is at row %d, above the Attention section's last line at %d", band, bandAt, problemsAt)
+		if bandAt > positionAt {
+			t.Errorf("the %q heading is at row %d, below the Position heading at %d", band, bandAt, positionAt)
+		}
+		if bandAt >= problemsAt {
+			t.Errorf("the %q heading is at row %d, at or below the parse-problems line at %d", band, bandAt, problemsAt)
+		}
+	})
+
+	t.Run("colour is an overlay on the block: stripping the coloured frame returns the monochrome bytes", func(t *testing.T) {
+		// T-05-54: the new styling primitives are the risk, and the frame is the
+		// surface they can leak onto. The monochrome bytes are the content; colour
+		// adds escapes and nothing else.
+		mono := renderRecapFrame(t, measuredFixtureModel(t, render.Profile{}), 80, 24)
+		coloured := renderRecapFrame(t, measuredFixtureModel(t, render.Profile{Enabled: true}), 80, 24)
+		if !strings.ContainsRune(coloured, '\x1b') {
+			t.Fatal("the colour-enabled KPI frame carries no SGR byte")
+		}
+		if got := stripSGR(coloured); got != mono {
+			t.Fatalf("colour changed the KPI frame's logical content:\n%s\n---\n%s", got, mono)
+		}
+		// The figure is emphasised inside its card: the accent register opens
+		// immediately after the rail, on the figure line and not on the clause
+		// line beneath it.
+		if want := render.BoxRailPrefix(render.Profile{Enabled: true}) + render.SGRBoldYellow + "loc 1,240 code"; !strings.Contains(coloured, want) {
+			t.Errorf("the coloured frame does not open the code figure in the accent register (%q):\n%s", want, coloured)
 		}
 	})
 
@@ -2661,14 +2788,15 @@ func containsString(haystack []string, needle string) bool {
 // nothing from one that wrote the same bytes back.
 //
 // A tick that crosses a validity boundary changes the marker and nothing else.
-// That last clause cannot be asserted at frame resolution — both rows carry a
+// That last clause cannot be asserted at frame resolution — both figures carry a
 // relative age, so a tick three minutes later necessarily moves the code
 // figure's age too, and a frame-level "nothing else changed" would be asserting
 // something false. It is asserted at row resolution instead: the same rows in
 // the same order, every row's pre-age-clause prefix byte-identical, exactly the
-// two figure rows moved, the git row's clause now exactly the staleness literal,
-// and the code figure's still an age — because the figure is a pure function of
-// the commit it names and does not expire (D-08, measuredAge's asymmetry).
+// two age-bearing clause lines moved, the git card's clause now exactly the
+// staleness literal, and the code figure's still an age — because the figure is
+// a pure function of the commit it names and does not expire (D-08,
+// measuredAge's asymmetry).
 func TestRecapRenderIsClockFree(t *testing.T) {
 	t.Run("two renders of an unchanged warmed model are byte-identical", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
@@ -2734,20 +2862,33 @@ func TestRecapRenderIsClockFree(t *testing.T) {
 			}
 		}
 		if moved != 2 {
-			t.Errorf("%d rows moved, want exactly the section's two figures", moved)
+			t.Errorf("%d rows moved, want exactly the section's two age-bearing clause lines", moved)
 		}
 
-		// The row order is the section's contract (A-05-10): the code figure at 1,
-		// the git state at 2, both after the heading.
-		if _, git := measuredRowClause(after[2].text); git != staleLabel {
-			t.Errorf("the git row's clause is %q, want the %q literal once its age has outlived its validity",
-				git, staleLabel)
+		// The section's order is its contract (A-05-10): the heading, then the code
+		// card, then the git card. Each figure's own line is the one that carries the
+		// figure, so the line beneath it is the qualification the age sits on — and
+		// that is where the tick landed: the git card's clause has crossed the
+		// boundary and is exactly the staleness literal, while the code card's is
+		// still an age, because the figure is a pure function of the commit it names
+		// and does not expire (D-08, measuredAge's asymmetry).
+		heading := measuredCardAt(t, after, recapMeasuredHeading)
+		loc, git := measuredCardAt(t, after, "loc 1,240 code"), measuredCardAt(t, after, "git: 3 modified")
+		if !(heading < loc && loc < git) {
+			t.Fatalf("the section meets its heading, code card and git card at %d, %d, %d, want that order",
+				heading, loc, git)
 		}
-		if _, loc := measuredRowClause(after[1].text); loc == staleLabel {
-			t.Errorf("the code row's clause is the %q literal, want an age: the figure is a pure function of the "+
+		_, gitClause := measuredRowClause(measuredCardLines(t, after, "git: 3 modified")[1])
+		if gitClause != staleLabel {
+			t.Errorf("the git card's clause is %q, want the %q literal once its age has outlived its validity",
+				gitClause, staleLabel)
+		}
+		_, locClause := measuredRowClause(measuredCardLines(t, after, "loc 1,240 code")[1])
+		if locClause == staleLabel {
+			t.Errorf("the code card's clause is the %q literal, want an age: the figure is a pure function of the "+
 				"commit it names and does not expire", staleLabel)
-		} else if loc == "" {
-			t.Error("the code row carries no age clause at all")
+		} else if locClause == "" {
+			t.Error("the code card carries no age clause at all")
 		}
 	})
 }
@@ -2798,17 +2939,24 @@ func TestProvenanceMarkers(t *testing.T) {
 				t.Fatalf("the report carries no %q heading:\n%q", recapMeasuredHeading, texts)
 			}
 
-			// The section's rows, in their fixed order, each leading with the
-			// mark and each naming its own figure.
+			// The block's figures, in their fixed order: each names its figure on
+			// the first line of its card and leads with the mark on the clause
+			// line beneath it, so a reader who has scrolled the heading away —
+			// or whose pane cannot afford it — still meets the mark with the
+			// figure it belongs to.
 			figures := []string{"loc 1,240 code", "git: 3 modified"}
-			section := texts[headingAt+1 : headingAt+1+len(figures)]
-			for i, want := range figures {
-				row := section[i]
-				if !strings.HasPrefix(row, render.RecapIndent+measuredMarker+" ") {
-					t.Errorf("%s: the figure row %q does not lead with %q", tc.name, row, measuredMarker)
+			for _, want := range figures {
+				card := measuredCardLines(t, m.recapBody(), want)
+				if len(card) < 2 {
+					t.Errorf("%s: %q's card carries %d interior lines, want the figure line and its clause",
+						tc.name, want, len(card))
+					continue
 				}
-				if !strings.Contains(row, want) {
-					t.Errorf("%s: the figure row %q does not carry %q", tc.name, row, want)
+				if !strings.Contains(card[0], want) {
+					t.Errorf("%s: the figure line %q does not carry %q", tc.name, card[0], want)
+				}
+				if !strings.HasPrefix(card[1], measuredMarker+" ") {
+					t.Errorf("%s: the clause line %q does not lead with %q", tc.name, card[1], measuredMarker)
 				}
 			}
 
@@ -2825,6 +2973,62 @@ func TestProvenanceMarkers(t *testing.T) {
 					tc.name, measuredMarker, got, len(figures), frame)
 			}
 		})
+	}
+}
+
+// TestRecapMarkerKeepsColumn is the marker's column contract at the surface the
+// block creates: a selectable row inside the measured block — the run row a held
+// result earns — keeps its body text in the same cell column whether the cursor
+// is on it or not.
+//
+// The marker is the log's own gutter cell, and it replaces the row's leading two
+// cells rather than being prepended to them: the row's own indent, or the rail
+// of a card the row sits in, is what it spends. The assertion is about the cell
+// column rather than about the bytes because "the text did not move" is the
+// property a reader has — a marker that displaced its row by two cells would be
+// a page that jumps every time the cursor steps onto a row.
+func TestRecapMarkerKeepsColumn(t *testing.T) {
+	m := configuredRunModel(t, runBuild, plantedRunResult())
+	row, ok := m.measuredRunLine(runBuild)
+	if !ok || row.id == "" {
+		t.Fatalf("a held run result earns a selectable row, got %+v", row)
+	}
+	body := m.recapMarkerText(row.text)
+	if body == "" || !strings.HasPrefix(row.text, render.RecapIndent) {
+		t.Fatalf("the run row %q is not the indented plain row this gate needs", row.text)
+	}
+	indent := ansi.StringWidth(render.RecapIndent)
+
+	// The line carrying the row, read off the frame rather than rebuilt: the
+	// assertion is about what the reader sees.
+	find := func(frame string) string {
+		t.Helper()
+		for _, line := range strings.Split(frame, "\n") {
+			if strings.Contains(line, body) {
+				return line
+			}
+		}
+		t.Fatalf("the frame carries no line with the run row's text %q:\n%s", body, frame)
+		return ""
+	}
+
+	frame := renderRecapFrame(t, m, 80, 24)
+	if got := m.recapResolved(m.recapBody()); got == row.id {
+		t.Fatalf("the cursor opens on the run row %q, so the unselected frame would prove nothing", got)
+	}
+	if at := strings.Index(find(frame), body); at < 0 || ansi.StringWidth(find(frame)[:at]) != indent {
+		t.Errorf("with the cursor elsewhere the run row's text sits at cell %v, want %d:\n%s",
+			ansi.StringWidth(find(frame)[:max(at, 0)]), indent, find(frame))
+	}
+
+	stepTo(t, m, row.id)
+	selected := find(renderRecapFrame(t, m, 80, 24))
+	if !strings.HasPrefix(selected, gutterMarker+" ") {
+		t.Errorf("the selected run row does not open with the gutter marker %q: %q", gutterMarker, selected)
+	}
+	if at := strings.Index(selected, body); at < 0 || ansi.StringWidth(selected[:at]) != indent {
+		t.Errorf("selecting the run row moved its text to cell %v, want the %d it had:\n%s",
+			ansi.StringWidth(selected[:max(at, 0)]), indent, selected)
 	}
 }
 
@@ -3005,6 +3209,66 @@ func rowTexts(rows []recapRow) []string {
 		texts = append(texts, row.text)
 	}
 	return texts
+}
+
+// measuredCardLines returns the interior lines of the card carrying want, found
+// by that text: it is how the gates read a measured figure that is no longer a
+// row of its own — the figure line is what the reader scans for, the clause line
+// beneath it is what qualifies it (measuredCardContent does the expansion).
+func measuredCardLines(t *testing.T, rows []recapRow, want string) []string {
+	t.Helper()
+	texts := rowTexts(rows)
+	for i, text := range texts {
+		if strings.Contains(stripSGR(text), want) {
+			return measuredCardContent(rows, i)
+		}
+	}
+	t.Fatalf("no row carries %q:\n%q", want, texts)
+	return nil
+}
+
+// measuredCardContent is the expansion measuredCardLines and the measuredstate
+// frame legs share: the interior lines of the card the row at index at belongs
+// to — the figure line first, then the clause lines beneath it, with the border
+// rules left out. A row that is not inside a card — the figure-less statement a
+// failure arm composes — comes back as its one line, which is what lets a gate
+// assert the two shapes apart.
+//
+// The lines come back as the card's own content: SGR sequences stripped, the
+// rails removed and the padding trimmed, so a gate reads the figure and its
+// clause rather than the drawing.
+func measuredCardContent(rows []recapRow, at int) []string {
+	texts := rowTexts(rows)
+	start, end := at, at
+	for start > 0 && strings.HasPrefix(stripSGR(texts[start-1]), render.BoxRail) {
+		start--
+	}
+	for end+1 < len(texts) && strings.HasPrefix(stripSGR(texts[end+1]), render.BoxRail) {
+		end++
+	}
+	lines := make([]string, 0, end-start+1)
+	for _, text := range texts[start : end+1] {
+		content := stripSGR(text)
+		content = strings.TrimPrefix(content, render.BoxRail)
+		content = strings.TrimSuffix(content, " "+render.BoxVertical)
+		lines = append(lines, strings.TrimRight(content, " "))
+	}
+	return lines
+}
+
+// measuredCardAt is the index of the row opening the card that carries want, or
+// -1: the block's cards are read in order with it, so a gate can assert that
+// the code figure precedes the git state without knowing how many lines either
+// card takes at the width under test.
+func measuredCardAt(t *testing.T, rows []recapRow, want string) int {
+	t.Helper()
+	for i, text := range rowTexts(rows) {
+		if strings.Contains(stripSGR(text), want) {
+			return i
+		}
+	}
+	t.Fatalf("no row carries %q:\n%q", want, rowTexts(rows))
+	return -1
 }
 
 // phaseLevelFixture is the in-process phase the grouping rules are asserted

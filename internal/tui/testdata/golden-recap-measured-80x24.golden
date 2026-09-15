@@ -1,4 +1,14 @@
 recap > efx-next · milestone v0.1.0
+Measured                                                                        
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ loc 1,240 code · 318 comment · 96 blank                                      │
+│ counted · left out: 1 excluded, 1 unresolved · 1 minute ago                  │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ git: 3 modified · 2 untracked · 1 conflict                                   │
+│ counted · 2 minutes ago                                                      │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                                                                
 Position                                                                        
   Phase 01 — Fixture Diverging                                                  
   status: executing                                                             
@@ -11,14 +21,4 @@ Phases
                                                                                 
 Attention                                                                       
   - blocker: One recorded blocker, so the Attention section carries a bullet rat
-her than only figures.                                                          
-  - verification: 1 gaps, 1 human checkpoints                                   
-  - blocked UAT: 1                                                              
-  - parse problems: none                                                        
-Measured                                                                        
-  counted  loc 1,240 code · 318 comment · 96 blank · left out: 1 excluded, 1 unr
-esolved · 1 minute ago                                                          
-  counted  git: 3 modified · 2 untracked · 1 conflict · 2 minutes ago           
-                                                                                
-                                                                                
 j/k move  tab log  ? help

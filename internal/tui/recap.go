@@ -659,7 +659,7 @@ func (m *model) recapPublish() {
 
 // recapLines renders the rows with the cursor's marker applied. The marker is
 // the log's own gutter cell, styled the way the log styles it, and it replaces
-// the row's two-cell indent rather than being prepended: a selected row's text
+// the row's leading two cells rather than being prepended: a selected row's text
 // keeps the column it had, which is what keeps the level's layout still while
 // the cursor moves through it.
 func (m *model) recapLines(rows []recapRow, selected string) []string {
@@ -667,12 +667,24 @@ func (m *model) recapLines(rows []recapRow, selected string) []string {
 	for _, row := range rows {
 		if row.id != "" && row.id == selected {
 			lines = append(lines, render.Style(gutterMarker, render.SGRBoldYellow, m.profile.Enabled)+
-				" "+strings.TrimPrefix(row.text, render.RecapIndent))
+				" "+m.recapMarkerText(row.text))
 			continue
 		}
 		lines = append(lines, row.text)
 	}
 	return lines
+}
+
+// recapMarkerText is a selected row's text with its leading two cells removed:
+// the row's own indent, or the rail of the card it sits inside — the same two
+// cells the marker spends, so the body text keeps its column whichever of the
+// two the row is drawn with. The rail is matched through render.BoxRailPrefix,
+// the exact prefix the block primitive writes, so the two cannot drift.
+func (m *model) recapMarkerText(text string) string {
+	if body, ok := strings.CutPrefix(text, render.BoxRailPrefix(m.profile)); ok {
+		return body
+	}
+	return strings.TrimPrefix(text, render.RecapIndent)
 }
 
 // recapWrappedHeights is the viewport's own line arithmetic, run on the very
@@ -1026,7 +1038,13 @@ func (m *model) recapRootRows() []recapRow {
 	mdl := m.recap.model
 	countColumn := render.RecapCountColumn(mdl)
 
-	rows := make([]recapRow, 0, len(mdl.Phases)+len(mdl.State.Blockers)+12)
+	rows := make([]recapRow, 0, len(mdl.Phases)+len(mdl.State.Blockers)+18)
+	// Measured leads: it is the report's KPI surface, and the reader meets the
+	// counted figures before the planning state they qualify against (G-05-1,
+	// the UAT's supersede of the reserved after-Attention slot).
+	rows = append(rows, m.recapMeasuredPosition()...)
+	rows = append(rows, recapTextRows("")...)
+
 	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingPosition))...)
 	rows = append(rows, recapTextRows(render.RecapPositionLines(mdl)...)...)
 	rows = append(rows, recapTextRows(m.recapProgressLine(mdl), "")...)
@@ -1043,7 +1061,6 @@ func (m *model) recapRootRows() []recapRow {
 
 	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingAttention))...)
 	rows = append(rows, recapTextRows(m.recapAttentionBody(mdl)...)...)
-	rows = append(rows, m.recapMeasuredPosition()...)
 	rows = append(rows, recapTextRows("")...)
 	return rows
 }
@@ -1579,44 +1596,79 @@ const (
 // the mark.
 const measuredStaleAfter = 5 * time.Minute
 
-// recapMeasuredPosition is D-13's reserved slot, filling: the position in the
-// report's grammar where the measured KPIs land, after Attention and in the
-// section shape its neighbours have.
+// recapMeasuredPosition is the report's KPI block: the heading, then one
+// bordered card per measured figure. It leads the root (G-05-1) rather than
+// closing it — the UAT's supersede of D-13's reserved after-Attention slot and
+// of the section shape its neighbours have.
 //
 // The heading is derived text and renders whether or not anything has been
-// measured (A-05-11): the section is a fixed part of the report's shape, and a
+// measured (A-05-11): the block is a fixed part of the report's shape, and a
 // section that appeared and vanished as measurements landed and expired would
 // make the frame's layout depend on timing. Its figures do not follow it there.
-// Each row is appended only when its value has actually been measured — no
+// Each card is appended only when its value has actually been measured — no
 // placeholder, no zero — because a zero standing where a measurement should be
 // reads as a measurement, and that is T-04-22's intent kept rather than
 // deleted.
 //
-// The order inside the section is fixed and asserted (A-05-10): the code figure
+// The order inside the block is fixed and asserted (A-05-10): the code figure
 // first, the git state after it, then the configured commands in the order the
 // configuration declares them — build before test. A reader who has learned the
-// section's shape must not find it rearranged by whichever measurement happened
-// to land first, and each row arrives from an independent traversal or a
+// block's shape must not find it rearranged by whichever measurement happened
+// to land first, and each figure arrives from an independent traversal or a
 // key press, so their landing order is genuinely arbitrary.
 //
-// It is a method because the band is built from values the model holds, never
+// It is a method because the block is built from values the model holds, never
 // from anything the view could derive: presenters derive nothing (Phase 3 D-01,
 // Phase 4 D-12). The rows it reads are strings composed on the update
-// goroutine, so nothing here formats a number or reads a clock.
+// goroutine, so nothing here formats a number or reads a clock; the only thing
+// this method adds is geometry — the card's border and its wrap at the width
+// the body actually has.
 func (m *model) recapMeasuredPosition() []recapRow {
 	rows := recapTextRows(m.recapSectionHeader(recapMeasuredHeading))
-	if m.measured.locRow != "" {
-		rows = append(rows, recapRow{kind: recapRowText, text: m.measured.locRow})
-	}
-	if m.measured.gitRow != "" {
-		rows = append(rows, recapRow{kind: recapRowText, text: m.measured.gitRow})
-	}
+	rows = append(rows, m.measuredFigureRows(m.measured.locRow)...)
+	rows = append(rows, m.measuredFigureRows(m.measured.gitRow)...)
 	for _, kind := range [...]measuredRunKind{runBuild, runTest} {
 		if row, ok := m.measuredRunLine(kind); ok {
 			rows = append(rows, row)
 		}
 	}
 	return rows
+}
+
+// measuredFigureRows renders one stored measured row into the block. A stored
+// row carrying a line break is a measured figure: its first line is the figure
+// — isolated and emphasised, the card's own answer — and the lines beneath it
+// are its qualifications, from the provenance mark to the age. A stored row
+// with no break is the figure-less statement a failure arm composes: there is
+// no figure to isolate and nothing to qualify, so it renders as the plain
+// indented row it is, with no card, no mark and no age.
+//
+// The split is read off the stored string itself rather than from a flag beside
+// it, because the two shapes are exactly "the whole section's answer for this
+// figure" and "the statement that there is none"; the composition sites in
+// measuredLocRow and measuredGitRow are the one place either is written.
+func (m *model) measuredFigureRows(stored string) []recapRow {
+	if stored == "" {
+		return nil
+	}
+	content := strings.Split(stored, "\n")
+	if len(content) == 1 {
+		return recapTextRows(stored)
+	}
+	content[0] = render.Style(content[0], render.SGRBoldYellow, m.profile.Enabled)
+	return recapTextRows(m.measuredCard(content)...)
+}
+
+// measuredCard draws one figure's card at the width the body wraps at. The
+// width is the viewport's own (recapBodyWidth), so a card line and the pane's
+// soft wrap cannot disagree by a cell; the frame's width is the fallback for a
+// model whose viewport has not been sized yet.
+func (m *model) measuredCard(content []string) []string {
+	width := recapBodyWidth(m.recap.vp)
+	if width <= 0 {
+		width = m.width
+	}
+	return render.Box(content, width, m.profile)
 }
 
 // measuredRunLine is one command's row in the section, or false when the
@@ -1651,12 +1703,17 @@ func (m *model) measuredRunLine(kind measuredRunKind) (recapRow, bool) {
 // has to parse rather than read. The figure leads and its constituents follow:
 // one total is the answer, the split is why the answer is trustworthy.
 //
-// The shortfall clause is KPI-02's transparency requirement on the frame. A
-// figure that silently omitted the files it could not classify would be the
-// approximate number this phase exists to replace, so what was left out is
-// stated on the same line as the figure — short, in the reader's terms, and
-// naming the kind of omission rather than the paths (the paths belong to the
-// walk's result, which the page renders when it has one; a frame is not a log).
+// The stored row is the card's content, one line per content line: the figure
+// alone on the first — the line the block composer emphasises — and the
+// qualifications beneath it, the provenance mark leading. The shortfall clause
+// is KPI-02's transparency requirement on the frame; it sits with the age and
+// the failure statement rather than inside the figure, so the number the reader
+// scans for is the number and nothing else. A figure that silently omitted the
+// files it could not classify would be the approximate number this phase exists
+// to replace, so what was left out is still stated, short, in the reader's
+// terms, and naming the kind of omission rather than the paths (the paths
+// belong to the walk's result, which the page renders when it has one; a frame
+// is not a log).
 //
 // Its age never expires (measuredAge's second argument records the asymmetry):
 // the figure is a pure function of the commit, so an old one is still this
@@ -1670,26 +1727,27 @@ func (m *model) measuredLocRow(now time.Time) string {
 		// The failure with no figure behind it, mirroring measuredRunRow's
 		// `could not run` arm: a reader who expects a figure and finds nothing
 		// must be told the walk did not run rather than left to read the absence
-		// as a clean result. No `counted` marker and no age — the row carries no
-		// count, and an age is a claim about a measurement there is none of.
+		// as a clean result. One plain line, not a card: it carries no count, no
+		// `counted` marker and no age, and an age is a claim about a measurement
+		// there is none of.
 		if clause == "" {
 			return ""
 		}
 		return render.RecapIndent + "loc: " + clause
 	}
-	row := fmt.Sprintf("%s%s  loc %s code · %s comment · %s blank%s · %s",
-		render.RecapIndent, measuredMarker,
-		groupThousands(res.Code), groupThousands(res.Comment), groupThousands(res.Blank),
-		recapLocShortfall(res), m.measuredAge(res.MeasuredAt, now, false))
+	figure := fmt.Sprintf("loc %s code · %s comment · %s blank",
+		groupThousands(res.Code), groupThousands(res.Comment), groupThousands(res.Blank))
+	qualification := measuredMarker + recapLocShortfall(res) + " · " +
+		m.measuredAge(res.MeasuredAt, now, false)
 	// The statement is appended after the figure, the shortfall and the age, so
 	// the row reads the count first, then what is missing from it, then how old
 	// it is, and last whether the walk that produced it still runs — and it is
 	// appended rather than substituted, because D-17's keep-last-good is why the
 	// reader keeps a figure a later walk could not renew.
 	if clause != "" {
-		row += " · " + clause
+		qualification += " · " + clause
 	}
-	return row
+	return figure + "\n" + qualification
 }
 
 // measuredFailureClause is the statement a measured row carries when its
@@ -1711,8 +1769,10 @@ func (m *model) measuredFailureClause(err error) string {
 	return render.Style(measuredRefreshFailed, render.SGRDim, m.profile.Enabled)
 }
 
-// measuredGitRow is the git-state line: the three figures D-11 defines, in the
-// shape 05-01 fixed, followed by the age of the traversal that produced them.
+// measuredGitRow is the git-state card's content: the three figures D-11
+// defines on their own line — the line the block composer emphasises — and the
+// age of the traversal that produced them beneath it, behind the provenance
+// mark.
 //
 // The context's own reading of these figures still holds: modified is every
 // path differing from HEAD, untracked counts a directory once, and conflicts is
@@ -1733,13 +1793,14 @@ func (m *model) measuredGitRow(now time.Time) string {
 	clause := m.measuredFailureClause(m.measured.err)
 	if !m.measured.haveGit {
 		// The failure with no figure behind it, mirroring measuredRunRow's
-		// `could not run` arm: a reader who expects the section's first figure
+		// `could not run` arm: a reader who expects the block's first figure
 		// and finds nothing must be told the traversal did not run rather than
 		// left to read the absence as a clean tree. It is the systematic case —
 		// a refused configuration makes every traversal fail — which is why the
 		// statement is a row of its own and not only a clause on a figure
-		// (A-05-19). No `counted` marker and no age: the row carries no count,
-		// and an age is a claim about a measurement there is none of.
+		// (A-05-19). One plain line, not a card: it carries no count, no
+		// `counted` marker and no age, and an age is a claim about a measurement
+		// there is none of.
 		if clause == "" {
 			return ""
 		}
@@ -1753,16 +1814,17 @@ func (m *model) measuredGitRow(now time.Time) string {
 	if g.Counts.Conflicts > 0 {
 		conflicts = render.Style(conflicts, render.SGRBoldRed, m.profile.Enabled)
 	}
-	row := fmt.Sprintf("%s%s  %s%d modified · %d untracked · %s",
-		render.RecapIndent, measuredMarker, label, g.Counts.Modified, g.Counts.Untracked, conflicts)
+	figure := fmt.Sprintf("%s%d modified · %d untracked · %s",
+		label, g.Counts.Modified, g.Counts.Untracked, conflicts)
+	qualification := measuredMarker + " · " + m.measuredAge(g.MeasuredAt, now, true)
 	// The statement is appended rather than substituted, and it sits beside the
 	// age rather than replacing it: the counts were measured, the age is a fact
 	// about when, and D-17's keep-last-good is why the reader keeps both while a
 	// refresh they expected did not run (A-05-20).
 	if clause != "" {
-		row += " · " + clause
+		qualification += " · " + clause
 	}
-	return row + " · " + m.measuredAge(g.MeasuredAt, now, true)
+	return figure + "\n" + qualification
 }
 
 // measuredRunRow is one configured command's line in the Measured section: the
