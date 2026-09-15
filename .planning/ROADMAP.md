@@ -210,7 +210,7 @@ Plans:
   4. Every KPI is visibly sourced as derived or measured, and measured values display staleness.
   5. Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing.
 
-**Plans**: 11/12 plans executed, plus 3 gap-closure plans (05-08 … 05-10) from `05-VERIFICATION.md` and 2 gap-closure plans (05-11 … 05-12) from `05-UAT.md`
+**Plans**: 12/12 plans executed, plus 3 gap-closure plans (05-08 … 05-10) from `05-VERIFICATION.md` and 2 gap-closure plans (05-11 … 05-12) from `05-UAT.md`
 Plans:
 **Wave 1**
 
@@ -249,7 +249,7 @@ Plans:
 **Gap closure (UAT)** *(from `05-UAT.md` G-05-1; waves 3–4)*
 
 - [x] 05-11-PLAN.md — The Measured block becomes the KPI surface: the gated primitives, the cards and the regenerated frames
-- [ ] 05-12-PLAN.md — The two-column root: the KPI block beside Position, the remaining sections distributed
+- [x] 05-12-PLAN.md — The two-column root: the KPI block beside Position, the remaining sections distributed
 
 **UI hint**: yes
 
@@ -264,4 +264,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
 | 4. Recap Dashboard & Derived KPIs | 6/6 | Complete    | 2026-09-15 |
-| 5. Measured KPIs & Hardening | 11/12 | In Progress|  |
+| 5. Measured KPIs & Hardening | 12/12 | In Progress|  |

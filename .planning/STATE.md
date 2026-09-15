@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-11-PLAN.md
-last_updated: "2026-09-15T20:50:44.584Z"
+stopped_at: Completed 05-12-PLAN.md
+last_updated: "2026-09-15T21:22:48.103Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 064a4de6be8f1c3c20c8cfc8260dabf642651bf4
+state_head: 265f70a41116dff2ae9f83be622b314cdc188c18
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 34
-  completed_plans: 33
+  completed_plans: 34
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 2 of 12
+Plan: 3 of 12
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -94,6 +94,7 @@ Progress: [████████░░] 80%
 | Phase 05 P09 | 8min | 3 tasks | 4 files |
 | Phase 05 P10 | 8min | 3 tasks | 5 files |
 | Phase 05 P11 | 38 | 3 tasks | 12 files |
+| Phase 05 P12 | ~30min | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -263,6 +264,11 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: A figure's card isolates the figure on its own unindented line inside a printed border, with its qualifications beneath: the rail is the card's gutter, every styled span flows through render.Style, and stripping SGR returns the monochrome bytes exactly
 - [Phase 05]: The run figures are drawn by the same composer as the code and git figures (measuredFigureRows, which reports the figure's own row so a selectable run's identity sits on the line the figure is read on), keep the marker-less provenance UAT test 7 accepted, and keep the SGRBoldRed register on a non-zero count with the card's emphasis wrapped around it
 - [Phase 05]: render.BoxDrawn is exported as the predicate Box itself branches on, so the tui can find a card's first content line without re-deriving boxMinWidth; BoxDrawn, the card composer and the body width are one source for that geometry
+- [Phase 05]: [Phase 05]: 05-12: the recap root folds into two columns at 60 cells and above — Measured then Phases in column one, Position then Attention in column two — reading G-05-1's 'it sits with Position at the top' as Position opening the second column; the UAT is the judge of that reading, and the frozen frames, gates and digest lists all follow it
+- [Phase 05]: [Phase 05]: 05-12: the column budget at 80 cells is 46 left / 2 gap / 32 right, three fifths of the body less the gap — the left column is set by what must be carried whole on a card line (the 39-cell loc line, the 42-cell git line) and the right column's longer lines wrap instead, because keeping a 50-cell progress line whole beside the 42-cell git line is unsatisfiable at 80 cells
+- [Phase 05]: [Phase 05]: 05-12: one boundary and one constant — helpTwoColumnWidth/helpColumnGap became twoColumnWidth/columnGap and both helpBody and recapRootRows read it, so the recap and the overlay cannot drift apart
+- [Phase 05]: [Phase 05]: 05-12: below the threshold nothing changed — recapRootRows returns the shipped single-column order (Measured, Position, Phases, Attention) and the 45x24/30x10 frames are byte-identical; the fold's row-width and one-wrapped-row guarantees are fold-only properties, so the frame's width contract below 60 is assertFrameFits on the frame, not on the row
+- [Phase 05]: [Phase 05]: 05-12: the gates resolve logical lines rather than drawn ones — a wrapped column's or card's pieces are stitched with the single space the wrap dropped — and frames a plan must not move are pinned by sha256 recorded at the plan base, so a regeneration cannot make a moved frame agree with a moved render
 
 ### Pending Todos
 
@@ -293,6 +299,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T20:50:44.543Z
-Stopped at: Completed 05-11-PLAN.md
+Last session: 2026-09-15T21:22:48.061Z
+Stopped at: Completed 05-12-PLAN.md
 Resume file: None

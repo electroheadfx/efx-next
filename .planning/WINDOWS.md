@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 33
+open_count: 37
 waived_count: 1
 fixed_count: 2
-total_count: 36
-last_updated: 2026-09-15T17:17:24.614Z
+total_count: 40
+last_updated: 2026-09-15T21:23:16.556Z
 ---
 
 # Broken Windows Ledger
@@ -51,6 +51,10 @@ last_updated: 2026-09-15T17:17:24.614Z
 | 34 | 04 | deviation | internal/tui/testdata/golden-recap-plan-80x24.golden |  | Planned regeneration turned out to be a no-op: the plan page's added coverage line sits in the summary block below the 80x24 band, so the frozen frame is byte-identical; asserted by the frozen-head check in TestRecapPlanPage and by the digest table in TestRecapKPIRules | open |  | 2026-09-14T18:01:18.307Z |  |
 | 35 | 05 | deviation | internal/tui/testdata/golden-recap-kpi-clear-80x24.golden |  | 05-01 regenerated three further root-level goldens (kpi-clear, stale, updating) beyond the recap root the plan named: the Measured band renders in recapRootRows(), so every root-level frame carries it. | open |  | 2026-09-15T10:55:30.065Z |  |
 | 36 | 05 | deviation | internal/tui/recap.go |  | THE GIT ROW IS UNREACHABLE AT 45x24: the recap report wraps past the body band at 45 cells and the measured rows are not selectable, so no root-level key scrolls them into view. Verified by driving the cursor to the last row and pressing page-down: the viewport offset stays 0 and the git row never enters the frame. TestGoldenRecapMeasured freezes the 45x24 frame as it renders rather than scrolling it into an unreachable shape. Phase 5 UAT call. | fixed |  | 2026-09-15T13:13:37.177Z | 2026-09-15T17:17:24.614Z |
+| 37 | 05 | deviation | internal/render/box.go |  | Rule 3: render.WrapLine was exported rather than duplicating the wrap arithmetic in the tui: the fold's per-column wrap and the existing body wrap must be one function, and the export is the smallest change that keeps them so | open |  | 2026-09-15T21:23:16.239Z |  |
+| 38 | 05 | deviation | internal/tui/recap.go |  | Rule 2: the measured card's left-column lines were cut and its clause rejoined via measuredCardClause/measuredCardParts, beyond the plan's named files, because a card line wider than 46 cells would otherwise break the joined frame's one-wrapped-row guarantee | open |  | 2026-09-15T21:23:16.341Z |  |
+| 39 | 05 | deviation | internal/tui/recap_test.go |  | Rule 1: TestRecapWrapFollow's 80-tier leg was removed rather than repaired — at 80 cells the root folds, so the single-column follow premise that leg asserted no longer describes the shipped shape; the joined frame's own follow/reach gates cover it in TestJoinedFrameIntegrity | open |  | 2026-09-15T21:23:16.448Z |  |
+| 40 | 05 | deviation | internal/tui/testdata/golden-recap-kpi-clear-80x24.golden |  | 05-12 regenerated six 80x24 root-level goldens deliberately (root, measured, measured-build, stale, updating, kpi-clear); the four band-free frames and the 45x24/30x10 stacked frames are pinned byte-identical by digest in TestJoinedFrameIntegrity and TestRecapFoldBoundary | open |  | 2026-09-15T21:23:16.556Z |  |
 
 ````json
 [
@@ -509,6 +513,58 @@ last_updated: 2026-09-15T17:17:24.614Z
     "reason": "",
     "recorded_at": "2026-09-15T13:13:37.177Z",
     "resolved_at": "2026-09-15T17:17:24.614Z",
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 37,
+    "kind": "deviation",
+    "phase": "05",
+    "file": "internal/render/box.go",
+    "line": null,
+    "description": "Rule 3: render.WrapLine was exported rather than duplicating the wrap arithmetic in the tui: the fold's per-column wrap and the existing body wrap must be one function, and the export is the smallest change that keeps them so",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-15T21:23:16.239Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 38,
+    "kind": "deviation",
+    "phase": "05",
+    "file": "internal/tui/recap.go",
+    "line": null,
+    "description": "Rule 2: the measured card's left-column lines were cut and its clause rejoined via measuredCardClause/measuredCardParts, beyond the plan's named files, because a card line wider than 46 cells would otherwise break the joined frame's one-wrapped-row guarantee",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-15T21:23:16.341Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 39,
+    "kind": "deviation",
+    "phase": "05",
+    "file": "internal/tui/recap_test.go",
+    "line": null,
+    "description": "Rule 1: TestRecapWrapFollow's 80-tier leg was removed rather than repaired — at 80 cells the root folds, so the single-column follow premise that leg asserted no longer describes the shipped shape; the joined frame's own follow/reach gates cover it in TestJoinedFrameIntegrity",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-15T21:23:16.448Z",
+    "resolved_at": null,
+    "milestone": "v2.0.5"
+  },
+  {
+    "id": 40,
+    "kind": "deviation",
+    "phase": "05",
+    "file": "internal/tui/testdata/golden-recap-kpi-clear-80x24.golden",
+    "line": null,
+    "description": "05-12 regenerated six 80x24 root-level goldens deliberately (root, measured, measured-build, stale, updating, kpi-clear); the four band-free frames and the 45x24/30x10 stacked frames are pinned byte-identical by digest in TestJoinedFrameIntegrity and TestRecapFoldBoundary",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-15T21:23:16.556Z",
+    "resolved_at": null,
     "milestone": "v2.0.5"
   }
 ]
