@@ -243,3 +243,9 @@ None - no external service configuration required.
 
 *Phase: 05-measured-kpis-hardening*
 *Completed: 2026-09-15*
+
+## Self-Check: PASSED
+
+- All three deliverables exist on disk: the two measured goldens and this summary.
+- All six commits are reachable: 2286e89, 0b2fe20, 554625e, 2ef9842, 4085925, 1a6ad79.
+- `go build ./...`, `go vet ./...`, `go test ./... -count=1` and `go test ./internal/tui/ -count=1 -race` are green.

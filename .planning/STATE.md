@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-04-PLAN.md
-last_updated: "2026-09-15T12:44:06.959Z"
+stopped_at: Completed 05-05-PLAN.md
+last_updated: "2026-09-15T13:13:30.668Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 9fc607b1f273cfcbf85ddcab16dc6775f1522698
+state_head: 1a6ad79421587e226ff3f45d92c1a9c003955752
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 29
-  completed_plans: 26
+  completed_plans: 27
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 5 of 7
+Plan: 6 of 7
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -87,6 +87,7 @@ Progress: [████████░░] 80%
 | Phase 05 P02 | ~15min | 3 tasks | 8 files |
 | Phase 05 P03 | ~1h12min | 3 tasks | 10 files |
 | Phase 05-measured-kpis-hardening P04 | 12min | 3 tasks | 7 files |
+| Phase 05 P05 | 28min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -215,6 +216,10 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: A non-zero exit and a timeout are results, not errors: Result carries ExitCode/TimedOut and the error is nil; only a cancelled context returns a zero Result with an error, because a figure from a stream cut short cannot say how much of its evidence is missing (T-05-18).
 - [Phase 05]: The exclusion chain is two stages, not one: the free path stage decides before any blob is read and the content stage only ever sees survivors — the performance contract stated as a type.
 - [Phase 05]: A file the counter could not read in full contributes nothing to any total; a truncated count is not a smaller count, it is a wrong one.
+- [Phase 05]: The code figure is cached against the commit: LOCResult.Commit is the cache key and the check is a string comparison, correct because 05-04 made the result a pure function of the commit
+- [Phase 05]: One measuredCurrent epoch guard serves both measured figures; the epoch rule belongs to the model, not to each figure
+- [Phase 05]: The provenance marker is the word 'counted', not a colour: the monochrome golden path must distinguish measured from derived figures
+- [Phase 05]: Measured ages are stored strings composed in refreshMeasuredAges and read by the renderer, so View stays a pure function and two renders of an unchanged model are byte-identical
 
 ### Pending Todos
 
@@ -244,6 +249,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T12:44:06.919Z
-Stopped at: Completed 05-04-PLAN.md
+Last session: 2026-09-15T13:13:30.631Z
+Stopped at: Completed 05-05-PLAN.md
 Resume file: None
