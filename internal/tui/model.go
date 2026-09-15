@@ -271,6 +271,15 @@ type model struct {
 	// needs mu.
 	measuredCtx    context.Context
 	measuredCancel context.CancelFunc
+	// gitDerive and locDerive are the measured side's two traversals, held as
+	// fields rather than reached for by name so a test can substitute a counting
+	// stub and prove the work is dispatched rather than performed: a count read
+	// immediately after Update returns is zero, and rises only when the returned
+	// command is executed (T-05-27). Their production values are deriveGitState
+	// and deriveLoc, and they are written only by the constructor, so the
+	// goroutines that read them need no lock.
+	gitDerive gitDeriveFunc
+	locDerive locDeriveFunc
 	// loading is true while one extraction is in flight (D-07: at most one).
 	// It is what the trailing status row reports and what makes a second
 	// request a no-op.
@@ -411,6 +420,8 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, optio
 		profile:        options.Profile,
 		measuredCtx:    measuredCtx,
 		measuredCancel: measuredCancel,
+		gitDerive:      deriveGitState,
+		locDerive:      deriveLoc,
 		win:            log.Window{Commits: []log.Commit{}},
 		// The pane is never blank at launch: the first frame carries the
 		// loading row until the follower's initial emission lands, and Init
@@ -745,6 +756,35 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The band is part of the frame, so the body is rebuilt here rather than
 		// waiting for the next event to carry it (the planning publication's own
 		// rule).
+		m.syncBody()
+		return m, nil
+
+	case measuredLocMsg:
+		// The epoch guard is every measured message's first line, and it is the
+		// same guard the git state asks — one rule, one method (A-05-01).
+		if !m.measuredCurrent(msg.gen) {
+			return m, nil
+		}
+		if msg.err != nil {
+			// D-17's keep-last-good discipline, for the second figure too: a walk
+			// that could not run is no reason to blank a count the reader is
+			// looking at, and the figure already on screen still carries the age
+			// of the walk that produced it.
+			m.measured.locErr = msg.err
+			return m, nil
+		}
+		// The result's own commit against the HEAD the model is showing. It is
+		// the epoch guard's second half and it catches what the epoch cannot: a
+		// walk dispatched correctly, finished correctly, and describing a tree
+		// the user has since left. Adopting it would date a figure to a commit
+		// the recap is not about — and a checkout is exactly when a reader is
+		// most likely to be looking (D-14).
+		if m.measured.haveHead && msg.commit != m.measured.head {
+			return m, nil
+		}
+		m.measured.loc = msg.result
+		m.measured.haveLoc = true
+		m.measured.locErr = nil
 		m.syncBody()
 		return m, nil
 
@@ -1093,11 +1133,18 @@ func (m *model) cycleView() tea.Cmd {
 		return nil
 	}
 	m.setView(viewRecap)
+	// The lines-of-code walk is armed by the first entry and never disarmed: a
+	// reader who has once asked to see the figure has asked for it, and a later
+	// commit change owes them an updated one. Arming here rather than inside the
+	// refresh helper is what keeps the walk off the log view's path entirely —
+	// the helper serves three sites, and only this one knows the user has asked
+	// (the eager-versus-lazy resolution recorded at startMeasuredRefresh).
+	m.measured.locArmed = true
 	// D-10's first trigger: entering the recap derives the measured side beside
 	// the parse it starts. The two are independent commands with independent
 	// failure stories — a git status that fails must not delay or fail the
 	// parse — so they are batched, not sequenced.
-	return tea.Batch(m.enterRecap(), m.startMeasuredGitRefresh())
+	return tea.Batch(m.enterRecap(), m.startMeasuredRefresh())
 }
 
 // cursorRow is the gutter's cursor-row accessor: the row the selection marker
