@@ -478,30 +478,34 @@ func openFDs() int {
 | A1 | `git ls-tree --format=…` requires git ≥2.36 | Standard Stack (Alternatives) | Low — the recommendation is the default (untabbed) form anyway, so the plan does not depend on it. If the plan does adopt `--format`, an older git fails loudly and the fallback is a one-line change |
 | A2 | `time.ParseDuration` accepts both `120s` and `2m` | Standard Stack (Core) | Low — this is documented Go stdlib behaviour; if a format like `120` (bare seconds) is wanted instead, that is a small config-parse decision |
 | A3 | gocloc's `Exts` basename lookup (`Exts["makefile"]`) is how `getAllFiles` reaches `Makefile` | Architecture Patterns (code example) | Low — the fallback is simply "Makefile is a skipped language", which the skipped-count makes visible |
-| A4 | The example `boundedHead` design (retain first N lines per stream) satisfies D-07's "bounded head of the output" | Code Examples | Medium — D-07 says "the first N error lines"; retaining the first N *output* lines and filtering is a different thing from retaining the first N *error* lines. The planner must pick N and decide whether the bound applies to bytes, raw lines, or classified lines. Flagged in Open Questions |
+| A4 | The example `boundedHead` design (retain first N lines per stream) satisfies D-07's "bounded head of the output" | Code Examples | Medium — D-07 says "the first N error lines"; retaining the first N *output* lines and filtering is a different thing from retaining the first N *error* lines. The planner must pick N and decide whether the bound applies to bytes, raw lines, or classified lines. **Resolved (was flagged in Open Questions):** the example design is rejected as written; N is `RetainedErrorLines` (200) *classified* lines, the classification runs over the stream, and 05-03 Task 2 defines the constant once |
 | A5 | The measured model belongs in a sibling package rather than on `gsd.Model` | Summary, Architecture | Medium — a design call, not a verified fact. The D-13 argument is strong but the choice is the planner's |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Where does the "trusted, user-owned code execution" copy actually live?**
+1. **(RESOLVED) Where does the "trusted, user-owned code execution" copy actually live?**
    - What we know: D-05 requires it documented; the repository has **no README and no `docs/` directory** (verified: only `.claude/`, `.planning/`, `cmd/`, `internal/`, `test/`, `go.mod`, `go.sum`, `.gitignore`).
    - What's unclear: the only in-product copy surfaces are the `?` overlay (whose recap footnote is currently empty — `internal/tui/view.go:386-391`) and the build-output page's own header. Neither is a natural home for a security statement.
    - Recommendation: use the `?` overlay's recap footnote (currently unused and the one place a reader of the recap's keys looks) plus a README the phase creates. Confirm with the user before choosing; do not let it become an undocumented invariant.
+   - **Resolution:** the recommendation is adopted — 05-06 Task 3 implements the statement in `helpFootnote` (present in the recap view only when a configuration is loaded) and creates the README section that carries it; the user was not consulted separately because this is the one surface a reader of the recap's keys already opens, and 05-VALIDATION.md routes its wording to the phase UAT.
 
-2. **What is N (the retained output bound) and what exactly is bounded?**
+2. **(RESOLVED) What is N (the retained output bound) and what exactly is bounded?**
    - What we know: D-07 says "a bounded head of the output (the first N error lines, N fixed by planning)" and Claude's discretion covers N.
    - What's unclear: if the head is the first N *raw* lines, a build whose first errors appear after 2000 lines of warnings retains nothing. If it is the first N *classified* lines, the classifier must run on the full stream while the buffer stays bounded.
    - Recommendation: bound the retained *classified* lines at N (e.g. 200) and also keep a small tail window, or document explicitly that the bound is a head of the raw stream. Whichever is chosen, the page must state the truncation, because a bounded list that does not say it was truncated reads as complete.
+   - **Resolution:** the first form of the recommendation, without the tail window — D-07's words are the first N *error* lines, so the retained head is the first `RetainedErrorLines` (200) lines the classification rule accepts. The no-tail-window variant is safe only because classification runs over the stream as it arrives: the classifier sees every line of the run while the retained head stays bounded, so a diagnostic that follows long output is still counted, and only a *retained* list can be truncated. 05-03 Task 2 defines the constant and the streaming classifier; 05-03 Task 3 streams the sanitized output through it; the page states how many accepted lines were dropped, taken from the result rather than recomputed.
 
-3. **Does the linked-worktree root gap get fixed in this phase?**
+3. **(RESOLVED) Does the linked-worktree root gap get fixed in this phase?**
    - What we know: `cmd/efx-next/main.go:113` derives `root := filepath.Dir(gitDir)`, which is `<main>/.git/worktrees` inside a linked worktree (measured). `git.WorktreeRoot` (`rev-parse --show-toplevel`) is needed for KPI-04's `git status` regardless.
    - What's unclear: whether fixing the *existing* recap root derivation is in scope for a phase whose requirements are KPI-02/04/05/06 and ROBUST-02, or whether it belongs in a `/gsd-quick`.
    - Recommendation: add `git.WorktreeRoot` as part of the KPI-04 traversal (unavoidable), and route the measured side through it. Surface the pre-existing recap-root issue to the user as a finding rather than silently folding it into this phase's scope.
+   - **Resolution:** `git.WorktreeRoot` lands in 05-01 Task 1 as part of the KPI-04 traversal, and 05-01 Task 3 routes *both* existing `main.go` derivations through it with a fallback to the previous derivation — the planning side reads the same root, so the measured side would describe one tree while the recap described another if it were left alone. The scope call is recorded rather than silent: the fix is in this phase because KPI-04's counts are wrong inside a linked worktree without it.
 
-4. **Should the LOC computation run eagerly on recap entry or lazily on first render?**
+4. **(RESOLVED) Should the LOC computation run eagerly on recap entry or lazily on first render?**
    - What we know: Claude's discretion covers this. It is off the UI thread either way. D-10 refreshes on entry, so entering the recap is already a moment the measured values are refreshed.
    - What's unclear: whether an entry-triggered full HEAD walk is acceptable on a very large repository (the traversal is one `ls-tree` plus one `cat-file --batch` — two forks regardless of file count, but the *analysis* is O(total bytes)).
    - Recommendation: eagerly on recap entry, gated by the HEAD-sha cache (D-14), with the model publishing a "computing…" state through the existing `updating…` slot rather than blocking or rendering a zero. A cached hit costs nothing.
+   - **Resolution:** eager on recap entry and on a commit change, never at startup — 05-05 Task 1 generalizes 05-01's refresh helper so the LOC command is dispatched from the same two sites the git state already uses, gated by the commit-keyed cache, with the in-flight state rendered through the existing `updating…` slot. The reason is recorded in that helper's doc comment, and the dispatch policy is a flagged (`costly`) reversibility call in 05-05.
 
 ## Environment Availability
 
