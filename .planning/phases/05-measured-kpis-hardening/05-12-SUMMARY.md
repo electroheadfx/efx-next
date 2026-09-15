@@ -19,7 +19,7 @@ actuals:
   tokens: 27612
   tasks: 3
   commits: 3
-  plan_head_before: 9ee3d73eb1b0af666a19d6bd4c1efca5d7a6cfef
+plan_head_before: 9ee3d73eb1b0af666a19d6bd4c1efca5d7a6cfef
 
 tech-stack:
   added: []
