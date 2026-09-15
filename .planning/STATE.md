@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-08-PLAN.md
-last_updated: "2026-09-15T15:50:32.612Z"
+stopped_at: Completed 05-09-PLAN.md
+last_updated: "2026-09-15T16:01:23.624Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 9351d96c496a3e867fc6388e292c6d965785ebee
+state_head: f11af7cd9d02c0bdfcba8271e73dc9411e4d3f45
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 32
-  completed_plans: 30
+  completed_plans: 31
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 2 of 10
+Plan: 3 of 10
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -91,6 +91,7 @@ Progress: [████████░░] 80%
 | Phase 05 P06 | 34min | 3 tasks | 13 files |
 | Phase 05 P07 | 39min | 3 tasks | 7 files |
 | Phase 05 P08 | 16min | 3 tasks | 7 files |
+| Phase 05 P09 | 8min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -242,6 +243,13 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: The failure clause is additive and never replaces the age or the stale mark: the age is a fact about when the figure was measured, and a failed refresh changes nothing about that instant
 - [Phase 05]: Both figures state the failure in one literal and one dim register, composed by measuredFailureClause: a failure is the section's fact and not either traversal's, and two spellings would be two grammars for one state
 - [Phase 05]: The recap harness's fixture models drop the failure their own entry refresh leaves (their root is not a repository), because that artifact would put `git: refresh failed` into every golden; the failure rendering is asserted by tests that plant the error on the model instead
+- [Phase 05]: The file reading is the fourth stage of Path's order, after the configured directory reading (05-09): additive by construction, so the change can only ever exclude more and no existing number's explanation is rewritten
+- [Phase 05]: One split of an entry feeds both readings (splitComponents, 05-09): './main.go' reduces to 'main.go' under the root in the file reading exactly as it already did in the directory reading, so one spelling cannot be two rules
+- [Phase 05]: The file reading anchors its leading components at the file's own directory where pattern.matches searches anywhere (05-09): both comments state the contrast, because collapsing the two over-excludes invisibly (T-05-45)
+- [Phase 05]: The configured file rule compares the basename as exact bytes, case-sensitive and never folded, deliberately shared with the built-in suffix and file rules (05-09): two rules spelled alike behaving differently is a trap
+- [Phase 05]: Degenerate entries keep no file reading, each guard named for what it prevents (05-09): a trailing slash is the directory it already is, and a bare '*' would match every basename and silently measure nothing (T-05-47) — '*' still excludes nothing, as it does today
+- [Phase 05]: The configured-file tests use a tail no built-in carries (.gen.go, never .pb.go), 05-09: the built-in suffix carries .pb.go and runs first, so a test written with it would pass whether or not the configured entry worked — the masking that let CR-01 survive 05-04
+- [Phase 05]: The README's example block is untouched and TestLocREADMEExample loads it from a real .efx-next.yaml (05-09): the documented example is truthful end to end, and the test's comment says it does not by itself prove the configured entry did the work
 
 ### Pending Todos
 
@@ -271,6 +279,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T15:50:32.574Z
-Stopped at: Completed 05-08-PLAN.md
+Last session: 2026-09-15T16:01:23.587Z
+Stopped at: Completed 05-09-PLAN.md
 Resume file: None

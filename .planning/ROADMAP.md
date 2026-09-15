@@ -210,7 +210,7 @@ Plans:
   4. Every KPI is visibly sourced as derived or measured, and measured values display staleness.
   5. Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing.
 
-**Plans**: 8/10 plans executed, plus 3 gap-closure plans (05-08 … 05-10) from `05-VERIFICATION.md`
+**Plans**: 9/10 plans executed, plus 3 gap-closure plans (05-08 … 05-10) from `05-VERIFICATION.md`
 Plans:
 **Wave 1**
 
@@ -243,7 +243,7 @@ Plans:
 **Gap closure** *(from `05-VERIFICATION.md`; waves 1–2)*
 
 - [x] 05-08-PLAN.md — State the retained failures: the refused configuration and the two failed refreshes
-- [ ] 05-09-PLAN.md — The `exclude:` contract: file-shaped entries are honored, and the README's example is tested
+- [x] 05-09-PLAN.md — The `exclude:` contract: file-shaped entries are honored, and the README's example is tested
 - [ ] 05-10-PLAN.md — The three warnings: the caller's deadline, the plan level's index, and the shortened lines
 
 **UI hint**: yes
@@ -259,4 +259,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
 | 4. Recap Dashboard & Derived KPIs | 6/6 | Complete    | 2026-09-15 |
-| 5. Measured KPIs & Hardening | 8/10 | In Progress|  |
+| 5. Measured KPIs & Hardening | 9/10 | In Progress|  |
