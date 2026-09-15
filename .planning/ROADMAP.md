@@ -210,7 +210,7 @@ Plans:
   4. Every KPI is visibly sourced as derived or measured, and measured values display staleness.
   5. Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing.
 
-**Plans**: 2/7 plans executed
+**Plans**: 3/7 plans executed
 Plans:
 **Wave 1**
 
@@ -222,7 +222,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 05-03-PLAN.md — The user's command: the `.efx-next.yaml` loader, the timeout/group-kill runner and the error classifier
+- [x] 05-03-PLAN.md — The user's command: the `.efx-next.yaml` loader, the timeout/group-kill runner and the error classifier
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -253,4 +253,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
 | 4. Recap Dashboard & Derived KPIs | 6/6 | Complete    | 2026-09-15 |
-| 5. Measured KPIs & Hardening | 2/7 | In Progress|  |
+| 5. Measured KPIs & Hardening | 3/7 | In Progress|  |

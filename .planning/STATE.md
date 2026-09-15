@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-02-PLAN.md
-last_updated: "2026-09-15T11:15:59.038Z"
+stopped_at: Completed 05-03-PLAN.md
+last_updated: "2026-09-15T12:30:23.448Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: d46d5bfadd78f9da20c684891351b3678e1bc817
+state_head: 2210d67ef8679649a9ecb19a032778511c096567
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 29
-  completed_plans: 24
+  completed_plans: 25
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 3 of 7
+Plan: 4 of 7
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -85,6 +85,7 @@ Progress: [████████░░] 80%
 | Phase 04 P05 | 18min | 3 tasks | 8 files |
 | Phase 05 P01 | ~21min | 3 tasks | 16 files |
 | Phase 05 P02 | ~15min | 3 tasks | 8 files |
+| Phase 05 P03 | ~1h12min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -207,6 +208,10 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: 05-02: cat-file --batch replies are framed by the size their header declares (io.ReadFull for the body, exactly one delimiter after it) and a miss consumes nothing at all — the asymmetry a line-oriented reader gets wrong; a framing error retires the batch permanently, a missing object does not
 - [Phase 05]: 05-02: Read refuses an object name carrying a newline before writing it, since the request protocol is line-delimited and an embedded newline would send a second request the caller never made
 - [Phase 05]: 05-02: KPI-02 is deliberately not marked complete — it is claimed by 05-02, 05-04 and 05-05, and its text is about the dashboard showing a lines-of-code figure, which does not exist until those land
+- [Phase 05]: The Classifier is per-run, not per-runner: Runner stores the pattern text, validates it once in NewRunner (ASVS V5, before any command exists), and builds a fresh Classifier inside Run so a reused runner cannot report the previous run's errors (TestRunnerCountsEachRunSeparately).
+- [Phase 05]: io.Pipe is the single writer for both stdout and stderr, so the run's output arrives in process order and the reader holds one pipe; the Wait goroutine closes the write end, which is what ends the reader loop.
+- [Phase 05]: bufio.Reader.ReadLine over bufio.Scanner: Scanner's ErrTooLong would end the read on a pathological line, so an over-long line is cut to MaxLineBytes and recorded in TruncatedLines instead of being dropped.
+- [Phase 05]: A non-zero exit and a timeout are results, not errors: Result carries ExitCode/TimedOut and the error is nil; only a cancelled context returns a zero Result with an error, because a figure from a stream cut short cannot say how much of its evidence is missing (T-05-18).
 
 ### Pending Todos
 
@@ -216,7 +221,7 @@ None yet.
 
 - [Phase 1, two of three closed by 02-02] Parse-side data-quality: `graphAlphabet` no longer omits `-`/`.` (widened to git's drawing set `*|\/_ -.`) and the surplus-`fieldSep` rejoin is anchored from the end — both fixed in Phase 2 with tests. Still accepted, not fixed: dates bypass sanitization (measured 0 ESC bytes).
 - [Phase 4 UAT follow-up] The recap's fold default is expanded-by-default as planned; Laurent prefers waves collapsed by default. Routed as a `## Deferred Follow-Ups` entry in 04-UAT.md — flip via `/gsd-quick` (not a phase-04 gap).
-- Phase 5: on-demand build/test command config location unresolved — `.planning/config.json` is off-limits (read-only invariant); use a separate read-only project file.
+- [Phase 5 config location, closed by 05-03] Resolved: the on-demand build/test command lives in `.efx-next.yaml` at the worktree root (D-01), never in `.planning/config.json` — the loader is in `internal/measured` and refuses a symlinked, escaping or malformed file. The remaining work is the key-press path and the output page (05-06).
 - Toolchain: Go 1.27.1 installed; the four `charm.land/*/v2` modules are pinned (bubbletea v2.0.9, bubbles v2.2.1, lipgloss v2.0.5, x/ansi v0.11.7) and resolve from the local cache — the offline `GOPROXY=off` build was verified in Phase 2.
 
 ### Quick Tasks Completed
@@ -236,6 +241,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T11:15:59.002Z
-Stopped at: Completed 05-02-PLAN.md
+Last session: 2026-09-15T12:30:23.412Z
+Stopped at: Completed 05-03-PLAN.md
 Resume file: None
