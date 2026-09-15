@@ -1,0 +1,4 @@
+# The build-only shape: one command declared, the other absent, no timeout and
+# no exclusions. Loading this fixture must yield a declared build command, no
+# test command at all, and the documented default timeout.
+build: [go, build, ./...]

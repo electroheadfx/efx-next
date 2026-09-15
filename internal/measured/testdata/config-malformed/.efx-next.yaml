@@ -1,0 +1,5 @@
+# The malformed shape: the timeout value is not a duration. The loader must
+# refuse it with an error naming the `timeout` key rather than substituting the
+# default and running the command anyway.
+build: [go, build, ./...]
+timeout: 2 minutes

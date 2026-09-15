@@ -1,0 +1,10 @@
+# The both-commands shape, with a declared timeout.
+#
+# The `-ldflags` value is deliberately a single argument containing a space:
+# this file is the fixture that proves the loader preserves arguments verbatim,
+# and an argv slice is the only reason a value like "-s -w" reaches a toolchain
+# intact. If any layer ever joined and re-split these arguments, this entry is
+# what fails.
+build: [go, build, -trimpath, -ldflags, "-s -w", ./...]
+test: [go, test, -count=1, ./...]
+timeout: 90s
