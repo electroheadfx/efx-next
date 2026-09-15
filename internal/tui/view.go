@@ -57,6 +57,20 @@ const (
 	coverageLong    = "! watcher coverage reduced - r to rebuild"
 	coverageShort   = "! coverage reduced - r"
 	helpGrammarLine = "search  /   text = subject | author:<text> | path:<text> | Enter runs, Esc clears"
+	// helpConfigLine is D-05's disclosure: the one line in the overlay that is
+	// not a key, and the only place inside the product that says what the run
+	// bindings above it will actually do. It is one sentence and it is short
+	// because the overlay's own body does not wrap — it pans — so a sentence
+	// longer than the narrowest pane would be met mid-word and read as a
+	// fragment. Forty-five cells is exactly that pane's width: the worst case
+	// shows it whole.
+	//
+	// It says the two facts a reader has to have before pressing the key: the
+	// command is executed as it was written, with no shell to reinterpret it,
+	// and the authority being spent is the reader's own. The rest of the story
+	// — which file, which keys, what timeout — is the README's, because a
+	// disclosure that grows into a manual stops being read.
+	helpConfigLine = "commands run as written, with your privileges"
 )
 
 // The UI-SPEC's overlay layout rule: two columns at W >= 60, one below. The
@@ -380,12 +394,27 @@ func (m *model) helpBody() string {
 		m.helpFootnote()
 }
 
-// helpFootnote is the overlay's closing line: the search grammar for the log,
-// whose filter it documents, and nothing for the recap, which has no filter and
-// so documents none — the overlay lists the keys the active view honours.
+// helpFootnote is the overlay's closing line: each view's one sentence about
+// something other than a key.
+//
+// The log gets its search grammar, because the log is where the filter exists
+// and the overlay is where a reader learns keys they have not used. The recap
+// gets the code-execution disclosure, and only for a project whose
+// configuration declares a command: this is the view where those commands are
+// run, so this is the overlay under which they can be pressed, and a project
+// with nothing declared has nothing to disclose — the same rule the bindings
+// themselves obey, so the sentence and the keys it explains cannot disagree
+// about whether the feature exists (T-05-33).
+//
+// The recap returns nothing at all when it has nothing to say, and that is
+// deliberate rather than incidental: the footnote is the overlay's last line,
+// and a blank one would spend a row of a narrow pane on nothing.
 func (m *model) helpFootnote() string {
 	if m.view == viewRecap {
-		return ""
+		if !m.measuredDeclaresCommands() {
+			return ""
+		}
+		return "\n" + helpConfigLine
 	}
 	return "\n" + helpGrammarLine
 }

@@ -1609,18 +1609,28 @@ func (m *model) measuredGitRow(now time.Time) string {
 // spent on the clause rather than on the line, because the command's name and
 // the rule's name beside an alarming count are not themselves alarming.
 //
-// A line is written for a command that has never been run only while a run is in
-// flight: the word for that is the footer's own, and it stands in the age's
-// place because the age is what the reader is waiting to see replaced.
+// A line is written for a command that has never produced a result in two cases:
+// while a run is in flight, where the word is the footer's own and stands in the
+// age's place because the age is what the reader is waiting to see replaced, and
+// after a dispatch that failed outright, where the line states that the command
+// could not be started. The second case is the reason the failure is a line and
+// not an empty row: a reader who pressed a key and watched the section say
+// nothing has been told that the key did nothing, and a binding that appears to
+// run nothing is exactly the disagreement T-05-31 rates high. A command that
+// simply has not been asked for yet — no run, no failure — still renders
+// nothing, because a zero standing where a count should be reads as a clean run.
 func (m *model) measuredRunRow(kind measuredRunKind, now time.Time) string {
 	r := m.measuredRun(kind)
 	inFlight := m.measured.running && m.measured.runKind == kind
-	if !r.held && !inFlight {
-		return ""
-	}
 	prefix := render.RecapIndent + kind.label() + ": "
 	if !r.held {
-		return prefix + m.updatingMark()
+		if inFlight {
+			return prefix + m.updatingMark()
+		}
+		if r.err != nil {
+			return prefix + runCouldNotRun
+		}
+		return ""
 	}
 	line := fmt.Sprintf("%s%s · %s", prefix,
 		m.measuredRunCount(r.res), r.res.Classification.Method)

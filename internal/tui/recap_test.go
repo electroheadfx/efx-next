@@ -450,7 +450,19 @@ func recapFixtureRoot(t *testing.T) string {
 // than a copy assembled beside it.
 func recapFixtureModel(t *testing.T) (*model, gsd.Model) {
 	t.Helper()
-	parsed, err := gsd.Parse(recapFixtureRoot(t))
+	_, parsed := parseRecapFixture(t)
+	return renderRecapModel(t, parsed), parsed
+}
+
+// parseRecapFixture is the fixture's one read: the copy is made and parsed, and
+// the test fails if the parse errored or raised a single problem. The root comes
+// back with the parse so a caller that has to put something beside the tree —
+// the configuration the run keys are derived from — puts it in the copy that was
+// read, and the two cannot end up describing different projects.
+func parseRecapFixture(t *testing.T) (string, gsd.Model) {
+	t.Helper()
+	root := recapFixtureRoot(t)
+	parsed, err := gsd.Parse(root)
 	if err != nil {
 		t.Fatalf("parse the recap fixture: %v", err)
 	}
@@ -458,7 +470,7 @@ func recapFixtureModel(t *testing.T) (*model, gsd.Model) {
 		t.Fatalf("the recap fixture raised %d parse problems; the fixture is wrong and the fixture is what changes: %+v",
 			len(parsed.Problems), parsed.Problems)
 	}
-	return renderRecapModel(t, parsed), parsed
+	return root, parsed
 }
 
 // renderRecapModel is the harness's model over an already-parsed tree: the same
@@ -509,6 +521,28 @@ func measuredFixtureModel(t *testing.T, profile render.Profile) *model {
 	t.Helper()
 	_, parsed := recapFixtureModel(t)
 	return withMeasuredLoc(withMeasuredGit(renderRecapModelProfile(t, parsed, profile)))
+}
+
+// configuredFixtureModel is the fixture tree carrying a configuration: the
+// model whose recap is a parsed report and whose key map was derived from a
+// file. It is what the three-surface assertions need, because an absence can
+// only be asserted on a surface that could have carried the entry — the ladder
+// and the overlay are functions of the key map and the measured section is a
+// page of a parsed recap.
+//
+// The configuration is written into the copy the parse read, so the commands the
+// model would run and the project it reports on are one directory; the model
+// itself is built by the production constructor, so the map under test is the
+// map the interface would have.
+func configuredFixtureModel(t *testing.T, body string) *model {
+	t.Helper()
+	root, parsed := parseRecapFixture(t)
+	m := configuredModelOver(t, root, body)
+	m.width, m.height = 80, 24
+	installStubSource(m)
+	m.recapParse = func() (gsd.Model, error) { return parsed, nil }
+	enterRecapView(t, m)
+	return m
 }
 
 // renderRecapFrame is the single seam a recap golden's bytes come through: the
@@ -699,6 +733,65 @@ func TestGoldenRecapMeasured(t *testing.T) {
 			assertKPIFrameFits(t, m)
 		})
 	}
+}
+
+// TestGoldenRecapMeasuredBuild freezes the two frames a configured command adds
+// to the picture: the root with its result line in the Measured section, and the
+// page that line opens.
+//
+// The root half is frozen because the line has a position as well as a shape:
+// the section is the report's last position and the run row is the section's last
+// row, so a line that appeared below the band would be a result the reader could
+// not see and a golden taken of the frame is what records that it does not. The
+// figures are planted for plantedGitState's reason and the instants are the
+// shared fixed clock's, so the frozen ages are stable across runs and machines.
+//
+// The page half is driven rather than constructed — Enter is pressed through the
+// model's update function and the level is asserted before the frame is rendered
+// — because a golden of a page state written into the model by hand would prove
+// the page renders and not that the reader can open it. Every diagnostic the run
+// retained is in the frozen bytes, which is what makes the page a page rather
+// than a heading.
+func TestGoldenRecapMeasuredBuild(t *testing.T) {
+	m := configuredRunModel(t, runBuild, plantedRunResult())
+
+	got := renderRecapFrame(t, m, 80, 24)
+	goldenBytes(t, "golden-recap-measured-build-80x24", got, render.Profile{})
+
+	line := m.measured.runRow(runBuild)
+	for _, want := range []string{recapMeasuredHeading, line, "2 minutes ago"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the frozen frame lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.ContainsRune(got, '\x1b') {
+		t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
+	}
+	assertKPIFrameFits(t, m)
+
+	// The page, reached by the key a reader presses on the row the frame above
+	// just froze.
+	enterFixtureBuild(t, m, runBuild)
+	if !m.measuredRun(runBuild).held {
+		t.Fatal("the page was entered with no result behind it, so the frame below is not a run's")
+	}
+	page := renderRecapFrame(t, m, 80, 24)
+	goldenBytes(t, "golden-buildoutput-80x24", page, render.Profile{})
+	for _, want := range []string{
+		m.recapSectionHeader(runBuild.label()),
+		m.buildPageOutcome(plantedRunResult()),
+		plantedRunResult().Errors[0],
+		plantedRunResult().Errors[1],
+		buildPageOmission(plantedRunResult().DroppedErrors),
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the frozen page lacks %q:\n%s", want, page)
+		}
+	}
+	if strings.ContainsRune(page, '\x1b') {
+		t.Errorf("the frozen page carries an ESC byte under the monochrome profile:\n%s", page)
+	}
+	assertKPIFrameFits(t, m)
 }
 
 // TestGoldenRecapEmpty freezes RECAP-05's outside-a-project frame at 80x24: a
@@ -2004,6 +2097,45 @@ func TestMeasuredLineShape(t *testing.T) {
 		}
 		if prefix, _ := measuredRowClause(marked); !strings.Contains(prefix, "3 errors · generic") {
 			t.Errorf("the marked line %q no longer states its count and its rule", marked)
+		}
+	})
+
+	t.Run("a run stopped by its bound, or never started, says so instead of a count", func(t *testing.T) {
+		stopped := plantedRunResult()
+		stopped.TimedOut = true
+		stopped.ExitCode = -1
+		stopped.Errors = nil
+		stopped.DroppedErrors = 0
+		stopped.Classification = measured.Classification{Count: 0, Method: measured.MethodGeneric}
+		m := runFixtureModel(t, runBuild, stopped)
+
+		line := m.measured.buildRow
+		if !strings.Contains(line, runTimedOut) {
+			t.Fatalf("a run stopped by its bound renders %q, want the %q clause", line, runTimedOut)
+		}
+		if strings.Contains(line, "exit -1") {
+			t.Errorf("the line %q states a signalled process's status as one a reader can act on", line)
+		}
+
+		// The dispatch that never produced a result at all, driven through the
+		// run's own message path so the line is the one the acceptance composes.
+		// Without the clause the section would render nothing for a key press the
+		// reader made, which reads as a key that did nothing.
+		failed := measuredFixtureModel(t, render.Profile{})
+		failed.measured.head, failed.measured.haveHead = plantedRunHead, true
+		failed.Update(measuredRunMsg{
+			kind: runBuild, head: plantedRunHead,
+			err: errors.New("exec: \"absent\": executable file not found in $PATH"),
+		})
+
+		failedLine := failed.measured.buildRow
+		if !strings.Contains(failedLine, runCouldNotRun) {
+			t.Fatalf("a command that could not be started renders %q, want the %q clause", failedLine, runCouldNotRun)
+		}
+		// And it is a statement, not a page: nothing ran, so there is no output to
+		// open and the row carries no identity for the cursor to land on.
+		if row, ok := failed.measuredRunLine(runBuild); !ok || row.id != "" {
+			t.Fatalf("the failure row is %+v, want a row with no page behind it", row)
 		}
 	})
 

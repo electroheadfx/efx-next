@@ -3,7 +3,10 @@ package tui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -514,48 +517,217 @@ func TestMeasuredNeverBlocksUpdate(t *testing.T) {
 // a checkout marks it the moment the new HEAD arrives, with no flag for a
 // writer to remember — and the arriving commit itself re-runs nothing.
 //
-// The result is planted rather than run for the reason the figures are planted:
-// what this test owns is the rule, not the subprocess, and TestBuildKey already
-// runs a real command through the same acceptance path.
+// The three facts are asserted together at the one arrival that produces them,
+// because separately each would be satisfiable by a wrong rule: the held result
+// must read as no longer current, the line the section renders must carry the
+// marker, and the update must have returned no command that could start a second
+// run. A rule that recomputed the figure on the arrival would pass the first two
+// and fail the third — and it is the third that keeps the key press the single
+// authorization point (T-05-30).
+//
+// The key press and the acceptance are driven through Update, so the path under
+// test is the path the user's press takes. The build's exit code is what proves
+// the configured argv ran rather than a stub.
 func TestRunResultStaleOnHeadChange(t *testing.T) {
-	m := configuredModel(t, "build: [\"sh\", \"-c\", \"exit 0\"]\n")
-	m.measured.head, m.measured.haveHead = "aaaa111", true
-	m.setMeasuredRun(runBuild, measuredRunResult{
-		res:  measured.Result{ExitCode: 0},
-		held: true,
-		head: "aaaa111",
-	})
+	m := configuredModel(t, runConfig)
+	m.measured.head, m.measured.haveHead = plantedRunHead, true
+
+	cmd := pressKey(m, keyMsg('B'))
+	if cmd == nil {
+		t.Fatal("pressing the build key dispatched nothing")
+	}
+	m.Update(cmd())
 	if !m.measuredRunCurrent(runBuild) {
 		t.Fatal("a result stamped at the HEAD on screen is reported stale")
+	}
+	if line := m.measured.runRow(runBuild); strings.Contains(line, staleLabel) {
+		t.Fatalf("a current result's own line already carries the marker: %q", line)
+	}
+
+	// The unchanged-HEAD counterpart first, because a marker that every arrival
+	// sets is not a marker: an edit to a tracked file is a repository event the
+	// follower reports and moves no HEAD, and the figure stands.
+	gen := m.measured.runGen
+	_, cmd = m.Update(measuredArrival(plantedRunHead))
+	driveMeasured(m, cmd)
+	if !m.measuredRunCurrent(runBuild) {
+		t.Fatal("an arrival at the commit the run was stamped at invalidated the result")
+	}
+	if line := m.measured.runRow(runBuild); strings.Contains(line, staleLabel) {
+		t.Fatalf("a result still at the HEAD on screen renders the marker: %q", line)
+	}
+	if m.measured.running || m.measured.runGen != gen {
+		t.Fatal("an arrival at an unchanged HEAD dispatched a run")
 	}
 
 	// The arrival is a commit: the follower emits a window only when its
 	// fingerprint moved, and the window carries the HEAD it moved to.
-	gen := m.measured.runGen
-	m.Update(measuredArrival("bbbb222"))
+	_, cmd = m.Update(measuredArrival("bbbb222"))
+	driveMeasured(m, cmd)
 	if m.measured.head != "bbbb222" {
 		t.Fatalf("head = %q, want the arrival's commit", m.measured.head)
 	}
 	if m.measuredRunCurrent(runBuild) {
 		t.Fatal("a result from the previous commit is still presented as current")
 	}
+	line := m.measured.runRow(runBuild)
+	if !strings.Contains(line, staleLabel) {
+		t.Fatalf("the marked result's line does not render the marker: %q", line)
+	}
 	if m.measured.running || m.measured.runGen != gen {
-		t.Fatal("a commit arrival started a run")
+		t.Fatal("a commit arrival started a run: the figure is marked, never recomputed")
 	}
 	// The held result survives the marking: a stale figure is evidence with an
-	// age, not a figure to erase.
-	if held := m.measuredRun(runBuild); !held.held || held.res.ExitCode != 0 {
+	// age, not a figure to erase, and the marked line is still the run's own
+	// count and rule rather than a placeholder.
+	if held := m.measuredRun(runBuild); !held.held || held.res.ExitCode != 7 {
 		t.Fatalf("the marked result was erased: %+v", held)
+	}
+	if !strings.Contains(line, "0 errors · generic") {
+		t.Fatalf("the marked line lost the run's own figure: %q", line)
 	}
 
 	// A run dispatched at the new commit is current again — the rule compares
 	// the stamp, and it is the only thing the two facts are made of.
-	m.setMeasuredRun(runBuild, measuredRunResult{
-		res:  measured.Result{ExitCode: 0},
-		held: true,
-		head: "bbbb222",
-	})
+	cmd = pressKey(m, keyMsg('B'))
+	if cmd == nil {
+		t.Fatal("pressing the build key at the new commit dispatched nothing")
+	}
+	m.Update(cmd())
 	if !m.measuredRunCurrent(runBuild) {
 		t.Fatal("a result stamped at the new HEAD is reported stale")
+	}
+	if line := m.measured.runRow(runBuild); strings.Contains(line, staleLabel) {
+		t.Fatalf("the result of a run at the new commit renders the marker: %q", line)
+	}
+}
+
+// dispatchCall is the helpers' name as the sources spell it, read by the test
+// below to count call sites.
+const dispatchCall = "startMeasuredRun("
+
+// TestMeasuredRunSingleEntry is T-05-30 as two claims the suite keeps rather
+// than two the plan asserted once in a shell.
+//
+// The first is structural and it is read from the sources, because the claim is
+// about the absence of paths: a behavioural test can show that no path it
+// thought of starts a run, and only a source read can show that no other path
+// exists. The runner's type and constructor must be named in exactly one
+// non-test file — so every path that could start a run is visible in one place —
+// and the helper that dispatches one must be called only from the recap's single
+// run-key branch.
+//
+// The second is behavioural: through a whole model's life up to and including
+// every message that is not a run key, nothing has been dispatched. The run epoch
+// is the instrument because the dispatch is its only writer, so a zero epoch
+// after a resize, a commit arrival, a label tick, a parse landing and a refresh
+// is the statement that none of them reached the runner.
+func TestMeasuredRunSingleEntry(t *testing.T) {
+	names, err := filepath.Glob("*.go")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("listing the package's sources: %v (%d found)", err, len(names))
+	}
+
+	calls := map[string]int{}
+	runner := map[string]bool{}
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		// Comments are dropped because the files discuss both names in prose, and
+		// a count that kept them would measure the documentation.
+		var code strings.Builder
+		for _, line := range strings.Split(string(raw), "\n") {
+			if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "//") {
+				continue
+			}
+			code.WriteString(line)
+			code.WriteByte('\n')
+		}
+		src := code.String()
+		// The declaration names the helper too and only it is subtracted: Go
+		// admits one definition, so whatever remains is a call.
+		if n := strings.Count(src, dispatchCall) - strings.Count(src, "func (m *model) "+dispatchCall); n > 0 {
+			calls[name] = n
+		}
+		if strings.Contains(src, "measured.NewRunner") || strings.Contains(src, "measured.Runner") {
+			runner[name] = true
+		}
+	}
+
+	if len(runner) != 1 || !runner["measuredstate.go"] {
+		t.Fatalf("the runner is named in %v, want measuredstate.go alone: one file holding every path that could start a run",
+			runner)
+	}
+	// Two calls, one per command, both hanging from the single branch that a run
+	// key press produces — which the branch condition's one occurrence pins.
+	if calls["recap.go"] != 2 || len(calls) != 1 {
+		t.Fatalf("the dispatch helper is called from %v, want the two commands of recap.go's one key branch", calls)
+	}
+	raw, err := os.ReadFile("recap.go")
+	if err != nil {
+		t.Fatalf("read recap.go: %v", err)
+	}
+	if n := strings.Count(string(raw), "m.keys.Build, m.keys.Test"); n != 1 {
+		t.Fatalf("recap.go tests the run keys in %d places, want the one branch both calls hang from", n)
+	}
+
+	// The behavioural leg: a configured model taken through the messages a
+	// running program delivers, none of them a run key.
+	m := configuredFixtureModel(t, runConfig)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(measuredArrival(plantedRunHead))
+	m.Update(labelTickMsg(fixedNow))
+	driveMeasured(m, m.startMeasuredRefresh())
+	for _, press := range []tea.KeyPressMsg{keyMsg('j'), keyMsg('k'), keyMsg('?'), {Code: tea.KeyEsc}, keyMsg('r')} {
+		driveMeasured(m, pressKey(m, press))
+	}
+	if m.measured.runGen != 0 || m.measured.running {
+		t.Fatalf("a message that was not a run key reached the runner: epoch %d, in flight %v",
+			m.measured.runGen, m.measured.running)
+	}
+	if cmd := pressKey(m, keyMsg('B')); cmd == nil {
+		t.Fatal("the run key dispatched nothing, so the epoch above proves nothing")
+	}
+}
+
+// TestMeasuredRunCancelledOnClose is T-05-34: a run still in flight when the
+// program closes is cancelled rather than left to finish into a program that has
+// gone.
+//
+// The command sleeps far longer than the test will wait, so a passing assertion
+// can only mean the cancellation reached it: a run that had merely finished
+// would be a command that never blocked. The result is read from the command's
+// own message, which is what the model would have received, rather than from the
+// process table.
+func TestMeasuredRunCancelledOnClose(t *testing.T) {
+	m := configuredModel(t, "build: [\"sh\", \"-c\", \"sleep 60\"]\n")
+	m.measured.head, m.measured.haveHead = plantedRunHead, true
+
+	cmd := pressKey(m, keyMsg('B'))
+	if cmd == nil {
+		t.Fatal("pressing the build key dispatched nothing")
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	// The close is the event under test. It reaches the run through the model's
+	// lifetime context, which is the only reason the runner was given one.
+	m.Close()
+
+	select {
+	case msg := <-done:
+		run, ok := msg.(measuredRunMsg)
+		if !ok {
+			t.Fatalf("the cancelled run posted %T, want the run's message", msg)
+		}
+		if run.err == nil {
+			t.Fatalf("the cancelled run reported no error, so nothing told the reader it was stopped: %+v", run.res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing the model left a command sleeping for a minute still running")
 	}
 }

@@ -1,16 +1,19 @@
 package tui
 
-// This file is D-03 as two assertions a reader can falsify from the outside:
-// the run keys do exactly what the project's configuration says and nothing
-// else, and a project that declared nothing has no run keys to find on any
-// surface. Both are driven through the production constructor, so the file is
-// read by the loader at the one place it is read and the map under test is the
-// map the interface would have.
+// This file is D-03 and D-05 as assertions a reader can falsify from the
+// outside: the run keys do exactly what the project's configuration says and
+// nothing else, a project that declared nothing has no run keys to find on any
+// of the three surfaces, and the overlay that explains the keys also says what
+// pressing one will execute and with whose authority. Everything is driven
+// through the production constructor, so the file is read by the loader at the
+// one place it is read and the map under test is the map the interface would
+// have.
 
 import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,29 +27,61 @@ import (
 	"github.com/lmarques/efx-next/internal/watch"
 )
 
-// configuredModel builds the in-process model over a temporary project root
-// carrying body as its configuration. An empty body writes no file at all,
-// which is D-03's absent case and must be indistinguishable from a project
-// that never heard of the file.
-//
-// The view is set to the recap directly rather than through Tab: the run keys
-// live on the recap's table, and Tab would start a planning source the test has
-// no tree for. The field is the same one Tab's handler writes.
-func configuredModel(t *testing.T, body string) *model {
+// runConfig is the configuration the run-key tests declare: two commands whose
+// exit codes differ, so a test that runs them for real can tell which argv ran,
+// and whose descriptions differ, so a test that does not run them can tell which
+// key advertises which.
+const runConfig = "build: [\"sh\", \"-c\", \"exit 7\"]\ntest: [\"sh\", \"-c\", \"exit 0\"]\n"
+
+// configuredModelOver builds the in-process model over root, carrying body as
+// the project's configuration. An empty body writes no file at all, which is
+// D-03's absent case and must be indistinguishable from a project that never
+// heard of the file. The view is left where the constructor put it, so a caller
+// can either set it directly or enter the recap through Tab.
+func configuredModelOver(t *testing.T, root, body string) *model {
 	t.Helper()
-	dir := t.TempDir()
 	if body != "" {
-		if err := os.WriteFile(filepath.Join(dir, measured.ConfigFileName), []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, measured.ConfigFileName), []byte(body), 0o644); err != nil {
 			t.Fatalf("writing the fixture configuration: %v", err)
 		}
 	}
 	m := newModel(context.Background(),
 		watch.Roots{GitDir: "/nonexistent/git", CommonDir: "/nonexistent/common"},
 		follow.Options{Limit: 100},
-		Options{Profile: render.Profile{}, ProjectRoot: dir})
+		Options{Profile: render.Profile{}, ProjectRoot: root})
 	m.now = func() time.Time { return fixedNow }
 	m.send = func(tea.Msg) {}
+	return m
+}
+
+// configuredModel is configuredModelOver over a fresh temporary directory, with
+// the recap made the active view directly rather than through Tab: the run keys
+// live on the recap's table, and Tab would start a planning source the test has
+// no tree for. The field is the same one Tab's handler writes.
+func configuredModel(t *testing.T, body string) *model {
+	t.Helper()
+	m := configuredModelOver(t, t.TempDir(), body)
 	m.view = viewRecap
+	return m
+}
+
+// configuredRunModel is configuredFixtureModel with the two planted figures and
+// one command's accepted result attached: the state in which the measured
+// section has all of its rows — the figures the warmed fixture freezes beside
+// it, and the run's own line — and a page to open, which is the only state the
+// section's surface can be asserted to carry the feature in.
+//
+// The figures are attached for the reason the measured golden holds them: the
+// frame these tests render is the report a session would show, and a run line
+// read on its own would not say where in the section it lands.
+func configuredRunModel(t *testing.T, kind measuredRunKind, res measured.Result) *model {
+	t.Helper()
+	m := withMeasuredLoc(withMeasuredGit(configuredFixtureModel(t, runConfig)))
+	m.measured.head, m.measured.haveHead = plantedRunHead, true
+	m.setMeasuredRun(kind, measuredRunResult{
+		res: res, held: true, head: plantedRunHead, at: fixedNow.Add(-2 * time.Minute),
+	})
+	m.refreshMeasuredAges(m.now())
 	return m
 }
 
@@ -61,10 +96,8 @@ func configuredModel(t *testing.T, body string) *model {
 // which argv ran: 7 is the build's, 0 is the test's, and a test that swapped
 // them would read the wrong number.
 func TestBuildKey(t *testing.T) {
-	const cfg = "build: [\"sh\", \"-c\", \"exit 7\"]\ntest: [\"sh\", \"-c\", \"exit 0\"]\n"
-
 	t.Run("the build key runs the configured build and accepts its result", func(t *testing.T) {
-		m := configuredModel(t, cfg)
+		m := configuredModel(t, runConfig)
 		m.measured.head, m.measured.haveHead = "aaaa111", true
 
 		cmd := pressKey(m, keyMsg('B'))
@@ -104,7 +137,7 @@ func TestBuildKey(t *testing.T) {
 	})
 
 	t.Run("the test key runs the test command", func(t *testing.T) {
-		m := configuredModel(t, cfg)
+		m := configuredModel(t, runConfig)
 		m.measured.head, m.measured.haveHead = "bbbb222", true
 
 		cmd := pressKey(m, keyMsg('T'))
@@ -132,7 +165,7 @@ func TestBuildKey(t *testing.T) {
 	})
 
 	t.Run("a second press while a run is in flight starts nothing", func(t *testing.T) {
-		m := configuredModel(t, cfg)
+		m := configuredModel(t, runConfig)
 		m.measured.head, m.measured.haveHead = "aaaa111", true
 
 		first := pressKey(m, keyMsg('B'))
@@ -164,15 +197,19 @@ func TestBuildKey(t *testing.T) {
 // TestNoConfigNoFeature pins D-03 from the other side: with no configuration
 // file the run keys do not exist on any surface and pressing one runs nothing,
 // and a configuration that exists but cannot be read is a problem to state
-// rather than a feature to invent.
+// rather than a feature to invent. The last leg is the same rule read forwards
+// — a configuration that declares a command puts it on all three surfaces — so
+// an absence cannot be a test that would pass on a map that never carries
+// anything.
 //
-// Both legs assert on the bindings and on a rendered recap frame: the ladder and
-// the overlay are built from exactly those binding slices, and a binding absent
-// from both cannot be rendered by either — while the frame is what a reader
-// actually sees, footer included.
+// The three surfaces are asserted separately. A single read of a rendered frame
+// cannot tell a genuinely absent binding from a binding that fell off the
+// ladder's width budget at this pane, and the two are different facts about the
+// program: one is D-03 and the other is a narrow terminal. Each leg keeps the
+// frame read as well, because a frame is nevertheless what the reader sees.
 func TestNoConfigNoFeature(t *testing.T) {
 	t.Run("no configuration file leaves no trace", func(t *testing.T) {
-		m := configuredModel(t, "")
+		m := configuredFixtureModel(t, "")
 		if m.measured.configErr != nil {
 			t.Fatalf("an absent configuration is a state, not a problem: %v", m.measured.configErr)
 		}
@@ -185,14 +222,15 @@ func TestNoConfigNoFeature(t *testing.T) {
 		if len(m.keys.Build.Keys()) != 0 || len(m.keys.Test.Keys()) != 0 {
 			t.Fatal("the run keys exist without a configuration that declares them")
 		}
-		assertNoRunKeys(t, m)
+		assertNoRunBindings(t, "the recap hint ladder", m.keys.hintLadder(viewRecap))
+		assertNoRunBindings(t, "the recap overlay", m.keys.fullHelp(viewRecap))
+		assertSectionHidesRuns(t, m)
 		if cmd := pressKey(m, keyMsg('B')); cmd != nil {
 			t.Fatal("pressing B ran something in a project that configured nothing")
 		}
 		if cmd := pressKey(m, keyMsg('T')); cmd != nil {
 			t.Fatal("pressing T ran something in a project that configured nothing")
 		}
-		m.width, m.height = 80, 24
 		if frame := m.render(); strings.Contains(frame, "run build") || strings.Contains(frame, "run tests") {
 			t.Fatalf("the recap advertises a command no configuration declares:\n%s", frame)
 		}
@@ -202,7 +240,7 @@ func TestNoConfigNoFeature(t *testing.T) {
 		// A command written as one string is the shape a shell would have
 		// accepted and this tool refuses (D-02): the file exists, so the user
 		// asked for the feature, and the loader says why it cannot have it.
-		m := configuredModel(t, "build: go build ./...\n")
+		m := configuredFixtureModel(t, "build: go build ./...\n")
 		if m.measured.configErr == nil {
 			t.Fatal("a file the loader refused was treated as no file at all")
 		}
@@ -212,36 +250,156 @@ func TestNoConfigNoFeature(t *testing.T) {
 		if len(m.keys.Build.Keys()) != 0 || len(m.keys.Test.Keys()) != 0 {
 			t.Fatal("a refused configuration still produced run keys")
 		}
-		assertNoRunKeys(t, m)
+		assertNoRunBindings(t, "the recap hint ladder", m.keys.hintLadder(viewRecap))
+		assertNoRunBindings(t, "the recap overlay", m.keys.fullHelp(viewRecap))
+		assertSectionHidesRuns(t, m)
 		if cmd := pressKey(m, keyMsg('B')); cmd != nil {
 			t.Fatal("pressing B ran something in a project whose configuration was refused")
 		}
-		m.width, m.height = 80, 24
 		if frame := m.render(); strings.Contains(frame, "run build") || strings.Contains(frame, "run tests") {
 			t.Fatalf("the recap advertises a command from a refused configuration:\n%s", frame)
 		}
 	})
+
+	t.Run("a declared command appears on all three surfaces", func(t *testing.T) {
+		m := configuredRunModel(t, runBuild, plantedRunResult())
+		if !m.measuredDeclaresCommands() {
+			t.Fatal("a model whose configuration declares two commands declares none")
+		}
+		assertRunBindings(t, "the recap hint ladder", m.keys.hintLadder(viewRecap))
+		assertRunBindings(t, "the recap overlay", m.keys.fullHelp(viewRecap))
+		assertSectionShowsRun(t, m, runBuild)
+	})
 }
 
-// assertNoRunKeys walks both recap surfaces — the footer's ladder and the `?`
-// overlay's groups — and fails on any binding whose keys or description name a
-// run.
-func assertNoRunKeys(t *testing.T, m *model) {
-	t.Helper()
-	check := func(where string, groups [][]key.Binding) {
-		for _, group := range groups {
-			for _, b := range group {
-				for _, r := range b.Keys() {
-					if r == "B" || r == "T" {
-						t.Fatalf("%s carries the run key %q with nothing to run", where, r)
-					}
+// runSurface is what one surface says about the run keys: the keys it binds and
+// the descriptions it prints. Both halves are read because both are promises —
+// a binding that kept its key and lost its description would advertise a command
+// without saying which, and the pair is what a reader acts on.
+type runSurface struct {
+	keys  []string
+	descs []string
+}
+
+// runSurfaces reads the run bindings out of a group list. The run keys are
+// identified by their key letters and by their descriptions rather than by their
+// identity, so a binding that appears where it should not is found whether it
+// arrived with the declared map or was invented elsewhere.
+func runSurfaces(groups [][]key.Binding) runSurface {
+	var s runSurface
+	for _, group := range groups {
+		for _, b := range group {
+			for _, r := range b.Keys() {
+				if r == "B" || r == "T" {
+					s.keys = append(s.keys, r)
 				}
-				if desc := b.Help().Desc; strings.Contains(desc, "run build") || strings.Contains(desc, "run tests") {
-					t.Fatalf("%s describes a command no configuration declares: %q", where, desc)
-				}
+			}
+			if desc := b.Help().Desc; strings.Contains(desc, "run build") || strings.Contains(desc, "run tests") {
+				s.descs = append(s.descs, desc)
 			}
 		}
 	}
-	check("the recap hint ladder", m.keys.hintLadder(viewRecap))
-	check("the recap overlay", m.keys.fullHelp(viewRecap))
+	return s
+}
+
+// assertNoRunBindings fails when a surface carries a run key or a run
+// description, naming the surface it read.
+func assertNoRunBindings(t *testing.T, where string, groups [][]key.Binding) {
+	t.Helper()
+	if s := runSurfaces(groups); len(s.keys)+len(s.descs) > 0 {
+		t.Fatalf("%s carries the keys %v and the descriptions %v with nothing to run", where, s.keys, s.descs)
+	}
+}
+
+// assertRunBindings is the same read, inverted: a project that declared two
+// commands must show both, each with its key and its description, wherever there
+// is room to show them at all. It asks for presence rather than counts because a
+// surface may show the same binding more than once — the ladder rides the run
+// keys on its two widest rungs, which is the point of a ladder.
+func assertRunBindings(t *testing.T, where string, groups [][]key.Binding) {
+	t.Helper()
+	s := runSurfaces(groups)
+	found := append(append([]string{}, s.keys...), s.descs...)
+	for _, want := range []string{"B", "T", "run build", "run tests"} {
+		if !slices.Contains(found, want) {
+			t.Fatalf("%s shows the keys %v and the descriptions %v, and %q is missing", where, s.keys, s.descs, want)
+		}
+	}
+}
+
+// assertSectionHidesRuns reads the measured section's own rows and the ids its
+// cursor can reach, and fails on either promise of a run. It is the third
+// surface and it is not redundant with the other two: the ladder and the overlay
+// are built from the key map while this one is built from the measured state, so
+// a section offering a page the key map does not have would pass both of those
+// and fail here.
+func assertSectionHidesRuns(t *testing.T, m *model) {
+	t.Helper()
+	rows := m.recapBody()
+	for _, row := range rows {
+		if row.kind == recapRowBuild {
+			t.Fatalf("the measured section carries a run row with nothing declared: %q", row.text)
+		}
+	}
+	for _, id := range m.recapSelectableIDs(rows) {
+		if id == runBuild.label() || id == runTest.label() {
+			t.Fatalf("the measured section's cursor can reach the %q page with no run behind it", id)
+		}
+	}
+}
+
+// assertSectionShowsRun is the section's presence leg: after the command ran,
+// its line is in the section and the line carries the id the cursor reaches the
+// page through, because a result the reader cannot open is a figure with no
+// evidence behind it.
+func assertSectionShowsRun(t *testing.T, m *model, kind measuredRunKind) {
+	t.Helper()
+	rows := m.recapBody()
+	for _, row := range rows {
+		if row.kind == recapRowBuild && row.run == kind && row.id == kind.label() {
+			return
+		}
+	}
+	t.Fatalf("the measured section carries no %s row after its run landed: %v", kind.label(), rowTexts(rows))
+}
+
+// TestConfigDisclosure is T-05-33's assertion at the surface the disclosure is
+// written on: the `?` overlay a reader reaches from the recap states, when the
+// project has declared commands, that those commands run as written and with the
+// reader's own authority — and says nothing at all when there is nothing to
+// execute, because a disclosure about nothing is how a disclosure stops being
+// read.
+//
+// The assertion is a substring rather than a golden, and deliberately: the
+// sentence is prose and will be edited, while the fact that has to hold is that
+// it is present in the surface the reader can reach. A golden over prose would
+// turn every wording improvement into a failure and prove nothing the substring
+// does not. The width leg is the exception the sentence's own constraint earns:
+// the overlay pans rather than wraps, so a sentence wider than the narrow tier
+// would be met mid-word in exactly the pane this product exists to serve.
+func TestConfigDisclosure(t *testing.T) {
+	t.Run("the overlay states what a run key executes", func(t *testing.T) {
+		m := configuredFixtureModel(t, runConfig)
+		if body := m.helpBody(); !strings.Contains(body, helpConfigLine) {
+			t.Fatalf("the overlay of a project that declared commands does not say what they will do:\n%s", body)
+		}
+	})
+
+	t.Run("a project that declared nothing is not warned about it", func(t *testing.T) {
+		m := configuredFixtureModel(t, "")
+		if body := m.helpBody(); strings.Contains(body, helpConfigLine) {
+			t.Fatalf("the overlay discloses code execution in a project that declared no command:\n%s", body)
+		}
+	})
+
+	t.Run("the sentence is whole at the narrow tier", func(t *testing.T) {
+		m := configuredFixtureModel(t, runConfig)
+		m.Update(tea.WindowSizeMsg{Width: tierFullWidth, Height: 24})
+		m.openHelp()
+		frame := m.render()
+		if !strings.Contains(frame, helpConfigLine) {
+			t.Fatalf("the disclosure is not whole at %d cells — the pane the overlay must survive:\n%s",
+				tierFullWidth, frame)
+		}
+	})
 }
