@@ -133,6 +133,14 @@ type measuredState struct {
 	// nothing. The pair is written together, by refreshMeasuredAges alone.
 	gitRow string
 	locRow string
+	// buildRow and testRow are the two commands' lines in the same section and
+	// obey the same rule: composed when a result is accepted or a run is
+	// dispatched, recomposed by the label refresh, and read by the renderer as
+	// strings. A third empty state joins the two above: a command the
+	// configuration never declared has no line at all, which is D-03 rendered
+	// rather than guarded. They are also written together, by the same helper.
+	buildRow string
+	testRow  string
 	// cfg is the project's declaration as the loader produced it, and runner is
 	// its executable translation: the one runner this process holds, built once
 	// by the constructor and shared by every run (T-05-30). Both are zero when
@@ -222,6 +230,14 @@ type measuredRunResult struct {
 	// run that did, and the section can state the failure without losing the
 	// evidence.
 	err error
+	// at is the instant the result was accepted, taken from the model's own
+	// clock seam so the line's age ladder and its staleness bound read the same
+	// clock as every other measured figure. It is the acceptance instant and not
+	// the dispatch instant: a command that took ten minutes produced an answer
+	// ten minutes newer than its start, and a bound measured from the start would
+	// mark a result stale the moment the reader received it. It is meaningful
+	// only with held, exactly as res is.
+	at time.Time
 }
 
 // measuredRunMsg carries one configured command's run onto the update
@@ -321,6 +337,14 @@ func (m *model) startMeasuredRun(kind measuredRunKind) tea.Cmd {
 	m.measured.running = true
 	m.measured.runKind = kind
 	m.measured.runGen++
+	// The line is recomposed here rather than waiting for the result: a run the
+	// reader has just started is a state of the section, and a frame that said
+	// nothing for the length of a build would read as a key that did nothing.
+	// The word it renders is the footer's own, not a second phrase for the same
+	// fact.
+	if m.refreshMeasuredAges(m.now()) {
+		m.syncBody()
+	}
 	gen := m.measured.runGen
 	stamp := m.measured.head
 	ctx := m.measuredCtx
@@ -349,7 +373,20 @@ func (m *model) acceptMeasuredRun(msg measuredRunMsg) {
 		m.setMeasuredRun(msg.kind, held)
 		return
 	}
-	m.setMeasuredRun(msg.kind, measuredRunResult{res: msg.res, held: true, head: msg.head})
+	m.setMeasuredRun(msg.kind, measuredRunResult{
+		res: msg.res, held: true, head: msg.head, at: m.now(),
+	})
+}
+
+// runRow is one command's stored line in the Measured section, or the empty
+// string when the section says nothing about it. It is the read side of the pair
+// refreshMeasuredAges writes, and a zero kind answers with the build's row for
+// measuredRun's reason: no caller has a kind it did not take from a binding.
+func (s measuredState) runRow(kind measuredRunKind) string {
+	if kind == runTest {
+		return s.testRow
+	}
+	return s.buildRow
 }
 
 // measuredRun reports the outcome held for one command. It is the read side of

@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/log"
+	"github.com/lmarques/efx-next/internal/measured"
 	"github.com/lmarques/efx-next/internal/render"
 )
 
@@ -1766,9 +1767,12 @@ func TestRecapMeasuredPosition(t *testing.T) {
 					i+1, row.text, measuredMarker)
 			}
 		}
-		// Nothing in the section is selectable yet: the measured lines carry no
-		// entity identity, so Enter cannot open anything behind them until the
-		// plans that add those pages land.
+		// Nothing in this section is selectable: the two figures are readings of
+		// the repository rather than runs, so they carry no entity identity and
+		// Enter has nothing to open behind them. The command rows are the one
+		// selectable kind the section has, and they are selectable exactly while
+		// a result stands behind them — this model holds none, so none is
+		// rendered.
 		for i, row := range rows {
 			if row.kind != recapRowText {
 				t.Errorf("the band's row %d has kind %v, want a plain text row", i, row.kind)
@@ -1856,6 +1860,395 @@ func measuredRowClause(row string) (prefix, clause string) {
 		return row[:at], row[at+len(" · "):]
 	}
 	return row, ""
+}
+
+// plantedRunHead is the commit every planted run was dispatched at: the value
+// the model is showing in the fixtures below, and therefore the stamp a result
+// carries when it is meant to read as current.
+const plantedRunHead = "aaaa111"
+
+// plantedRunResult is one accepted run as the fixtures build it: a command that
+// exited 1 after three seconds, with two diagnostics retained and one more that
+// did not fit the head, counted under the built-in rule.
+//
+// The three numbers are deliberately distinct. A page that counted its own
+// retained lines would say two where the run said three, and an omission notice
+// that recomputed itself could not agree with the dropped count while the three
+// figures disagree — so each of them can be traced from a rendered line back to
+// the field it came from, which is what makes the assertions about them evidence
+// rather than restatement.
+func plantedRunResult() measured.Result {
+	return measured.Result{
+		ExitCode: 1,
+		Duration: 3 * time.Second,
+		Errors: []string{
+			"internal/tui/recap.go:412:3: undefined: missingHelper",
+			"internal/tui/live.go:88:7: declared and not used: staleRow",
+		},
+		DroppedErrors:  1,
+		Classification: measured.Classification{Count: 3, Method: measured.MethodGeneric},
+	}
+}
+
+// runFixtureModel is the measured fixture with one command's accepted result
+// attached through the same setter the acceptance path uses: the model every
+// line-shape and page assertion below is made on, with the rest of the frame
+// exactly the one the measured golden already freezes.
+//
+// The result is stamped with the HEAD on screen and accepted two minutes before
+// the shared fixed clock, so a current run's age clause is the same "2 minutes
+// ago" the git row renders and a run can be read against the figures beside it.
+func runFixtureModel(t *testing.T, kind measuredRunKind, res measured.Result) *model {
+	t.Helper()
+	m := measuredFixtureModel(t, render.Profile{})
+	m.measured.head, m.measured.haveHead = plantedRunHead, true
+	m.setMeasuredRun(kind, measuredRunResult{
+		res: res, held: true, head: plantedRunHead, at: fixedNow.Add(-2 * time.Minute),
+	})
+	m.refreshMeasuredAges(m.now())
+	return m
+}
+
+// TestMeasuredLineShape is T-05-32's assertion at the resolution a reader meets:
+// the counted figure on the section's command line states the count, the rule
+// that produced it and how long ago the run was accepted, in that order, on one
+// line — and the rule is the classification's own value rather than a second
+// derivation from the configuration that could name a rule the count did not
+// come from.
+//
+// The last leg is the one the golden frames cannot make: a line long enough to
+// wrap is still a correct line, so "it fits the narrow tier" has to be asserted
+// against the viewport's own wrapped-line arithmetic rather than against the
+// frame's shape.
+func TestMeasuredLineShape(t *testing.T) {
+	t.Run("the count, the rule and the age render on one line in that order", func(t *testing.T) {
+		m := runFixtureModel(t, runBuild, plantedRunResult())
+		line := m.measured.buildRow
+		if want := render.RecapIndent + "build: 3 errors · generic · 2 minutes ago"; line != want {
+			t.Fatalf("the build's line is %q, want %q", line, want)
+		}
+		// The order is the contract and not the exact string: the three facts
+		// are asserted to appear in it, so a change that kept them all and moved
+		// one is still caught by the equality above and explained here.
+		count, rule, age := strings.Index(line, "3 errors"), strings.Index(line, "generic"), strings.Index(line, "2 minutes ago")
+		if count < 0 || rule < 0 || age < 0 || !(count < rule && rule < age) {
+			t.Fatalf("the line %q does not state the count, the rule and the age in that order", line)
+		}
+		if !strings.HasPrefix(line, render.RecapIndent+"build: ") {
+			t.Errorf("the line %q does not name the command it belongs to", line)
+		}
+	})
+
+	t.Run("the rule is the classification's own value", func(t *testing.T) {
+		res := plantedRunResult()
+		res.Classification.Method = measured.MethodPattern
+		m := runFixtureModel(t, runTest, res)
+
+		line := m.measured.testRow
+		if !strings.Contains(line, " · pattern · ") {
+			t.Fatalf("a run classified by the user's own pattern renders %q, want the classification's value", line)
+		}
+		if strings.Contains(line, measured.MethodGeneric) {
+			t.Fatalf("the line %q names the default rule for a run that did not use it", line)
+		}
+		// And the build holds nothing: the two commands' lines are kept apart,
+		// so one run cannot appear under the other's name.
+		if got := m.measured.buildRow; got != "" {
+			t.Errorf("the test's run put a line in the build's slot: %q", got)
+		}
+	})
+
+	t.Run("a run whose commit has moved is marked stale and keeps its figures", func(t *testing.T) {
+		m := runFixtureModel(t, runBuild, plantedRunResult())
+		current := m.measured.buildRow
+		if strings.Contains(current, staleLabel) {
+			t.Fatalf("a run stamped at the HEAD on screen is marked stale: %q", current)
+		}
+
+		// The arrival is a commit: the follower emits a window only when its
+		// fingerprint moved, and the window carries the HEAD it moved to. It is
+		// delivered through Update rather than composed here, so the marking
+		// under test is the one the production path performs.
+		m.Update(measuredArrival("bbbb222"))
+
+		marked := m.measured.buildRow
+		if !strings.HasSuffix(marked, staleLabel) {
+			t.Fatalf("the line after the commit moved is %q, want it to end with the %q marker", marked, staleLabel)
+		}
+		prefix, _ := measuredRowClause(current)
+		after, _ := measuredRowClause(marked)
+		if after != prefix {
+			t.Errorf("the commitment moved and the line changed with it beyond the marker:\n was: %s\nnow: %s",
+				current, marked)
+		}
+		if got := m.measuredRun(runBuild); !got.held {
+			t.Error("the marked result was discarded, want the evidence kept with its marker")
+		}
+	})
+
+	t.Run("a run past the age bound wears the same marker", func(t *testing.T) {
+		m := runFixtureModel(t, runBuild, plantedRunResult())
+		if strings.Contains(m.measured.buildRow, staleLabel) {
+			t.Fatalf("the run is marked before its bound: %q", m.measured.buildRow)
+		}
+
+		// The tick is what carries the instant and the only thing that
+		// recomposes an age: the renderer reads the string, never a clock, which
+		// is why the marker has to arrive through this path rather than one of
+		// its own.
+		m.Update(labelTickMsg(fixedNow.Add(measuredStaleAfter)))
+
+		marked := m.measured.buildRow
+		if !strings.HasSuffix(marked, staleLabel) {
+			t.Fatalf("the run at its age bound is %q, want the %q marker", marked, staleLabel)
+		}
+		if prefix, _ := measuredRowClause(marked); !strings.Contains(prefix, "3 errors · generic") {
+			t.Errorf("the marked line %q no longer states its count and its rule", marked)
+		}
+	})
+
+	t.Run("the line fits the narrow tier without wrapping", func(t *testing.T) {
+		const width, height = 45, 24
+		m := runFixtureModel(t, runBuild, plantedRunResult())
+		renderRecapFrame(t, m, width, height)
+
+		if got := m.measured.buildRow; !strings.Contains(got, "2 minutes ago") {
+			t.Fatalf("the line under test is %q, want a plain current run", got)
+		}
+		// The viewport's own arithmetic, on the row the frame drew: a height of
+		// one is "this line did not wrap", measured the way the component
+		// measures it rather than by a second width computation beside it.
+		heights := recapWrappedHeights([]string{m.measured.buildRow}, recapBodyWidth(m.recap.vp))
+		if len(heights) != 1 || heights[0] != 1 {
+			t.Fatalf("the line takes %v wrapped rows at %d cells, want the one it states its facts on",
+				heights, recapBodyWidth(m.recap.vp))
+		}
+		if got := lipglossWidth(m.measured.buildRow); got > width {
+			t.Errorf("the line is %d cells wide, want it inside the %d-cell tier", got, width)
+		}
+	})
+}
+
+// TestBuildOutputPage is D-07's page asserted on its own composition: the
+// retained diagnostics, the exit status with the timeout stated in place of it,
+// the omission notice taken from the run's own dropped count, the two empty
+// states, and the frame's fit at every tier the other frames are held at.
+//
+// Every case is driven through the level handler — Enter on the row, not a
+// direct write of the level — where a row exists to press, so the page under
+// test is the page the reader reaches. The two empty states are the exception,
+// and the exception is the point: no run means no row to press, so the no-run
+// body is reached only by opening the level, and the test says so.
+func TestBuildOutputPage(t *testing.T) {
+	t.Run("the page carries the run's outcome, its diagnostics and what was dropped", func(t *testing.T) {
+		m := runFixtureModel(t, runBuild, plantedRunResult())
+		enterFixtureBuild(t, m, runBuild)
+
+		texts := rowTexts(m.recapBody())
+		want := []string{
+			"exit 1 · 3s · 3 errors · generic",
+			render.RecapIndent + "internal/tui/recap.go:412:3: undefined: missingHelper",
+			render.RecapIndent + "internal/tui/live.go:88:7: declared and not used: staleRow",
+			"1 more error not shown",
+		}
+		for _, w := range want {
+			if !containsLine(texts, w) {
+				t.Errorf("the page does not carry %q:\n%q", w, texts)
+			}
+		}
+		if got := texts[0]; got != "build" {
+			t.Errorf("the page's first row is %q, want the command's own heading", got)
+		}
+		// The count and the retained lines disagree on purpose: three counted,
+		// two held, one dropped. A page that derived either from the other would
+		// state one of these numbers twice.
+		if strings.Contains(strings.Join(texts, "\n"), "2 errors") {
+			t.Errorf("the page restates the retained count as the run's count:\n%q", texts)
+		}
+	})
+
+	t.Run("a run stopped by its timeout says so instead of its exit status", func(t *testing.T) {
+		res := plantedRunResult()
+		res.TimedOut, res.ExitCode = true, -1
+		m := runFixtureModel(t, runBuild, res)
+		enterFixtureBuild(t, m, runBuild)
+
+		texts := rowTexts(m.recapBody())
+		if !containsLine(texts, "timed out · 3s · 3 errors · generic") {
+			t.Fatalf("a timed-out run's page renders:\n%q", texts)
+		}
+		if line := strings.Join(texts, "\n"); strings.Contains(line, "exit -1") {
+			t.Errorf("the page names a signalled process's status as its outcome:\n%s", line)
+		}
+	})
+
+	t.Run("a run with nothing to show says that rather than rendering empty", func(t *testing.T) {
+		res := plantedRunResult()
+		res.ExitCode, res.Errors, res.DroppedErrors = 0, nil, 0
+		res.Classification.Count = 0
+		m := runFixtureModel(t, runTest, res)
+		enterFixtureBuild(t, m, runTest)
+
+		texts := rowTexts(m.recapBody())
+		if !containsLine(texts, buildPageNoOutput) {
+			t.Fatalf("a run that counted nothing renders:\n%q", texts)
+		}
+		if !containsLine(texts, "exit 0 · 3s · 0 errors · generic") {
+			t.Errorf("the empty run's page states no outcome:\n%q", texts)
+		}
+		if containsLine(texts, buildPageNoRun) {
+			t.Errorf("a run that was made is reported as never made:\n%q", texts)
+		}
+	})
+
+	t.Run("a page opened with no run behind it says so rather than rendering empty", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		// The row carries no identity while nothing stands behind it, so Enter
+		// can never open this page; the level is opened directly here because
+		// the sentence under test is precisely the one the reader would meet if
+		// anything ever did.
+		m.recapEnterRun(runBuild)
+
+		texts := rowTexts(m.recapBody())
+		if !containsLine(texts, buildPageNoRun) {
+			t.Fatalf("a page with no run renders:\n%q", texts)
+		}
+		if containsLine(texts, buildPageNoOutput) {
+			t.Errorf("an unmade run is reported as a silent one:\n%q", texts)
+		}
+	})
+
+	t.Run("the page's frame fits every tier the other frames are held at", func(t *testing.T) {
+		m := runFixtureModel(t, runBuild, plantedRunResult())
+		enterFixtureBuild(t, m, runBuild)
+		assertKPIFrameFits(t, m)
+
+		// A diagnostic long enough to overflow the narrowest tier: the page must
+		// wrap it rather than cut it, which is D-04's rule applied to arbitrary
+		// captured text.
+		long := plantedRunResult()
+		long.Errors = []string{strings.Repeat("a diagnostic that runs on ", 8) + "end"}
+		m = runFixtureModel(t, runBuild, long)
+		enterFixtureBuild(t, m, runBuild)
+		assertKPIFrameFits(t, m)
+		texts := rowTexts(m.recapBody())
+		if !containsLine(texts, render.RecapIndent+long.Errors[0]) {
+			t.Fatal("the long diagnostic is not on the page whole, so it was cut rather than wrapped")
+		}
+	})
+}
+
+// TestBuildPageNavigation is D-07's way in and out, driven through the model's
+// own update function: Enter on the command row descends into the page, Escape
+// ascends back to the report it was opened from with the report's scroll
+// restored, and the row is not on the cursor path at all while no run stands
+// behind it.
+func TestBuildPageNavigation(t *testing.T) {
+	t.Run("Enter descends into the page and Escape restores the report", func(t *testing.T) {
+		const height = 12
+		m := runFixtureModel(t, runBuild, plantedRunResult())
+		m.width, m.height = 80, height
+		m.syncBody()
+
+		stepTo(t, m, runBuild.label())
+		// The report is scrolled by the walk itself: the measured section sits
+		// near its end, so following the cursor has moved the band. The offset
+		// read here is the one the level is left at, and it is asserted non-zero
+		// because a round trip that restored a default would otherwise pass.
+		before := m.recap.vp.YOffset()
+		if before == 0 {
+			t.Fatal("the report did not scroll to follow the cursor, so the round trip would restore nothing")
+		}
+
+		if cmd := pressKey(m, enterMsg()); cmd != nil {
+			t.Fatalf("descending dispatched %v, want no command", cmd)
+		}
+		if m.recap.level != recapLevelBuild || m.recap.run != runBuild {
+			t.Fatalf("Enter left the recap at level %v run %v, want the build's page",
+				m.recap.level, m.recap.run)
+		}
+		if !m.recapScrollsViewport() {
+			t.Error("the output page does not scroll its viewport, so its keys move a cursor it has none of")
+		}
+		if !strings.Contains(m.recapBreadcrumb(), runBuild.label()) {
+			t.Errorf("the breadcrumb %q does not name the page while it is open", m.recapBreadcrumb())
+		}
+		// The page is a reader: the movement keys scroll it and select nothing.
+		pressKey(m, keyMsg('j'))
+		if m.recap.selectedID != "" {
+			t.Errorf("a movement key put the cursor on %q at a level that has no rows to select", m.recap.selectedID)
+		}
+
+		if cmd := pressKey(m, escMsg()); cmd != nil {
+			t.Fatalf("ascending dispatched %v, want no command", cmd)
+		}
+		if m.recap.level != recapLevelRoot {
+			t.Fatalf("Escape left the recap at level %v, want the report", m.recap.level)
+		}
+		if got := m.recap.vp.YOffset(); got != before {
+			t.Errorf("the report's scroll is %d after the round trip, want the %d it was left at", got, before)
+		}
+	})
+
+	t.Run("the rows are not on the cursor path while no run stands behind them", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		if m.measured.buildRow != "" || m.measured.testRow != "" {
+			t.Fatalf("a model with no run carries command lines: %q, %q", m.measured.buildRow, m.measured.testRow)
+		}
+		for _, kind := range []measuredRunKind{runBuild, runTest} {
+			row, ok := m.measuredRunLine(kind)
+			if ok {
+				t.Errorf("the section renders a line for the %s with no run behind it: %q", kind.label(), row.text)
+			}
+			if ids := m.recapSelectableIDs(m.recapBody()); containsString(ids, kind.label()) {
+				t.Errorf("the %s is on the cursor path with nothing to open: %q", kind.label(), ids)
+			}
+		}
+		// Enter on the report's default selection therefore opens the phase it
+		// is on — the ordinary behavior of the root level — and never a command's
+		// page, because there is no such row to be selected.
+		pressKey(m, enterMsg())
+		if m.recap.level == recapLevelBuild {
+			t.Fatal("Enter opened an output page with no command row on the cursor path")
+		}
+	})
+}
+
+// enterFixtureBuild walks the recap's cursor onto the command's row with the real
+// movement key and presses Enter, so the page under test is the page the reader
+// reaches. It fails when the row is not on the cursor path, which is what keeps
+// a page assertion from passing on a page nothing can open.
+func enterFixtureBuild(t *testing.T, m *model, kind measuredRunKind) {
+	t.Helper()
+	m.width, m.height = 80, 24
+	m.syncBody()
+	stepTo(t, m, kind.label())
+	pressKey(m, enterMsg())
+	if m.recap.level != recapLevelBuild {
+		t.Fatalf("Enter on the %s's row left the recap at level %v, want its page", kind.label(), m.recap.level)
+	}
+}
+
+// containsLine reports whether any rendered row is exactly want. It is the row
+// comparison the page's assertions need: a diagnostic that appears as a prefix
+// of a longer line is not the line the run captured.
+func containsLine(texts []string, want string) bool {
+	for _, text := range texts {
+		if text == want {
+			return true
+		}
+	}
+	return false
+}
+
+// containsString reports whether a slice of cursor identities carries one.
+func containsString(haystack []string, needle string) bool {
+	for _, s := range haystack {
+		if s == needle {
+			return true
+		}
+	}
+	return false
 }
 
 // TestRecapRenderIsClockFree is the plan's central structural obligation, tested

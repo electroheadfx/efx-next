@@ -107,6 +107,13 @@ const (
 	recapLevelPhase
 	// recapLevelPlan is one plan's complete page (D-03).
 	recapLevelPlan
+	// recapLevelBuild is one configured command's output, whole — the run D-07
+	// bounds on the measured line and then lets the reader open. It is a level
+	// rather than a view for the reason the reader's two keys are two keys: the
+	// way in is Enter on the line that named the count and the way out is the
+	// same Escape every other page answers, so the drill-down has one grammar
+	// and not two.
+	recapLevelBuild
 )
 
 // recapRowKind is what a row is, and the row's kind — never its position — is
@@ -122,6 +129,9 @@ const (
 	recapRowWave
 	// recapRowPlan is a plan row at the phase level: Enter descends into it.
 	recapRowPlan
+	// recapRowBuild is one of the Measured section's two command rows: Enter
+	// opens the run's output page, and only while a result stands behind it.
+	recapRowBuild
 )
 
 // recapRow is one body line with the identity it carries. The identity is the
@@ -133,6 +143,12 @@ type recapRow struct {
 	kind recapRowKind
 	id   string
 	text string
+	// run is which of the two configured commands a recapRowBuild row names,
+	// carried the way a phase row carries its phase: the level Enter opens is
+	// the row's own subject, and a row that re-derived it from its text would be
+	// a second answer to a question the row already answered. It is zero on
+	// every other kind.
+	run measuredRunKind
 }
 
 // recapTextRows wraps plain strings as unselectable rows.
@@ -187,6 +203,13 @@ type recapState struct {
 	// plan page being shown, empty at the levels above them.
 	phaseID string
 	planID  string
+	// run is the command whose output page is being shown, and it is the build
+	// page's identity exactly as phaseID and planID are the other pages': it is
+	// what the level's slot is keyed by, so walking into the build page and back
+	// out of the test page restores each one's own place. It is zero at every
+	// level but the build one, and it is the reason the commands could not share
+	// a single slot.
+	run measuredRunKind
 	// selectedID is the identity of the row the cursor sits on at the current
 	// level — a phase ID at the root, a wave key or a plan ID inside a phase. It
 	// is resolved against the level's rows on every publish, so a selection
@@ -303,9 +326,17 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // recapScrollsViewport reports whether movement scrolls the recap's viewport
-// instead of moving a cursor: true at the plan page, the one level with no
-// selectable row.
-func (m *model) recapScrollsViewport() bool { return m.recap.level == recapLevelPlan }
+// instead of moving a cursor: true at the reader levels — the plan page and the
+// output page — the levels with no selectable row.
+//
+// It is the whole of the output page's scrolling design. A reader with no rows
+// to select is the case the plan page already is, so the page needs no mechanism
+// of its own: the movement keys fall through to the viewport because this
+// answers true, and they stop before the cursor arithmetic that would have
+// nothing to move.
+func (m *model) recapScrollsViewport() bool {
+	return m.recap.level == recapLevelPlan || m.recap.level == recapLevelBuild
+}
 
 // recapMoveDelta is the row count a movement key moves the cursor by. The page
 // keys move by the visible band and the half-page keys by half of it — computed
@@ -341,7 +372,8 @@ func (m *model) recapPageDelta(half bool) int {
 
 // descend acts on the selected row: Enter on a phase row opens that phase's
 // page, Enter on a plan row opens that plan's page, Enter on a wave header
-// folds it, and Enter on the plan page is a no-op.
+// folds it, Enter on a measured command row opens its output page, and Enter on
+// a reader level is a no-op.
 func (m *model) descend() {
 	row, ok := m.recapSelectedRow()
 	if !ok {
@@ -356,15 +388,20 @@ func (m *model) descend() {
 		m.recapEnter(recapLevelPhase, row.id, "")
 	case recapRowPlan:
 		m.recapEnter(recapLevelPlan, m.recap.phaseID, row.id)
+	case recapRowBuild:
+		m.recapEnterRun(row.run)
 	}
 }
 
 // ascend leaves the current level for the one above it: the plan page returns
-// to its phase, a phase returns to the root, and the root stays put (D-01).
+// to its phase, the output page returns to the report it was opened from, a
+// phase returns to the root, and the root stays put (D-01).
 func (m *model) ascend() {
 	switch m.recap.level {
 	case recapLevelPlan:
 		m.recapEnter(recapLevelPhase, m.recap.phaseID, "")
+	case recapLevelBuild:
+		m.recapEnter(recapLevelRoot, "", "")
 	case recapLevelPhase:
 		m.recapEnter(recapLevelRoot, "", "")
 	}
@@ -375,8 +412,25 @@ func (m *model) ascend() {
 // and the body is re-published. Storing before the move is what makes the round
 // trip lossless in both directions (D-06).
 func (m *model) recapEnter(level recapLevel, phaseID, planID string) {
+	m.adoptLevel(level, phaseID, planID, 0)
+}
+
+// recapEnterRun opens one command's output page. It is the same move as
+// recapEnter with the third identity filled in instead of the first two, so the
+// build page inherits the storage, the restore and the publish rather than
+// re-implementing them beside the cursor levels.
+func (m *model) recapEnterRun(kind measuredRunKind) {
+	m.adoptLevel(recapLevelBuild, "", "", kind)
+}
+
+// adoptLevel is the one move: the level, the identities it names and the
+// cursor. Every identity is parked here rather than left over from the level
+// being left, so a level cannot inherit a subject it does not show — a phase ID
+// standing while the build page is open would key the build page's slot to a
+// phase, and walking back into the phase would restore the wrong place.
+func (m *model) adoptLevel(level recapLevel, phaseID, planID string, run measuredRunKind) {
 	m.recapStore()
-	m.recap.level, m.recap.phaseID, m.recap.planID = level, phaseID, planID
+	m.recap.level, m.recap.phaseID, m.recap.planID, m.recap.run = level, phaseID, planID, run
 	// The cursor identity belongs to the level that owned it: the level being
 	// entered resolves its own from its own store, and its default when it has
 	// none.
@@ -402,6 +456,11 @@ func (m *model) recapSlot() string {
 		return "phase:" + m.recap.phaseID
 	case recapLevelPlan:
 		return "plan:" + m.recap.planID
+	case recapLevelBuild:
+		// One slot per command, so the build's place is the build's: the two
+		// pages are opened independently and neither may inherit the other's
+		// scroll just because both are output pages.
+		return "build:" + m.recap.run.label()
 	}
 	return "root"
 }
@@ -420,12 +479,19 @@ func (m *model) recapStored() int { return m.recap.cursors[m.recapSlot()].offset
 
 // recapSelectable reports whether a row of this kind is selectable at the
 // current level. The kinds are the level's own vocabulary: the root selects
-// phases, a phase selects wave headers and plans, and the plan page — the page
-// that completes the drill-down — selects nothing.
+// phases and the Measured section's command rows, a phase selects wave headers
+// and plans, and the two reader levels — the plan page and the output page,
+// the levels that complete a drill-down — select nothing.
+//
+// A command row's kind being selectable here is only half the gate: the row
+// carries an identity exactly while a result stands behind it, and the cursor
+// path is built from rows that carry one. A reader level has no cursor at all,
+// so nothing needs saying about it — the fallthrough below is the answer and
+// not an omission.
 func (m *model) recapSelectable(kind recapRowKind) bool {
 	switch m.recap.level {
 	case recapLevelRoot:
-		return kind == recapRowPhase
+		return kind == recapRowPhase || kind == recapRowBuild
 	case recapLevelPhase:
 		return kind == recapRowWave || kind == recapRowPlan
 	}
@@ -664,6 +730,12 @@ func (m *model) recapRows() []recapRow {
 		if i := m.recapPlanIndex(); i >= 0 {
 			return m.recapPlanBody(m.recap.model.Phases[m.recapPhaseIndex()].Plans[i])
 		}
+	case recapLevelBuild:
+		// No existence check beside the other two: a held result is never
+		// discarded, so there is no refresh that can take this page's subject
+		// away while the reader is on it. The page's own empty state covers the
+		// case where none was ever held.
+		return m.buildPageRows()
 	}
 	return m.recapRootRows()
 }
@@ -794,6 +866,13 @@ func (m *model) recapPath() string {
 	path := ""
 	if m.recap.level == recapLevelRoot {
 		return path
+	}
+	if m.recap.level == recapLevelBuild {
+		// The level has no phase and no plan to name, so it names its command:
+		// the early return here is the difference between a breadcrumb that says
+		// which page the reader is on and one that goes blank the moment they
+		// open it.
+		return " > " + m.recap.run.label()
 	}
 	pi := m.recapPhaseIndex()
 	if pi < 0 {
@@ -1352,6 +1431,25 @@ const recapMeasuredHeading = "Measured"
 // spends the reader's attention without adding the fact.
 const measuredMarker = "counted"
 
+// The two ways a run's line has to qualify its count, and the two words it says
+// them in. They are words rather than symbols for the mark's reason: a
+// monochrome terminal has no colour to spend, and a run that was killed must
+// read as killed in exactly the pane where the reader has least room to wonder.
+//
+// Neither is a count, so neither is styled as one: the register in this section
+// is spent on a number the reader has to act on, and these are qualifications of
+// the number beside them.
+const (
+	// runTimedOut is the run that was stopped by its configured timeout.
+	runTimedOut = "timed out"
+	// runCouldNotRun is the run that never started: the command could not be
+	// executed at all, which is a fact about the configuration and not about the
+	// code. Without it the line would carry the previous run's count with no
+	// sign that the press did nothing, which is the one reading worse than an
+	// empty line.
+	runCouldNotRun = "could not run"
+)
+
 // measuredStaleAfter is D-08's age half: how old a measured value may be before
 // the section stops presenting it as current.
 //
@@ -1382,10 +1480,11 @@ const measuredStaleAfter = 5 * time.Minute
 // deleted.
 //
 // The order inside the section is fixed and asserted (A-05-10): the code figure
-// first, the git state after it. A reader who has learned the section's shape
-// must not find it rearranged by whichever measurement happened to land first,
-// and the two rows arrive from two independent traversals, so their landing
-// order is genuinely arbitrary.
+// first, the git state after it, then the configured commands in the order the
+// configuration declares them — build before test. A reader who has learned the
+// section's shape must not find it rearranged by whichever measurement happened
+// to land first, and each row arrives from an independent traversal or a
+// key press, so their landing order is genuinely arbitrary.
 //
 // It is a method because the band is built from values the model holds, never
 // from anything the view could derive: presenters derive nothing (Phase 3 D-01,
@@ -1399,7 +1498,35 @@ func (m *model) recapMeasuredPosition() []recapRow {
 	if m.measured.gitRow != "" {
 		rows = append(rows, recapRow{kind: recapRowText, text: m.measured.gitRow})
 	}
+	for _, kind := range [...]measuredRunKind{runBuild, runTest} {
+		if row, ok := m.measuredRunLine(kind); ok {
+			rows = append(rows, row)
+		}
+	}
 	return rows
+}
+
+// measuredRunLine is one command's row in the section, or false when the
+// section says nothing about it — the same rule the two figures obey, for the
+// same reason: a command that has never been run has no count, and a zero
+// standing where a count should be would read as a clean run.
+//
+// The row's identity is set exactly when a page stands behind it, which is the
+// one thing that makes it reachable: the cursor path is built from rows that
+// carry an identity, so "selectable only while there is somewhere to go" is a
+// property of the row rather than a second condition for the Enter handler to
+// remember. The identity is the command's own name, in a namespace of its own
+// beside the phase IDs it shares the root level with.
+func (m *model) measuredRunLine(kind measuredRunKind) (recapRow, bool) {
+	text := m.measured.runRow(kind)
+	if text == "" {
+		return recapRow{}, false
+	}
+	row := recapRow{kind: recapRowBuild, run: kind, text: text}
+	if m.measuredRun(kind).held {
+		row.id = kind.label()
+	}
+	return row, true
 }
 
 // measuredLocRow is the code figure's line: the three numbers D-15 splits the
@@ -1462,6 +1589,128 @@ func (m *model) measuredGitRow(now time.Time) string {
 		m.measuredAge(g.MeasuredAt, now, true))
 }
 
+// measuredRunRow is one configured command's line in the Measured section: the
+// count the rule accepted, the rule's own name, the run's outcome when it is not
+// a clean one, and how long ago it was accepted — D-09's three facts in one
+// string, in that order.
+//
+// It is composed on the update goroutine, never here at render time, and the
+// instant it uses is the one the label refresh was handed: the renderer reads a
+// string and never a clock, which is what keeps two renders of an unchanged
+// model byte-identical.
+//
+// The method is read out of the classification rather than recomposed from the
+// configuration: the count and the rule that produced it are one value, and a
+// line that re-derived the rule could name a rule the count did not come from
+// (T-05-32).
+//
+// The register is D-12's rule for conflicts, applied to a count of errors: a
+// non-zero count draws the eye and a zero does not. Like the git row's, it is
+// spent on the clause rather than on the line, because the command's name and
+// the rule's name beside an alarming count are not themselves alarming.
+//
+// A line is written for a command that has never been run only while a run is in
+// flight: the word for that is the footer's own, and it stands in the age's
+// place because the age is what the reader is waiting to see replaced.
+func (m *model) measuredRunRow(kind measuredRunKind, now time.Time) string {
+	r := m.measuredRun(kind)
+	inFlight := m.measured.running && m.measured.runKind == kind
+	if !r.held && !inFlight {
+		return ""
+	}
+	prefix := render.RecapIndent + kind.label() + ": "
+	if !r.held {
+		return prefix + m.updatingMark()
+	}
+	line := fmt.Sprintf("%s%s · %s", prefix,
+		m.measuredRunCount(r.res), r.res.Classification.Method)
+	if qual := measuredRunQualifier(r); qual != "" {
+		line += " · " + qual
+	}
+	if inFlight {
+		return line + " · " + m.updatingMark()
+	}
+	return line + " · " + m.measuredRunAge(kind, now)
+}
+
+// measuredRunCount is the run's count clause as D-09's example writes it, in the
+// git row's register: a non-zero count takes the error colour and a zero stays
+// plain. The singular is the git row's rule too — one error is not one errors —
+// because a second spelling of the same count in the same section would be a
+// second grammar for the reader to learn.
+func (m *model) measuredRunCount(res measured.Result) string {
+	count := fmt.Sprintf("%d %s", res.Classification.Count, errorNoun(res.Classification.Count))
+	if res.Classification.Count > 0 {
+		return render.Style(count, render.SGRBoldRed, m.profile.Enabled)
+	}
+	return count
+}
+
+// errorNoun is the count's noun, singular at one.
+func errorNoun(n int) string {
+	if n == 1 {
+		return "error"
+	}
+	return "errors"
+}
+
+// measuredRunQualifier is what the count alone cannot say, and the empty string
+// when it says everything.
+//
+// A zero with no qualification reads as a clean run, and two outcomes are not
+// clean ones: a command the runner could not start at all, and a command that
+// was stopped by its timeout rather than by finishing. A third case is quieter
+// and just as misleading: a command that failed while the rule accepted nothing
+// — the count says zero and the exit status says otherwise, so the status is
+// what has to appear. The order is the order of what the reader needs first: a
+// command that never ran has no exit status worth naming.
+func measuredRunQualifier(r measuredRunResult) string {
+	switch {
+	case r.err != nil:
+		return runCouldNotRun
+	case r.res.TimedOut:
+		return runTimedOut
+	case r.res.ExitCode != 0 && r.res.Classification.Count == 0:
+		return fmt.Sprintf("exit %d", r.res.ExitCode)
+	}
+	return ""
+}
+
+// measuredRunAge is the age clause D-09's third fact lands in, and the single
+// place D-08's two halves meet: the marker stands when the run has outlived the
+// age bound and when the commit the run was stamped at is no longer the one the
+// model is showing. One marker for both, because the reader's question is one
+// question — can this figure still be stood behind — and two words for it would
+// be two vocabularies for one fact.
+//
+// The commit half is asked first and is not an expiry: a result whose commit has
+// moved is marked while it is seconds old, and the marker is the honest answer,
+// because the count describes a tree that is not the one on screen. The age half
+// is measuredAge's, reused rather than re-derived, so the bound and the literal
+// are the ones the section's other rows already use.
+func (m *model) measuredRunAge(kind measuredRunKind, now time.Time) string {
+	if !m.measuredRunCurrent(kind) {
+		return m.staleMark()
+	}
+	return m.measuredAge(m.measuredRun(kind).at, now, true)
+}
+
+// staleMark is the marker a measured value wears once it can no longer be stood
+// behind: the footer's own `stale`, in the dim register, because a figure that
+// has outlived its usefulness is a fact about the frame rather than an error in
+// it. It is spelled once so the two ways a value goes stale cannot end up with
+// two words.
+func (m *model) staleMark() string {
+	return render.Style(staleLabel, render.SGRDim, m.profile.Enabled)
+}
+
+// updatingMark is the footer's in-flight word, in the footer's register: a run
+// the reader has started is the same fact as a refresh the tool is performing —
+// something is under way and the frame is not yet final.
+func (m *model) updatingMark() string {
+	return render.Style(updatingLabel, render.SGRBoldRed, m.profile.Enabled)
+}
+
 // measuredAge is the age clause a measured row ends with: the distance from the
 // value's own instant to now, or the staleness literal once that distance
 // exceeds measuredStaleAfter and the figure is one whose validity the distance
@@ -1488,7 +1737,7 @@ func (m *model) measuredGitRow(now time.Time) string {
 // what the value's age has become.
 func (m *model) measuredAge(at time.Time, now time.Time, expires bool) string {
 	if expires && now.Sub(at) >= measuredStaleAfter {
-		return render.Style(staleLabel, render.SGRDim, m.profile.Enabled)
+		return m.staleMark()
 	}
 	return render.AgeLabel(at.Format(time.RFC3339), now)
 }

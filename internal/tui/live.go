@@ -90,6 +90,12 @@ func (m *model) refreshLabels(now time.Time) bool {
 // moment its value lands and cleared the moment it becomes unmeasurable. The
 // comparison is against the stored strings, so the write above and the write
 // from the tick cannot disagree about what the section looks like.
+//
+// The two commands' lines ride the same pass for the same reason they share one
+// storage: their age is a function of the instant, and their staleness is a
+// comparison of the result's stamp against the HEAD on screen — so a tick past
+// the bound and a commit the reader has left both reach the frame through here,
+// and neither is a second writer that could disagree with the other.
 func (m *model) refreshMeasuredAges(now time.Time) bool {
 	gitRow, locRow := "", ""
 	if m.measured.haveGit {
@@ -98,10 +104,13 @@ func (m *model) refreshMeasuredAges(now time.Time) bool {
 	if m.measured.haveLoc {
 		locRow = m.measuredLocRow(now)
 	}
-	if gitRow == m.measured.gitRow && locRow == m.measured.locRow {
+	buildRow, testRow := m.measuredRunRow(runBuild, now), m.measuredRunRow(runTest, now)
+	if gitRow == m.measured.gitRow && locRow == m.measured.locRow &&
+		buildRow == m.measured.buildRow && testRow == m.measured.testRow {
 		return false
 	}
 	m.measured.gitRow, m.measured.locRow = gitRow, locRow
+	m.measured.buildRow, m.measured.testRow = buildRow, testRow
 	return true
 }
 
