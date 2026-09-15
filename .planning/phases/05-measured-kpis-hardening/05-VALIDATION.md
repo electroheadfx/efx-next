@@ -79,6 +79,12 @@ landed after `05-VERIFICATION.md` returned `gaps_found`.
 | 05-10-T3 | 05-10 | G2 | KPI-05 | — | A run whose reader had to cut a line says so on the page holding the evidence, with the run's own count; the measured row is unchanged | unit + golden | `go test ./internal/tui/ -run 'TestBuildOutputPage\|TestRunnerCapsAnOverLongLine\|TestMeasuredLineShape' -count=1` | ✅ | ✅ green |
 | 05-01-T2 | 05-01 | W1 | Guard T-04-22 | — | Reserved measured-KPI position renders nothing until wired | unit | `go test ./internal/tui/ -run TestRecapMeasuredPosition -count=1` | ✅ | ✅ green |
 | 05-04-T3 | 05-04 | W4 | D-13/KPI-02 | `git status` mutating the repo | The HEAD-blob walk and `git status` are read-only (index untouched, no locks); recap output is byte-identical across a dirty tree and a moved HEAD | integration | `go test ./test/ -run 'TestReadOnly\|TestRecapJSONDivergence' -count=1` | ✅ | ✅ green |
+| 05-11-T1 | 05-11 | G3 | KPI-02, KPI-04, KPI-05, KPI-06 | ANSI leaking into monochrome output | The recap root leads with the Measured block above Position; each figure is a bordered card, colour-gated, monochrome-visible; the marker replaces the rail so a selected row keeps its text column | unit + golden | `go test ./internal/render/ -count=1` + `go test ./internal/tui/ -run 'TestRecapMeasuredPosition\|TestProvenanceMarkers\|TestRecapRenderIsClockFree\|TestGoldenRecapMeasured$' -count=1` | ✅ | ✅ green |
+| 05-11-T2 | 05-11 | G3 | KPI-02, KPI-04, KPI-05 | — | The run figures join the card grammar with their method, age and failure clauses; run selectability and the accepted marker-less provenance survive | unit + golden + integration | `go test ./internal/tui/ -count=1` + `go test ./test/... -count=1 -timeout 600s` | ✅ | ✅ green |
+| 05-11-T3 | 05-11 | G3 | KPI-02, KPI-06 | Oversized figures/clauses overflowing a frame at the narrow tier | Every KPI frame at 80x24/45x24/30x10 is exactly pane height with no row over its width and zero ESC under monochrome; no horizontal pan; card tail aligns on follow | unit + golden | `go test ./internal/tui/ -run 'TestRecapRootReachability\|TestRecapNoPan\|TestRecapWrapFollow\|TestRecapCursorFollow\|TestRecapKPIRules\|TestRecapKPILevels\|TestGoldenRecap' -count=1` | ✅ | ✅ green |
+| 05-12-T1 | 05-12 | G4 | KPI-02, KPI-04, KPI-05, KPI-06 | A bad join truncating or hiding right-column content | At ≥60 cells the root folds into two columns (KPI block then Phases left; Position then Attention right) with wrap-before-join; the six 80x24 band goldens regenerate, the band-free canaries stay byte-identical | unit + golden | `go test ./internal/tui/ -run 'TestJoinColumns' -count=1` + `go test ./internal/tui/ -run 'TestGoldenRecapRoot\|TestGoldenRecapMeasured$\|TestRecapKPIAnnotation\|TestRecapKPIRules\|TestRecapKPILevels\|TestTornKeepsLastGood' -count=1` | ✅ | ✅ green |
+| 05-12-T2 | 05-12 | G4 | KPI-04, KPI-06 | SGR bytes miscounted as cells misaligning columns under colour | Joined rows measure one wrapped row each; every row within the pane; strip parity holds at 80x24; the marker preserves a selected row's column and id | unit + golden | `go test ./internal/tui/ -run 'TestGoldenColourOverlay\|TestRecapMeasuredPosition\|TestRecapRootReachability\|TestProvenanceMarkers' -count=1` | ✅ | ✅ green |
+| 05-12-T3 | 05-12 | G4 | KPI-02, KPI-06 | A degenerate narrow pane triggering a two-column layout that cannot fit | The threshold is one clean boundary — two columns at it, the stacked order below — and the 45x24/30x10 frames stay byte-identical to 05-11 | unit + golden + integration | `go test ./internal/tui/ -run 'TestGoldenRecapMeasured$\|TestRecapRootReachability\|TestRecapNoPan' -count=1` + `go test ./test/... -count=1 -timeout 600s` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -129,6 +135,27 @@ rows marked `partial — extend` were checked for their extensions by reading th
 `TestRecapJSONDivergence` carries the byte-identity assertions across a dirty tree and a moved
 HEAD (D-13), and `TestReadOnly` carries the `recap measured` and `configured command run`
 rounds. The full suite (`go test ./... -count=1`) ran green after each gap-closure wave.
+
+## Validation Audit 2026-09-15 (gap closure G-05-1)
+
+| Metric | Count |
+|--------|-------|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
+| Requirements audited | 5 (KPI-02, KPI-04, KPI-05, KPI-06, ROBUST-02) |
+| Gap-closure tasks re-verified | 6 (05-11 ×3, 05-12 ×3) |
+
+**Method.** The two UAT gap-closure plans (05-11, 05-12) landed presentation and layout
+changes with no new requirement: every behavior they touch was already claimed by
+KPI-02/04/05/06. Their six `<automated>` verify commands were re-run against the shipped
+suite and came back green, and each named test was confirmed to exist on disk via
+`go test -list` — a `-run` filter matching zero tests also exits 0, so existence is
+checked rather than inferred from the exit code. `TestJoinColumns`, `TestBox` and
+`TestPadCells` are the new named tests; the remaining filters resolve to gates the
+phase already carried, re-anchored to the card and joined-frame shapes. The full suite
+(`go test ./... -count=1`) plus the integration package (`./test/...`) ran green after
+both waves.
 
 ## Validation Sign-Off
 
