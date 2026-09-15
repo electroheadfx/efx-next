@@ -7,7 +7,7 @@ status: planning
 stopped_at: Phase 5 context gathered
 last_updated: "2026-09-15T06:53:44.086Z"
 last_activity: 2026-09-15
-last_activity_desc: Completed quick task 260915-c5e: re-measured the live-tree literals after phase 05's directory landed
+last_activity_desc: "Completed quick task 260915-c5e: re-measured the live-tree literals after phase 05's directory landed"
 state_head: 0736266e3cd2d022e20f2909cf659de5569a6f0a
 progress:
   total_phases: 5
