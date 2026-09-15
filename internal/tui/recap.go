@@ -282,8 +282,11 @@ func (m *model) enterRecap() tea.Cmd {
 // after the shared switch binding, so the prompt and the help overlay already
 // own their keys by the time this is reached. The horizontal movement keys are
 // deliberately absent, because D-04 leaves the recap nothing to pan — and no
-// movement key reaches the viewport while a level has a cursor: the cursor owns
-// the motion (Pitfall 8), and the follow below derives the offset from it.
+// movement key reaches the viewport while a level's cursor can move: the cursor
+// owns the motion (Pitfall 8) and the follow below derives the offset from it —
+// a movement key falls through to the band only when the cursor has no move left
+// in that direction, so the rows below the last selectable row are reachable by
+// keyboard (B-1, WINDOWS #36).
 func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case keyMatches(msg, m.keys.Help):
@@ -343,7 +346,23 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.recapStore()
 			return cmd
 		}
-		m.recapMove(m.recapMoveDelta(msg))
+		// The cursor owns the motion while it can move (Pitfall 8): a press it
+		// consumed returns here, the move's own publish having followed the
+		// selection.
+		if delta := m.recapMoveDelta(msg); delta != 0 && m.recapMove(delta) {
+			return nil
+		}
+		// The one press the cursor cannot consume falls through to the band,
+		// through the reader branch's own two calls: the offset the level is
+		// left scrolled to is stored under its own slot, so a resize or a
+		// refresh re-publishes the band where the reader left it (D-06). The
+		// rows below the last selectable row — the Measured section's figures,
+		// and a command row only while a result stands behind it — are reachable
+		// by keyboard because of it (B-1, WINDOWS #36).
+		var cmd tea.Cmd
+		m.recap.vp, cmd = m.recap.vp.Update(msg)
+		m.recapStore()
+		return cmd
 	}
 	return nil
 }
@@ -357,6 +376,11 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 // of its own: the movement keys fall through to the viewport because this
 // answers true, and they stop before the cursor arithmetic that would have
 // nothing to move.
+//
+// The cursor levels reach the same band through the mirror of this rule: a
+// movement key falls through to the viewport there exactly when the cursor
+// cannot consume it, so the two mechanisms are one rule read from either side —
+// the viewport is scrolled precisely when no cursor can take the key.
 func (m *model) recapScrollsViewport() bool {
 	return m.recap.level == recapLevelPlan || m.recap.level == recapLevelBuild
 }
@@ -576,18 +600,26 @@ func (m *model) recapSelectedRow() (recapRow, bool) {
 	return recapRow{}, false
 }
 
-// recapMove moves the level's cursor by delta selectable rows. The move is
-// bounded by the level's own path, so a movement key can never leave the level
-// it is on.
-func (m *model) recapMove(delta int) {
+// recapMove moves the level's cursor by delta selectable rows and reports
+// whether the selection changed. The move is bounded by the level's own path,
+// so a movement key can never leave the level it is on.
+//
+// The report is what keeps one keypress to one owner: true only when the
+// selection actually changed and the publish followed it with the frame. It is
+// false when the level has no cursor path, when delta is zero, and when the
+// clamp left the cursor where it was — and in those cases nothing is published,
+// because a key the cursor cannot consume must leave the frame untouched: the
+// caller owns the response to it, which is the fall-through that scrolls the
+// band (B-1, WINDOWS #36).
+func (m *model) recapMove(delta int) bool {
 	if delta == 0 {
-		return
+		return false
 	}
 	rows := m.recapBody()
 	m.recap.selectedID = m.recapResolved(rows)
 	ids := m.recapSelectableIDs(rows)
 	if len(ids) == 0 {
-		return
+		return false
 	}
 	at := 0
 	for i, id := range ids {
@@ -596,8 +628,13 @@ func (m *model) recapMove(delta int) {
 			break
 		}
 	}
-	m.recap.selectedID = ids[min(max(at+delta, 0), len(ids)-1)]
+	moved := ids[min(max(at+delta, 0), len(ids)-1)]
+	if moved == m.recap.selectedID {
+		return false
+	}
+	m.recap.selectedID = moved
 	m.recapPublish()
+	return true
 }
 
 // recapPublish is the recap body's single write path: it builds the body, which

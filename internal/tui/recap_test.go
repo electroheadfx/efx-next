@@ -766,6 +766,154 @@ func TestGoldenRecapMeasured(t *testing.T) {
 	}
 }
 
+// recapRootPath is the premise every reachability leg shares: the measured
+// fixture carries no configuration, so the root's cursor path is exactly its
+// phases — nothing selectable sits below the measured rows, and the movement
+// key's fall-through to the band is the only path to them. It fails the test
+// rather than returning a shorter path, because a path of another shape means
+// the fixture moved, not the rule.
+func recapRootPath(t *testing.T, m *model) []string {
+	t.Helper()
+	ids := m.recapSelectableIDs(m.recapBody())
+	phases := m.recap.model.Phases
+	if len(ids) != len(phases) {
+		t.Fatalf("the root's cursor path is %q, want the fixture's %d phases: a command row below the measured rows would make this walk prove something else",
+			ids, len(phases))
+	}
+	for i := range phases {
+		if ids[i] != phases[i].ID {
+			t.Fatalf("the root's cursor path is %q, want the fixture's phase ids", ids)
+		}
+	}
+	return ids
+}
+
+// TestRecapRootReachability is B-1's proof at the surface the defect names: at
+// 45x24, in the measured fixture with no configuration — so no command row sits
+// below the measured rows and the cursor's path ends above them — the movement
+// key at the end of that path scrolls the band and brings the git row into the
+// frame (WINDOWS #36). The assertions are written on the frame rather than on
+// the offset alone, because the frame is what the reader sees and the offset is
+// only the mechanism that gets them there.
+//
+// Its four legs pin the whole rule rather than the one direction the defect
+// names: the reach, the one-owner split (a press either moves the cursor or
+// scrolls the band, never both — Pitfall 8), the stored offset that survives a
+// re-publish (D-06), and the degenerate body with nothing below the path at all,
+// where every press must stay reversible and leave the frame untouched.
+func TestRecapRootReachability(t *testing.T) {
+	const (
+		width  = 45
+		height = 24
+		// The fragment the frame assertions read: short enough to survive the
+		// 45-cell wrap, so it is present whichever wrapped line of the row the
+		// band happens to show.
+		gitFragment = "git: 3 modified"
+	)
+
+	t.Run("the movement key at the end of the root's path brings the git row into the frame", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		ids := recapRootPath(t, m)
+		before := renderRecapFrame(t, m, width, height)
+		if got := m.recap.vp.YOffset(); got != 0 {
+			t.Fatalf("the frame before the walk is scrolled to offset %d, want the level's own top", got)
+		}
+		if strings.Contains(before, gitFragment) {
+			t.Fatalf("the git row is already inside the band, so the walk below would prove nothing:\n%s", before)
+		}
+
+		last := ids[len(ids)-1]
+		stepTo(t, m, last)
+		offset := m.recap.vp.YOffset()
+		pressKey(m, keyMsg('j'))
+		if got := m.recapResolved(m.recapBody()); got != last {
+			t.Errorf("the press at the end of the path moved the selection to %q, want it left on %q", got, last)
+		}
+		if got := m.recap.vp.YOffset(); got != offset+1 {
+			t.Errorf("the press left the offset at %d, want %d: the band did not scroll", got, offset+1)
+		}
+		if frame := m.render(); !strings.Contains(frame, gitFragment) {
+			t.Errorf("the git row is still not in the frame after the fall-through:\n%s", frame)
+		}
+	})
+
+	t.Run("a press either moves the cursor or scrolls the band, never both", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		ids := recapRootPath(t, m)
+		renderRecapFrame(t, m, width, height)
+
+		// The cursor's own press: the selection moves and the offset does not.
+		stepTo(t, m, ids[0])
+		before := m.recap.vp.YOffset()
+		pressKey(m, keyMsg('j'))
+		if got := m.recapResolved(m.recapBody()); got != ids[1] {
+			t.Fatalf("the press left the selection on %q, want %q", got, ids[1])
+		}
+		if got := m.recap.vp.YOffset(); got != before {
+			t.Errorf("the press moved the cursor and scrolled the band: offset %d -> %d", before, got)
+		}
+
+		// The press the cursor cannot consume: the selection stays and the band
+		// scrolls instead.
+		stepTo(t, m, ids[len(ids)-1])
+		before = m.recap.vp.YOffset()
+		pressKey(m, keyMsg('j'))
+		if got := m.recapResolved(m.recapBody()); got != ids[len(ids)-1] {
+			t.Errorf("the press at the end of the path moved the selection to %q, want it left on %q", got, ids[len(ids)-1])
+		}
+		if got := m.recap.vp.YOffset(); got != before+1 {
+			t.Errorf("the press at the end of the path left the offset at %d, want %d", got, before+1)
+		}
+	})
+
+	t.Run("the scrolled offset survives a re-publish", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		ids := recapRootPath(t, m)
+		renderRecapFrame(t, m, width, height)
+		stepTo(t, m, ids[len(ids)-1])
+		pressKey(m, keyMsg('j'))
+		scrolled := m.recap.vp.YOffset()
+		if scrolled == 0 {
+			t.Fatalf("the fall-through left the offset at the level's top, so there is no scroll to preserve")
+		}
+
+		// The same window message a terminal sends on a resize reaches syncBody,
+		// which re-publishes the body and re-applies the level's stored offset:
+		// the fall-through stores its scroll exactly as the reader levels store
+		// theirs, so the reader keeps their place (D-06).
+		frame := renderRecapFrame(t, m, width, height)
+		if got := m.recap.vp.YOffset(); got != scrolled {
+			t.Errorf("the re-publish left the offset at %d, want the scrolled %d", got, scrolled)
+		}
+		if !strings.Contains(frame, gitFragment) {
+			t.Errorf("the re-published frame no longer carries the git row:\n%s", frame)
+		}
+	})
+
+	t.Run("a body with nothing below the path is reversible and frame-identical", func(t *testing.T) {
+		// The same fixture with no measured figure planted: the section is its
+		// heading alone, so the keys have nothing below the cursor's path to
+		// scroll to. The presses must still be reversible — the ring of eight
+		// down keys past the end and eight up keys returns cursor and offset to
+		// where they started — and the frame must come back byte-identical.
+		m, _ := recapFixtureModel(t)
+		before := renderRecapFrame(t, m, width, height)
+		offset := m.recap.vp.YOffset()
+		for range 8 {
+			pressKey(m, keyMsg('j'))
+		}
+		for range 8 {
+			pressKey(m, keyMsg('k'))
+		}
+		if got := m.recap.vp.YOffset(); got != offset {
+			t.Errorf("the walk left the offset at %d, want the %d it started from", got, offset)
+		}
+		if after := strings.TrimSuffix(m.render(), "\n"); after != before {
+			t.Errorf("the walk changed the frame; equal down and up presses must be reversible:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	})
+}
+
 // TestGoldenRecapMeasuredBuild freezes the two frames a configured command adds
 // to the picture: the root with its result line in the Measured section, and the
 // page that line opens.
@@ -3930,9 +4078,42 @@ func TestRecapWrapFollow(t *testing.T) {
 				if level == "phase" {
 					enterFixturePhase(t, m, "2")
 				}
+				// The visibility contract holds while the cursor can consume the
+				// press. Past the end of its path the reader is asking to see
+				// what lies beyond the cursor, and the band scrolls instead
+				// (B-1, WINDOWS #36) — so a press that moved the selection is
+				// asserted visible as before, and a press that did not must
+				// instead have found the cursor at that very end of the path and
+				// moved the band with the key, never against it.
 				for _, step := range movementSteps() {
+					label := fmt.Sprintf("%d cells, %s level, %s", width, level, step.name)
+					before := m.recapResolved(m.recapBody())
+					offset := m.recap.vp.YOffset()
 					pressKey(m, step.msg)
-					assertSelectedVisible(t, m, fmt.Sprintf("%d cells, %s level, %s", width, level, step.name))
+					after := m.recapResolved(m.recapBody())
+					if after != before {
+						assertSelectedVisible(t, m, label)
+						continue
+					}
+					ids := m.recapSelectableIDs(m.recapBody())
+					if len(ids) == 0 {
+						t.Fatalf("%s: the press moved no cursor because the level has no path at all", label)
+					}
+					delta := m.recapMoveDelta(step.msg)
+					want := ids[len(ids)-1]
+					if delta < 0 {
+						want = ids[0]
+					}
+					if after != want {
+						t.Errorf("%s: the press moved no cursor and left it on %q, want the end of the path (%q)", label, after, want)
+					}
+					scrolled := m.recap.vp.YOffset()
+					if delta > 0 && scrolled < offset {
+						t.Errorf("%s: the down key moved the offset backwards, %d -> %d", label, offset, scrolled)
+					}
+					if delta < 0 && scrolled > offset {
+						t.Errorf("%s: the up key moved the offset forwards, %d -> %d", label, offset, scrolled)
+					}
 				}
 				// The walk really moved: a level whose cursor never left its first
 				// row would satisfy every assertion above vacuously.
