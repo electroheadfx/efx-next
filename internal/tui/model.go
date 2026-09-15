@@ -49,6 +49,7 @@ import (
 	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/gsd"
 	"github.com/lmarques/efx-next/internal/log"
+	"github.com/lmarques/efx-next/internal/measured"
 	"github.com/lmarques/efx-next/internal/render"
 	"github.com/lmarques/efx-next/internal/watch"
 )
@@ -393,10 +394,10 @@ type model struct {
 	send func(tea.Msg)
 }
 
-// newModel constructs the Log view for one repository. It performs no I/O:
-// the follower is created inside Init's goroutine, from the same watch roots a
-// rebuild would use, and the recap's parse is not started until the view is
-// first entered.
+// newModel constructs the Log view for one repository. It reads exactly one
+// file — the project's configuration — and performs no other I/O: the follower
+// is created inside Init's goroutine, from the same watch roots a rebuild would
+// use, and the recap's parse is not started until the view is first entered.
 func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, options Options) *model {
 	h := help.New()
 	// The chrome is dim default-foreground, never a palette of its own. The
@@ -432,6 +433,28 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, optio
 		keys:    defaultKeyMap(),
 		help:    h,
 	}
+	// The project's configuration, read once, here. D-03 makes its absence a
+	// state and not a failure: no file means no configured commands, which is
+	// the default map and nothing to explain — the feature leaves no trace
+	// because it does not exist. A file that exists and could not be
+	// understood is the opposite, and the two outcomes are kept apart on
+	// purpose: the user asked for the feature by writing the file, so the
+	// failure is retained for the recap's surface to state while the default
+	// map stays in place, because a binding is a promise to run something and a
+	// file nobody could read promises nothing.
+	switch cfg, err := measured.Load(options.ProjectRoot); {
+	case err == nil:
+		if cerr := m.configureMeasured(options.ProjectRoot, cfg); cerr != nil {
+			m.measured.configErr = cerr
+		} else {
+			m.keys = keyMapFor(cfg)
+		}
+	case errors.Is(err, measured.ErrConfigAbsent):
+		// No file: no feature, and no trace of one (D-03).
+	default:
+		m.measured.configErr = err
+	}
+
 	// The prompt carries the UI-SPEC's label and placeholder. Its styles are
 	// the zero value and its virtual cursor is off: the cursor's reverse-video
 	// block is the one SGR the zero styles cannot suppress, and a labelled
@@ -794,6 +817,24 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The second row, composed by the same helper and stamped with the same
 		// seam: the two figures share one composer for the reason they share one
 		// guard — the rule is the model's, not either figure's.
+		m.refreshMeasuredAges(m.now())
+		m.syncBody()
+		return m, nil
+
+	case measuredRunMsg:
+		// The epoch guard is every measured message's first line, and the run
+		// epoch is its own: a refresh that landed while a command was running
+		// must not make the command's answer inert, which is exactly what
+		// asking the refresh epoch here would do (A-05-01's rule, applied to
+		// the second kind of epoch the measured side keeps).
+		if msg.gen != m.measured.runGen {
+			return m, nil
+		}
+		// The result is accepted whatever it says — a non-zero exit is an
+		// outcome, not a failure — and the row is composed here, where the
+		// value is accepted: the renderer reads a string and never a clock, so
+		// two renders of an unchanged model stay byte-identical.
+		m.acceptMeasuredRun(msg)
 		m.refreshMeasuredAges(m.now())
 		m.syncBody()
 		return m, nil

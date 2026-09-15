@@ -3,6 +3,8 @@ package tui
 import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/lmarques/efx-next/internal/measured"
 )
 
 // keyMatches is key.Matches over a call site's binding list, kept as a named
@@ -44,6 +46,20 @@ type KeyMap struct {
 	// the real-pane paste is the manual UAT item in 02-VALIDATION.md (Pitfall 3).
 	Copy    key.Binding
 	Refresh key.Binding
+	// Build and Test are the two conditional bindings: they carry keys only in
+	// a project whose configuration declares the command they run (D-03), and
+	// in every other project they are the zero key.Binding — no keys, no help
+	// text, nothing the ladder or the overlay can render. That zero value is
+	// the whole test (len(Binding.Keys()) > 0), which is what lets fullHelp and
+	// hintLadder stay pure functions of the map: they read the binding they
+	// were handed and never ask where it came from.
+	//
+	// The letters are free ones: no log table and no recap table binds B or T,
+	// so the pair adds keys rather than moving any. A project with no
+	// configuration keeps today's bindings byte for byte, and a key that runs
+	// nothing is never advertised.
+	Build key.Binding
+	Test  key.Binding
 	// Switch is D-05's view cycle: `tab` moves between the log and the recap.
 	// The binding is declared once and both views route it identically; each
 	// view's ladder names the view the key goes *to*, so the two ladders carry
@@ -94,6 +110,47 @@ func defaultKeyMap() KeyMap {
 
 		Interrupt: key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
 	}
+}
+
+// keyMapFor derives the binding map for one project's configuration (D-03).
+//
+// It is defaultKeyMap plus the two run bindings, each added only when the
+// configuration declares the command it runs — so a project with no
+// `.efx-next.yaml` gets the default map unchanged, and the configuration is
+// read at exactly one place (the model's constructor) and translated into
+// bindings at exactly this one. The function cannot fail: a file that is
+// absent or unreadable is the caller's problem to state, not a reason to
+// invent or withhold a key, and the question here is only whether the command
+// the key would run exists.
+//
+// The commands are keyed verbatim from the configuration and never
+// synthesized: the binding's help text names the key and nothing else, because
+// the argv belongs to the user's file and the disclosure of what will run is
+// the overlay's job (D-05), not a hint's.
+func keyMapFor(cfg measured.Config) KeyMap {
+	km := defaultKeyMap()
+	if cfg.BuildDeclared() {
+		km.Build = key.NewBinding(key.WithKeys("B"), key.WithHelp("B", "run build"))
+	}
+	if cfg.TestDeclared() {
+		km.Test = key.NewBinding(key.WithKeys("T"), key.WithHelp("T", "run tests"))
+	}
+	return km
+}
+
+// runBindings returns the two conditional bindings with the absent ones elided,
+// which is the shape both recap surfaces want: an empty slice adds no group to
+// the overlay and no entry to the ladder, so a project that declares nothing
+// renders exactly what it rendered before this pair existed.
+func (k KeyMap) runBindings() []key.Binding {
+	var out []key.Binding
+	if len(k.Build.Keys()) > 0 {
+		out = append(out, k.Build)
+	}
+	if len(k.Test.Keys()) > 0 {
+		out = append(out, k.Test)
+	}
+	return out
 }
 
 // ShortHelp is the footer's hint ladder entry point: the widest set the footer
@@ -149,13 +206,18 @@ func (k KeyMap) escHint() key.Binding {
 // pan (D-04).
 func (k KeyMap) fullHelp(view viewKind) [][]key.Binding {
 	if view == viewRecap {
-		return [][]key.Binding{
+		groups := [][]key.Binding{
 			{k.Up, k.Down},
 			{k.PageDown, k.PageUp, k.HalfDown, k.HalfUp},
 			{k.enterHint(), k.escHint()},
-			{k.switchHint("log")},
-			{k.Help, k.Quit, k.Interrupt},
 		}
+		// The run group exists exactly when the project's configuration
+		// declares a command: an empty group would be a blank line in the
+		// overlay advertising keys that are not bound.
+		if run := k.runBindings(); len(run) > 0 {
+			groups = append(groups, run)
+		}
+		return append(groups, []key.Binding{k.switchHint("log")}, []key.Binding{k.Help, k.Quit, k.Interrupt})
 	}
 	return [][]key.Binding{
 		{k.Up, k.Down},
@@ -179,11 +241,23 @@ func (k KeyMap) fullHelp(view viewKind) [][]key.Binding {
 // view's way out.
 func (k KeyMap) hintLadder(view viewKind) [][]key.Binding {
 	if view == viewRecap {
-		return [][]key.Binding{
+		ladder := [][]key.Binding{
 			{k.Down, k.switchHint("log"), k.Help},
 			{k.switchHint("log"), k.Help},
 			{k.Help},
 		}
+		if run := k.runBindings(); len(run) > 0 {
+			// The run keys ride the two widest rungs, directly after the
+			// movement hint: they are this project's own commands — the reason
+			// the file was written — so they are advertised wherever there is
+			// room for them, while the rung that survives the narrowest pane
+			// stays the lone `? help` that names the way out; the overlay the
+			// ladder points at carries them at every width.
+			wide := append([]key.Binding{k.Down}, run...)
+			ladder[0] = append(wide, k.switchHint("log"), k.Help)
+			ladder[1] = append(append([]key.Binding{}, run...), k.switchHint("log"), k.Help)
+		}
+		return ladder
 	}
 	return [][]key.Binding{
 		{k.Down, k.Search, k.Copy, k.Switch, k.Help},

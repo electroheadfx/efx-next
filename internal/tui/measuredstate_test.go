@@ -507,3 +507,55 @@ func TestMeasuredNeverBlocksUpdate(t *testing.T) {
 		}
 	})
 }
+
+// TestRunResultStaleOnHeadChange pins D-08's freshness rule for a configured
+// command: a result describes the commit it ran against, the marker is the
+// derived comparison between that stamp and the HEAD the model is showing — so
+// a checkout marks it the moment the new HEAD arrives, with no flag for a
+// writer to remember — and the arriving commit itself re-runs nothing.
+//
+// The result is planted rather than run for the reason the figures are planted:
+// what this test owns is the rule, not the subprocess, and TestBuildKey already
+// runs a real command through the same acceptance path.
+func TestRunResultStaleOnHeadChange(t *testing.T) {
+	m := configuredModel(t, "build: [\"sh\", \"-c\", \"exit 0\"]\n")
+	m.measured.head, m.measured.haveHead = "aaaa111", true
+	m.setMeasuredRun(runBuild, measuredRunResult{
+		res:  measured.Result{ExitCode: 0},
+		held: true,
+		head: "aaaa111",
+	})
+	if !m.measuredRunCurrent(runBuild) {
+		t.Fatal("a result stamped at the HEAD on screen is reported stale")
+	}
+
+	// The arrival is a commit: the follower emits a window only when its
+	// fingerprint moved, and the window carries the HEAD it moved to.
+	gen := m.measured.runGen
+	m.Update(measuredArrival("bbbb222"))
+	if m.measured.head != "bbbb222" {
+		t.Fatalf("head = %q, want the arrival's commit", m.measured.head)
+	}
+	if m.measuredRunCurrent(runBuild) {
+		t.Fatal("a result from the previous commit is still presented as current")
+	}
+	if m.measured.running || m.measured.runGen != gen {
+		t.Fatal("a commit arrival started a run")
+	}
+	// The held result survives the marking: a stale figure is evidence with an
+	// age, not a figure to erase.
+	if held := m.measuredRun(runBuild); !held.held || held.res.ExitCode != 0 {
+		t.Fatalf("the marked result was erased: %+v", held)
+	}
+
+	// A run dispatched at the new commit is current again — the rule compares
+	// the stamp, and it is the only thing the two facts are made of.
+	m.setMeasuredRun(runBuild, measuredRunResult{
+		res:  measured.Result{ExitCode: 0},
+		held: true,
+		head: "bbbb222",
+	})
+	if !m.measuredRunCurrent(runBuild) {
+		t.Fatal("a result stamped at the new HEAD is reported stale")
+	}
+}

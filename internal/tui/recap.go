@@ -271,6 +271,18 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.startMeasuredRefresh()
 		}
 		return tea.Batch(m.startPlanningSource(), m.startMeasuredRefresh())
+	case keyMatches(msg, m.keys.Build, m.keys.Test):
+		// D-03's run keys: the two bindings exist only in a project whose
+		// configuration declares the command, so this branch is reached only
+		// for a command the user actually wrote — and pressing it is the only
+		// thing in the program that starts a process (T-05-31). Which command
+		// is the key's, never the row's: the measured section may be scrolled
+		// away, and a key that ran whatever happened to be selected would be a
+		// second, invisible owner of what executes.
+		if keyMatches(msg, m.keys.Build) {
+			return m.startMeasuredRun(runBuild)
+		}
+		return m.startMeasuredRun(runTest)
 	case keyMatches(msg, m.keys.Up, m.keys.Down, m.keys.PageDown, m.keys.PageUp,
 		m.keys.HalfDown, m.keys.HalfUp):
 		if m.recapScrollsViewport() {

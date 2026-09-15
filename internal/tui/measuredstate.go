@@ -1,8 +1,9 @@
 package tui
 
 // This file is the measured side's messages, its state and its epoch guard: two
-// dated values derived by commands, the generation-stamped messages that carry
-// them onto the model, and the one guard that makes a superseded delivery inert.
+// dated values derived by commands, the two configured commands the user can run
+// on demand, the generation-stamped messages that carry all of it onto the
+// model, and the one guard that makes a superseded delivery inert.
 //
 // It is deliberately not a source. recapsource.go owns a watcher, a debounce
 // timer and a loop because `.planning/` changes without being asked to; a
@@ -12,6 +13,15 @@ package tui
 // to close: one command per request, bounded by the model's lifetime. The
 // lines-of-code figure has a narrower schedule still (startMeasuredRefresh) and
 // the same absence of a clock.
+//
+// The two configured commands are the one place this package starts a process
+// the user wrote. That makes this file the single call site of the runner
+// (T-05-30): the runner is constructed in configureMeasured, dispatched from
+// startMeasuredRun, and no other file in the package names either — so
+// "what can this tool execute" has exactly one answer to read, and it is the
+// argv the loader produced from the user's own file. Nothing here synthesizes
+// an argument, and nothing runs except on the key press that asks for it: no
+// timer, no startup path and no filesystem event dispatches a run.
 
 import (
 	"context"
@@ -123,6 +133,111 @@ type measuredState struct {
 	// nothing. The pair is written together, by refreshMeasuredAges alone.
 	gitRow string
 	locRow string
+	// cfg is the project's declaration as the loader produced it, and runner is
+	// its executable translation: the one runner this process holds, built once
+	// by the constructor and shared by every run (T-05-30). Both are zero when
+	// the project has no configuration — which is not a state to report, it is
+	// D-03's whole point — and configErr is the opposite: a file that exists and
+	// could not be understood. That failure never clears on its own, because
+	// nothing about a running program changes what the file says; the remedy is
+	// the user's edit, seen by the next launch.
+	cfg       measured.Config
+	runner    *measured.Runner
+	configErr error
+	// running is true from the instant a run is dispatched to the instant its
+	// result lands. It is what keeps the runner's single-flight contract: a
+	// runner is not safe for concurrent use, so a second press of either key
+	// while a command is in flight is ignored rather than queued — two
+	// processes' output interleaved into one count would be a figure of unclear
+	// meaning.
+	running bool
+	// runKind names the command the in-flight run is, so the section can mark
+	// the line the run belongs to; it is zero when nothing is running.
+	runKind measuredRunKind
+	// runGen is the run epoch, and it is deliberately not gen. gen is bumped by
+	// every refresh the model dispatches — a window arrival bumps it — while a
+	// run's own answer must not be made inert by a refresh that merely happened
+	// while it ran. It is bumped once per dispatch and compared when a result
+	// lands, so the two epochs never answer each other's question.
+	runGen int
+	// build and test are the two commands' last accepted outcomes, kept apart
+	// for the reason the two figures are: the two runs fail and age
+	// independently, and one command's stale result must not mark the other's.
+	build measuredRunResult
+	test  measuredRunResult
+}
+
+// measuredRunKind names one of the two commands a project's configuration can
+// declare. The zero value means "no run": neither command is selected, so a
+// zero-valued state can never be read as "the build is running".
+type measuredRunKind uint8
+
+const (
+	runBuild measuredRunKind = iota + 1
+	runTest
+)
+
+// label is the word the interface uses for this command — the Measured
+// section's row label and the id a page is keyed by — and it is empty for the
+// zero kind.
+func (k measuredRunKind) label() string {
+	switch k {
+	case runBuild:
+		return "build"
+	case runTest:
+		return "test"
+	}
+	return ""
+}
+
+// measuredRunResult is one configured command's last accepted outcome: what the
+// run did, whether one has ever been accepted, the HEAD it was dispatched at,
+// and the last failure to run at all.
+//
+// The stamp is the whole of D-08's freshness rule for a run, and it is a string
+// comparison rather than a stored boolean because a boolean would need a second
+// writer to clear it — and every second writer is a place for the flag and the
+// fact to disagree. The model holds exactly one opinion about which commit it
+// is showing (measuredState.head), and the result is current exactly while its
+// stamp equals it.
+type measuredRunResult struct {
+	// res is the run's outcome: its exit code, its duration, the retained
+	// diagnostics and the count with the rule that produced it. Meaningful only
+	// with held.
+	res measured.Result
+	// held is true once a result has landed, for the reason haveGit exists: the
+	// zero Result is a legitimate outcome (a command that exited 0 and said
+	// nothing) and cannot stand for "never run".
+	held bool
+	// head is the HEAD the run was dispatched at — the value the model was
+	// showing when the key was pressed, including the empty string of an unborn
+	// repository, which is a value like any other. A run dispatched before any
+	// HEAD was observed carries the empty stamp and is therefore never current:
+	// an unknown HEAD is not the same fact as the HEAD that was running.
+	head string
+	// err is the last dispatch's failure to run at all: a binary that is not
+	// there, a directory that has gone, an argv the runner refuses. It is kept
+	// beside the result rather than replacing it — D-17's keep-last-good
+	// discipline — so a run that could not start never blanks the figure of a
+	// run that did, and the section can state the failure without losing the
+	// evidence.
+	err error
+}
+
+// measuredRunMsg carries one configured command's run onto the update
+// goroutine.
+//
+// gen is the run epoch and kind is which command ran; head is the HEAD captured
+// at dispatch, which is what the state stamps the result with. The message
+// never carries the argv: the command that runs it was built from the
+// configuration at dispatch, and a message that re-stated the argv would be a
+// second answer to "what ran" that could drift from the first.
+type measuredRunMsg struct {
+	gen  int
+	kind measuredRunKind
+	head string
+	res  measured.Result
+	err  error
 }
 
 // measuredGitMsg carries one git-state measurement onto the update goroutine.
@@ -149,6 +264,125 @@ type measuredLocMsg struct {
 	commit string
 	result measured.LOCResult
 	err    error
+}
+
+// configureMeasured installs one project's declared commands. It is the only
+// place a runner is constructed in this package (T-05-30), and it is called
+// once, by the model's constructor.
+//
+// A failure here is a configuration the runner refuses before any command could
+// exist — a pattern that does not compile, a root that names no directory — and
+// it is returned rather than stored, because the caller is the one holding the
+// default key map and has to keep it. The one thing this function never does is
+// invent a command: the argv it will be asked to run is the loader's, and the
+// loader only ever hands back what the user's file spelled.
+func (m *model) configureMeasured(root string, cfg measured.Config) error {
+	runner, err := measured.NewRunner(root, cfg)
+	if err != nil {
+		return err
+	}
+	m.measured.cfg = cfg
+	m.measured.runner = runner
+	return nil
+}
+
+// measuredDeclaresCommands reports whether the project's configuration declares
+// at least one command this interface can run, and it is what the disclosure
+// asks rather than "is there a configuration file": a file that declares only
+// exclusions configures the walk, not a command, and a sentence promising to
+// run the user's commands would be a sentence about nothing.
+func (m *model) measuredDeclaresCommands() bool {
+	return m.measured.cfg.BuildDeclared() || m.measured.cfg.TestDeclared()
+}
+
+// startMeasuredRun dispatches one configured command, and it is the only way a
+// run ever starts (T-05-31): no schedule, no startup path and no filesystem
+// event reaches it, so a process the user declared exists only because the user
+// pressed the key that runs it.
+//
+// Three things are captured at dispatch rather than read when the result lands:
+// the epoch, so a superseded result is inert; the argv pair, so what runs is
+// the configuration as it was when the user asked; and the HEAD the model is
+// showing, which is the stamp D-08's freshness rule compares — a run is about
+// the commit it started at, and a checkout while it ran does not move it.
+//
+// The context is the model's measured lifetime, cancelled in Close: quitting
+// mid-build kills the process group, so the run cannot outlive the pane that
+// asked for it (T-05-34). While a run is in flight a second press — of either
+// key, because there is one runner — is ignored rather than queued.
+func (m *model) startMeasuredRun(kind measuredRunKind) tea.Cmd {
+	if m.measured.runner == nil || m.measured.running {
+		return nil
+	}
+	argv := m.measured.cfg.Build
+	if kind == runTest {
+		argv = m.measured.cfg.Test
+	}
+	m.measured.running = true
+	m.measured.runKind = kind
+	m.measured.runGen++
+	gen := m.measured.runGen
+	stamp := m.measured.head
+	ctx := m.measuredCtx
+	runner := m.measured.runner
+	return func() tea.Msg {
+		res, err := runner.Run(ctx, argv)
+		return measuredRunMsg{gen: gen, kind: kind, head: stamp, res: res, err: err}
+	}
+}
+
+// acceptMeasuredRun folds one landed run into the state. The caller has already
+// compared the message's epoch against the run epoch, so this is the answer to
+// the most recent press and the single-flight flag can be cleared.
+//
+// A failed dispatch — the command could not be started at all — leaves the held
+// result where it was and records the failure beside it. That is D-17's
+// keep-last-good discipline applied to a command rather than a traversal: "we
+// could not run your build" is not evidence about the build, and hiding the
+// last figure the reader had would be replacing a fact with an absence.
+func (m *model) acceptMeasuredRun(msg measuredRunMsg) {
+	m.measured.running = false
+	m.measured.runKind = 0
+	if msg.err != nil {
+		held := m.measuredRun(msg.kind)
+		held.err = msg.err
+		m.setMeasuredRun(msg.kind, held)
+		return
+	}
+	m.setMeasuredRun(msg.kind, measuredRunResult{res: msg.res, held: true, head: msg.head})
+}
+
+// measuredRun reports the outcome held for one command. It is the read side of
+// the two fields the section renders from, and a zero kind answers with the
+// build's zero value rather than panicking: no caller has a kind it did not
+// take from a binding.
+func (m *model) measuredRun(kind measuredRunKind) measuredRunResult {
+	if kind == runTest {
+		return m.measured.test
+	}
+	return m.measured.build
+}
+
+// setMeasuredRun stores one command's outcome.
+func (m *model) setMeasuredRun(kind measuredRunKind, r measuredRunResult) {
+	if kind == runTest {
+		m.measured.test = r
+		return
+	}
+	m.measured.build = r
+}
+
+// measuredRunCurrent reports whether kind's held result still describes the HEAD
+// the model is showing — the whole of D-08's staleness rule for a command.
+//
+// It is derived, never stored: there is no stale flag to set and no writer to
+// remember to call, so the marker cannot disagree with the two facts it is made
+// of. A result that was never held is not current, and neither is one whose
+// stamp is empty because no HEAD had been observed when it was dispatched —
+// "unknown" is not "the HEAD that was running".
+func (m *model) measuredRunCurrent(kind measuredRunKind) bool {
+	r := m.measuredRun(kind)
+	return r.held && m.measured.haveHead && r.head == m.measured.head
 }
 
 // measuredCurrent reports whether gen is still the live measured epoch. Every
@@ -229,9 +463,20 @@ func (m *model) startMeasuredRefresh() tea.Cmd {
 // An unborn repository's nil HEAD is a HEAD like any other: the first arrival
 // with one dispatches, because a tree with no commits still has untracked files
 // to count.
+//
+// It is also the one moment a held run's freshness can change, and that is why
+// the rows are recomposed here. The rule itself is derived (measuredRunCurrent)
+// and needs no recomposition to be true; the strings the section renders are
+// what need it, because they were composed on an earlier update and the
+// renderer reads no clock and no state. Recomputing here — at the trigger,
+// where the new HEAD has just been adopted — is what makes the marker appear
+// with the arrival rather than with whatever event comes next.
 func (m *model) measuredRefreshOnHead(head *string) tea.Cmd {
 	if !m.measuredHeadMoved(head) {
 		return nil
+	}
+	if m.refreshMeasuredAges(m.now()) {
+		m.syncBody()
 	}
 	return m.startMeasuredRefresh()
 }
