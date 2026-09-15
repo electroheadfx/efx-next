@@ -359,6 +359,82 @@ func TestRunnerTimeoutKillsGroup(t *testing.T) {
 	assertGroupGone(t, readGroupPid(t, pidfile), argv)
 }
 
+// runnerCallerBound is the bound the caller-ending cases give their runner: long
+// enough that it cannot fire while the caller's own context expires, so the
+// cause under test is the only one the run can end with.
+const runnerCallerBound = time.Minute
+
+// assertAbandoned is the shape every "the caller ended it" run has to have: no
+// figure at all, and an error that unwraps to the cause the caller brought. It
+// asserts on returned values rather than on the error's text — the strings are
+// the project's prose and the causes are the contract — and it names the flag's
+// absence first, because the flag is what the pair of cases exists to pin.
+func assertAbandoned(t *testing.T, got Result, err error, want error, argv []string) {
+	t.Helper()
+	if got.TimedOut {
+		t.Fatalf("Run(%s) reports TimedOut for a run its own bound never stopped: the flag is a claim about D-04's timeout, and a timeout invites raising a bound that was never reached",
+			strings.Join(argv, " "))
+	}
+	if err == nil {
+		t.Fatalf("Run(%s) = nil error, want the caller's own %v — the run was abandoned, not finished", strings.Join(argv, " "), want)
+	}
+	if !errors.Is(err, want) {
+		t.Fatalf("Run(%s) = %v, want an error that unwraps to %v through the runError chain", strings.Join(argv, " "), err, want)
+	}
+	if !reflect.DeepEqual(got, Result{}) {
+		t.Fatalf("Run(%s) returned %+v alongside the error, want the zero Result: a figure from a stream that was cut short cannot say how much of its evidence is missing", strings.Join(argv, " "), got)
+	}
+}
+
+// TestRunnerCallersDeadlineIsNotTheRunnersTimeout pins the flag from the side
+// that used to be absorbed into it: a caller's own deadline is a different
+// deadline from the one the runner configured, and a run it ended is abandoned
+// rather than stopped by the bound.
+//
+// The bound is a minute against a caller's fraction of a second, so whichever
+// timer fires, it cannot be the runner's. The group is asserted gone for the
+// reason the timeout case asserts it: the caller's ending takes the same kill
+// path, and a run reported as abandoned while a descendant still runs would be
+// an abandoned report over a live process.
+func TestRunnerCallersDeadlineIsNotTheRunnersTimeout(t *testing.T) {
+	root := t.TempDir()
+	pidfile := filepath.Join(root, "group.pid")
+	r, err := NewRunner(root, Config{Timeout: runnerCallerBound})
+	if err != nil {
+		t.Fatalf("NewRunner = %v, want no error", err)
+	}
+	argv := helperArgv(t, "spawn", pidfile)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	got, runErr := r.Run(ctx, argv)
+
+	assertAbandoned(t, got, runErr, context.DeadlineExceeded, argv)
+	assertGroupGone(t, readGroupPid(t, pidfile), argv)
+}
+
+// TestRunnerCallersCancellationIsNotTheRunnersTimeout is the pair's other half:
+// an explicit cancellation is abandoned on the same terms and unwraps to the
+// caller's cancellation. Two cases and not one, because the flag's meaning is
+// pinned from both directions — a fix that told the two caller endings apart
+// from each other but reported either as a timeout would pass a single case.
+func TestRunnerCallersCancellationIsNotTheRunnersTimeout(t *testing.T) {
+	r := newTestRunner(t, Config{Timeout: runnerCallerBound})
+	argv := helperArgv(t, "sleep", "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		cancel()
+	}()
+
+	got, err := r.Run(ctx, argv)
+
+	assertAbandoned(t, got, err, context.Canceled, argv)
+}
+
 func TestRunnerNoOrphanOnClose(t *testing.T) {
 	root := t.TempDir()
 	pidfile := filepath.Join(root, "group.pid")

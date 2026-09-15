@@ -40,6 +40,17 @@ import (
 // seconds still alive because a grandchild held a file descriptor open.
 const groupWaitDelay = 5 * time.Second
 
+// errRunTimeout is the runner's own bound as a cause rather than as an error: it
+// is what context.WithTimeoutCause is handed, so that the deadline this runner
+// configured can be told apart from a deadline the caller brought with it.
+//
+// It exists only to be compared and is never returned to a caller. The two
+// timers are indistinguishable by the error alone — a derived context reads
+// DeadlineExceeded whichever of them fired — and they mean different things to
+// the person reading the pane: one says the command was slow, the other says we
+// abandoned it. Telling them apart is the cause's whole job here.
+var errRunTimeout = errors.New("measured run: the configured timeout expired")
+
 // runError is the runner's typed failure: the operation it was performing, the
 // command it concerned, and the cause. It follows this project's other typed
 // errors (follow.Error, watch.Error, planningWatchError) in naming what it was
@@ -192,13 +203,18 @@ func (r *Runner) Timeout() time.Duration {
 //     was zero, and the error is nil. A build that fails is a result, not a
 //     runner failure — "your build is broken" and "we could not run your
 //     command" mean different things to the person reading the pane.
-//   - The run hit its timeout. TimedOut is set, the classification describes
-//     what the command said before it was stopped, and the error is nil. It is
-//     an outcome the pane states, not a fault.
-//   - The run was cancelled. The returned error wraps context.Canceled and the
-//     Result is the zero value: a partial count from a stream that was cut
+//   - The run hit its own configured bound. TimedOut is set, the classification
+//     describes what the command said before it was stopped, and the error is
+//     nil. It is an outcome the pane states, not a fault, and it is the only
+//     outcome that sets the flag.
+//   - The run was abandoned: the caller's own context ended mid-run. The
+//     returned error wraps the cause of that ending — context.Canceled for an
+//     explicit cancellation, the deadline for one the caller set itself — and
+//     the Result is the zero value: a partial count from a stream that was cut
 //     short is a figure that cannot say how much of its evidence is missing,
-//     and T-05-18 requires that every displayed figure can.
+//     and T-05-18 requires that every displayed figure can. A run the caller
+//     ended is deliberately not reported as a timeout: the flag is what the
+//     pane says this runner's bound did, and it did nothing.
 func (r *Runner) Run(ctx context.Context, argv []string) (Result, error) {
 	if r == nil || r.root == "" || r.timeout <= 0 {
 		return Result{}, &runError{Op: "run", Err: errors.New("the runner was not built by NewRunner: it has no directory and no bound")}
@@ -216,7 +232,10 @@ func (r *Runner) Run(ctx context.Context, argv []string) (Result, error) {
 		return Result{}, &runError{Op: "run", Argv: argv, Err: err}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, r.timeout)
+	// WithTimeoutCause and not WithTimeout: the cause is the only thing that
+	// distinguishes this bound from a deadline the caller's own context carries,
+	// and the outcome switch below reads it rather than the error.
+	runCtx, cancel := context.WithTimeoutCause(ctx, r.timeout, errRunTimeout)
 	defer cancel()
 
 	start := time.Now()
@@ -276,21 +295,32 @@ func (r *Runner) Run(ctx context.Context, argv []string) (Result, error) {
 		Classification: classifier.Classification(),
 	}
 
+	// The cause and not the error: runCtx derives from the caller's context, so
+	// its Err reads DeadlineExceeded whichever of the two timers fired, while
+	// its cause names the one that did — this runner's sentinel, or whatever
+	// ended the caller's own context. The arms below are decided on it, and the
+	// two deadlines are what the decision is for.
+	cause := context.Cause(runCtx)
+
 	switch {
 	case waitErr == nil:
 		// The command ran to completion under its own steam, however it exited.
+		// First, and deliberately: a command that finished before its context
+		// ended is a result whatever the context did afterwards.
 		return result, nil
 
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+	case errors.Is(cause, errRunTimeout):
 		// D-04's bound fired. What the command said before it was stopped is
 		// worth showing; the flag is what says why it stopped.
 		result.TimedOut = true
 		return result, nil
 
-	case runCtx.Err() != nil:
+	case cause != nil:
 		// The caller's own context ended mid-run: the run was abandoned rather
-		// than finished, so no figure from it is offered as one.
-		return Result{}, &runError{Op: "cancel", Argv: argv, Err: runCtx.Err()}
+		// than finished, so no figure from it is offered as one. The cause is
+		// what the caller is told, so a caller that set the deadline learns
+		// that its own deadline ended the run rather than this runner's bound.
+		return Result{}, &runError{Op: "cancel", Argv: argv, Err: cause}
 
 	default:
 		var exitErr *exec.ExitError
