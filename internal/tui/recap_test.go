@@ -2245,6 +2245,56 @@ func TestBuildOutputPage(t *testing.T) {
 		}
 	})
 
+	t.Run("a run whose evidence was cut short says so with its own count", func(t *testing.T) {
+		res := plantedRunResult()
+		res.TruncatedLines = 3
+		m := runFixtureModel(t, runBuild, res)
+		enterFixtureBuild(t, m, runBuild)
+
+		texts := rowTexts(m.recapBody())
+		notice := fmt.Sprintf("%d lines shortened to %d bytes", res.TruncatedLines, measured.MaxLineBytes)
+		if !containsLine(texts, notice) {
+			t.Fatalf("a run with %d shortened lines renders:\n%q", res.TruncatedLines, texts)
+		}
+		// The count is the result's own and not a comparison against the retained
+		// lines: the fixture is three cut against two held, so a page that
+		// recomputed the figure would state 2 and be caught by this.
+		if containsLine(texts, fmt.Sprintf("%d lines shortened to %d bytes", len(res.Errors), measured.MaxLineBytes)) {
+			t.Errorf("the notice recomputed the count from the retained lines:\n%q", texts)
+		}
+		// What the reader is looking at comes before what they are not: the cut
+		// qualifies the lines above it, the omission accounts for the absent ones.
+		cut, dropped := lineIndex(texts, notice), lineIndex(texts, buildPageOmission(res.DroppedErrors))
+		if cut < 0 || dropped < 0 || cut > dropped {
+			t.Errorf("the notices are met at %d and %d, want the shortened-lines notice before the omission notice:\n%q", cut, dropped, texts)
+		}
+		// A sentence with a count in it has to read as one at the count of one.
+		if got, want := buildPageTruncation(1), fmt.Sprintf("1 line shortened to %d bytes", measured.MaxLineBytes); got != want {
+			t.Errorf("the notice at one shortened line is %q, want %q", got, want)
+		}
+
+		// The same result leaves the measured row alone, and the pair of
+		// assertions is what pins the surface choice rather than describing it:
+		// the row is one line at the narrow tier's width and already carries the
+		// figure, the shortfall and the age, while a shortened line is a fact
+		// about the evidence — and the evidence is the page's.
+		clean := runFixtureModel(t, runBuild, plantedRunResult())
+		if m.measured.buildRow != clean.measured.buildRow {
+			t.Errorf("the shortened-line count changed the measured row:\n got %q\nwant %q", m.measured.buildRow, clean.measured.buildRow)
+		}
+		if strings.Contains(m.measured.buildRow, "shortened") {
+			t.Errorf("the measured row carries the page's truncation notice: %q", m.measured.buildRow)
+		}
+		// And a run that cut nothing renders none of it: the notice follows the
+		// count rather than being composed unconditionally.
+		enterFixtureBuild(t, clean, runBuild)
+		for _, text := range rowTexts(clean.recapBody()) {
+			if strings.Contains(text, "shortened") {
+				t.Errorf("a run that cut nothing renders a truncation notice: %q", text)
+			}
+		}
+	})
+
 	t.Run("a run with nothing to show says that rather than rendering empty", func(t *testing.T) {
 		res := plantedRunResult()
 		res.ExitCode, res.Errors, res.DroppedErrors = 0, nil, 0
@@ -2402,6 +2452,17 @@ func containsLine(texts []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// lineIndex is containsLine's positional sibling, for the assertion that is about
+// the order two rows are met in rather than about their presence.
+func lineIndex(texts []string, want string) int {
+	for i, text := range texts {
+		if text == want {
+			return i
+		}
+	}
+	return -1
 }
 
 // containsString reports whether a slice of cursor identities carries one.
