@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
 Plan: 4 of 10
 Status: Ready to execute
-Last activity: 2026-09-15 — Phase 05 execution started
+Last activity: 2026-09-15 — Completed quick task 260915-qg1: the recap root's measured rows are reachable by keyboard (WINDOWS #36)
 
 Progress: [████████░░] 80%
 
@@ -276,6 +276,7 @@ None yet.
 |---|-------------|------|--------|-----------|
 | 260913-u1i | Fix LOG-08 freeze gap in Phase 2: a commit arriving while the user reads older history must not move the visible band (compensate the frozen YOffset by the prepended rows in `setWindow`) | 2026-09-13 | 1785547 | [260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi](./quick/260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi/) |
 | 260915-c5e | Re-measure the live-tree literals after phase 05's directory landed (5 directories, 0 declared phases without one) and repoint the stale comments at the three fixture tests pinning the declared-without-a-directory property | 2026-09-15 | 0736266 | [260915-c5e-re-measure-the-live-tree-test-literals-b](./quick/260915-c5e-re-measure-the-live-tree-test-literals-b/) |
+| 260915-qg1 | Fix the recap root's keyboard reachability defect (WINDOWS #36 / 05-UI-REVIEW B-1): a movement key at the end of the cursor's path falls through to the viewport, so the Measured rows below the last selectable row are reachable at 45x24 — the golden now freezes the scrolled frame | 2026-09-15 | 56ca59a | [260915-qg1-fix-the-recap-root-keyboard-reachability](./quick/260915-qg1-fix-the-recap-root-keyboard-reachability/) |
 
 ## Deferred Items
 
