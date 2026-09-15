@@ -210,7 +210,7 @@ Plans:
   4. Every KPI is visibly sourced as derived or measured, and measured values display staleness.
   5. Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing.
 
-**Plans**: 7/7 plans executed
+**Plans**: 7/7 plans executed, plus 3 gap-closure plans (05-08 … 05-10) from `05-VERIFICATION.md`
 Plans:
 **Wave 1**
 
@@ -239,6 +239,12 @@ Plans:
 **Wave 7** *(blocked on Wave 6 completion)*
 
 - [x] 05-07-PLAN.md — The soak, the orphan round and the read-only round
+
+**Gap closure** *(from `05-VERIFICATION.md`; waves 1–2)*
+
+- [ ] 05-08-PLAN.md — State the retained failures: the refused configuration and the two failed refreshes
+- [ ] 05-09-PLAN.md — The `exclude:` contract: file-shaped entries are honored, and the README's example is tested
+- [ ] 05-10-PLAN.md — The three warnings: the caller's deadline, the plan level's index, and the shortened lines
 
 **UI hint**: yes
 
