@@ -87,11 +87,20 @@ type loadSpy struct{ budgets []int }
 func (s *loadSpy) launch(budget int) { s.budgets = append(s.budgets, budget) }
 func (s *loadSpy) count() int        { return len(s.budgets) }
 
+// testProjectRoot is the project root every in-process model is built over: a
+// path that does not exist, so the measured refresh's traversal fails on the
+// chdir before it can fork anything. A model built over the empty string would
+// run its traversal in whatever directory the test binary was started from —
+// the developer's own checkout — which is the one dependency a unit test must
+// not have. The models that need a real root (the production planning source)
+// assign m.projectRoot themselves.
+const testProjectRoot = "/nonexistent/gsd-test-project-root"
+
 // newTestModelLimit is newTestModel with a caller-chosen follower budget, for
 // the load-lifecycle tests whose assertions are about the budget boundary.
 func newTestModelLimit(profile render.Profile, limit int) (*model, *loadSpy) {
 	spy := &loadSpy{}
-	m := newModel(context.Background(), watch.Roots{GitDir: "/nonexistent/git", CommonDir: "/nonexistent/common"}, follow.Options{Limit: limit}, Options{Profile: profile})
+	m := newModel(context.Background(), watch.Roots{GitDir: "/nonexistent/git", CommonDir: "/nonexistent/common"}, follow.Options{Limit: limit}, Options{Profile: profile, ProjectRoot: testProjectRoot})
 	m.now = func() time.Time { return fixedNow }
 	m.send = func(tea.Msg) {}
 	m.launchLoad = spy.launch
@@ -303,6 +312,44 @@ func pressKey(m *model, msg tea.KeyPressMsg) tea.Cmd {
 
 // runCmd evaluates a tea.Cmd the way the event loop would.
 func runCmd(cmd tea.Cmd) tea.Msg { return cmd() }
+
+// runCmdTree evaluates a command the way the event loop does when the command
+// is a batch: a tea.BatchMsg is not a message the model ever sees, it is the
+// runtime's instruction to evaluate each command it carries, so a test that
+// called cmd() once would hand Update the batch itself and drop every message
+// inside it. Entering the recap and pressing `r` in it both carry two
+// independent commands (a parse and a measurement), which is why a test that
+// drives those paths has to expand the batch rather than deliver it.
+//
+// A command that returns nothing — a bare goroutine launch, which is how the
+// follower and the planning source are started — delivers nothing, exactly as
+// it does under the runtime.
+//
+// Every measured message the tree produced is returned, in the order it was
+// delivered, so a test can count dispatches by reading the commands a message
+// returned rather than by inventorying goroutines.
+func runCmdTree(t *testing.T, m *model, cmd tea.Cmd) []measuredGitMsg {
+	t.Helper()
+	if cmd == nil {
+		return nil
+	}
+	switch msg := cmd().(type) {
+	case tea.BatchMsg:
+		var all []measuredGitMsg
+		for _, c := range msg {
+			all = append(all, runCmdTree(t, m, c)...)
+		}
+		return all
+	case measuredGitMsg:
+		m.Update(msg)
+		return []measuredGitMsg{msg}
+	case nil:
+		return nil
+	default:
+		m.Update(msg)
+		return nil
+	}
+}
 
 // TestHelpMode pins the help overlay's mode ladder: `?` opens it, `?`, `Esc`
 // and `q` close it, and the overlay takes the body region over while the log

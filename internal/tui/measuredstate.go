@@ -23,7 +23,8 @@ import (
 
 // measuredState is the measured side's slice of the model: the last git state
 // that was actually derived, whether one has ever been derived, the epoch of
-// the most recent dispatch, and the last failure.
+// the most recent dispatch, the last failure, and the HEAD the last dispatch
+// was triggered by.
 //
 // gen is the dispatch epoch, not the value's age: it is incremented when a
 // refresh starts and compared when a result lands, so two refreshes in flight
@@ -49,6 +50,16 @@ type measuredState struct {
 	// looking at is not blanked by a refresh that could not run, and it keeps
 	// the age of the traversal that actually produced it (D-17).
 	err error
+	// head is the HEAD the measured side last refreshed on, and haveHead says a
+	// HEAD has been observed at all. The pair is D-10's third trigger's memory:
+	// the model dispatches a measured refresh only when an arrival's HEAD
+	// differs from this one, so a repository event that did not move HEAD — a
+	// tag landing, a gc rewriting packed-refs, a branch created — costs no
+	// subprocess. It carries haveHead for the reason haveGit does: the empty
+	// string is a legitimate value (an unborn repository resolves no HEAD) and
+	// cannot stand for "nothing observed yet".
+	head     string
+	haveHead bool
 }
 
 // measuredGitMsg carries one git-state measurement onto the update goroutine.
@@ -67,6 +78,51 @@ type measuredGitMsg struct {
 // writes the epoch.
 func (m *model) measuredCurrent(gen int) bool {
 	return m.measured.gen == gen
+}
+
+// startMeasuredGitRefresh begins one measured refresh: it takes the next epoch
+// and returns the command that derives the git state under it. It is the only
+// place a measured epoch is incremented, so a supersession can only ever be a
+// second refresh actually starting — one helper, three call sites (D-10), and
+// no way for a stale generation to arise by accident.
+//
+// The command's context is the model's measured lifetime, derived once by the
+// constructor and cancelled in Close, never the lifetime of the message that
+// triggered it: a traversal in flight when the user quits is cancelled rather
+// than left to finish into a program that has gone.
+func (m *model) startMeasuredGitRefresh() tea.Cmd {
+	m.measured.gen++
+	return measuredGitCmd(m.measuredCtx, m.projectRoot, m.measured.gen)
+}
+
+// measuredRefreshOnHead is D-10's git-event trigger, and the only caller of
+// measuredHeadMoved. It dispatches a refresh when the arrival's HEAD differs
+// from the one the measured side last saw, and nothing at all when it does not:
+// the follower's own fingerprint gate has already established that something
+// observable changed, and this narrows that to the change the counts are about.
+//
+// An unborn repository's nil HEAD is a HEAD like any other: the first arrival
+// with one dispatches, because a tree with no commits still has untracked files
+// to count.
+func (m *model) measuredRefreshOnHead(head *string) tea.Cmd {
+	if !m.measuredHeadMoved(head) {
+		return nil
+	}
+	return m.startMeasuredGitRefresh()
+}
+
+// measuredHeadMoved adopts head as the last HEAD observed and reports whether
+// it moved. It is the trigger's whole memory, and it is kept here rather than on
+// the log side because nothing about the log's rendering depends on it — only
+// the measured refresh does.
+func (m *model) measuredHeadMoved(head *string) bool {
+	next := ""
+	if head != nil {
+		next = *head
+	}
+	moved := !m.measured.haveHead || m.measured.head != next
+	m.measured.head, m.measured.haveHead = next, true
+	return moved
 }
 
 // measuredGitCmd derives one git-state measurement off the update goroutine.

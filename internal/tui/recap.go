@@ -260,11 +260,16 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 		// source — it bypasses the debounce but never the serialization — and a
 		// source that is not running is started instead, which is the recovery
 		// for one that could not register.
+		//
+		// D-10's second trigger rides the same key for the same reason: `r` asks
+		// the model to re-read what it is showing, and the measured figures are
+		// part of what the recap root shows. It is not conditional on the parse
+		// succeeding, and it is not a schedule.
 		if src := m.planningRunning(); src != nil {
 			src.Force()
-			return nil
+			return m.startMeasuredGitRefresh()
 		}
-		return m.startPlanningSource()
+		return tea.Batch(m.startPlanningSource(), m.startMeasuredGitRefresh())
 	case keyMatches(msg, m.keys.Up, m.keys.Down, m.keys.PageDown, m.keys.PageUp,
 		m.keys.HalfDown, m.keys.HalfUp):
 		if m.recapScrollsViewport() {

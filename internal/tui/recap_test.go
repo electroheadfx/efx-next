@@ -15,6 +15,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/lmarques/efx-next/internal/gsd"
+	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/render"
 )
 
@@ -114,11 +115,11 @@ func enterRecapView(t *testing.T, m *model) {
 	if cmd == nil {
 		t.Fatal("entering the recap returned no source command")
 	}
-	if msg := cmd(); msg != nil {
-		// A failed registration returns a planningWatchErrMsg rather than
-		// starting a loop: land it like any other message.
-		m.Update(msg)
-	}
+	// The entry carries two commands — the parse and the measured refresh — so
+	// the batch is expanded the way the runtime expands it. A failed
+	// registration surfaces from inside it as a planningWatchErrMsg, which is
+	// landed like any other message.
+	runCmdTree(t, m, cmd)
 	landRecapParse(t, m)
 }
 
@@ -1060,6 +1061,12 @@ func TestRecapFixtureFacts(t *testing.T) {
 		}
 		m2 := newTestModel(render.Profile{})
 		m2.width, m2.height = 80, 24
+		// The same source wiring the harness uses, so the parse is the only
+		// difference between the two models: a second model whose production
+		// source also registered a watch set would be comparing two wirings as
+		// well as two parses, and the banner its failed registration raises would
+		// be a difference this test claims to be about the fixture's contents.
+		installStubSource(m2)
 		m2.recapParse = func() (gsd.Model, error) { return parsedAgain, nil }
 		enterRecapView(t, m2)
 		// The band is not part of the parse, and so is not part of the provenance
@@ -1668,6 +1675,106 @@ func TestRecapMeasuredPosition(t *testing.T) {
 	t.Run("the populated band fits every pane the KPI frames are held at", func(t *testing.T) {
 		m, _ := recapFixtureModel(t)
 		assertKPIFrameFits(t, m)
+	})
+}
+
+// TestGitStateRefreshTriggers pins D-10's triggers and the two silences that
+// make them a rule rather than an aspiration: the measured git state is
+// re-derived on entering the recap, on `r` in it, and on a repository event that
+// moved HEAD — and on nothing else, which is what keeps a git event that did not
+// move HEAD free and the label ticker label-only.
+//
+// Each case is counted twice, from two instruments that cannot agree by
+// accident. The returned commands are expanded the way the event loop expands
+// them and the measured messages they produce are counted directly; beside that,
+// the epoch is read across the message, and it is a faithful dispatch counter
+// because startMeasuredGitRefresh is the only place that increments it. The
+// label tick's command is deliberately not evaluated: it is the 60-second
+// re-arm, and invoking it would park the test rather than prove anything the
+// epoch has not already stated.
+func TestGitStateRefreshTriggers(t *testing.T) {
+	// head is the pointer a log.Window carries: nil in an unborn repository, and
+	// otherwise the commit the window was extracted at.
+	head := func(sha string) *string { return &sha }
+	// arrival is one git event: the follower emits a window only when its
+	// fingerprint moved, and the window carries the HEAD it moved to.
+	arrival := func(sha string) windowMsg {
+		return windowMsg{gen: 0, win: log.Window{Head: head(sha), Commits: []log.Commit{}}}
+	}
+
+	t.Run("entering the recap dispatches exactly one measurement", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+
+		before := m.measured.gen
+		cmd := pressKey(m, tabMsg())
+		if got := m.measured.gen - before; got != 1 {
+			t.Fatalf("entering the recap advanced the epoch by %d, want exactly 1", got)
+		}
+		if got := runCmdTree(t, m, cmd); len(got) != 1 {
+			t.Fatalf("entering the recap returned %d measured commands, want exactly 1", len(got))
+		}
+	})
+
+	t.Run("r dispatches exactly one measurement and builds no second source", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		enterRecapView(t, m)
+
+		before := m.measured.gen
+		cmd := pressKey(m, keyMsg('r'))
+		if got := m.measured.gen - before; got != 1 {
+			t.Fatalf("`r` advanced the epoch by %d, want exactly 1", got)
+		}
+		if got := runCmdTree(t, m, cmd); len(got) != 1 {
+			t.Fatalf("`r` returned %d measured commands, want exactly 1", len(got))
+		}
+	})
+
+	t.Run("a git event that moved HEAD dispatches exactly one measurement", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		// The first arrival teaches the measured side which HEAD it is looking
+		// at. It dispatches too — a tree with no commits still has untracked
+		// files to count — and that dispatch is consumed here so the case below
+		// measures the move rather than the first sight.
+		m.Update(arrival("first"))
+
+		before := m.measured.gen
+		_, cmd := m.Update(arrival("second"))
+		if got := m.measured.gen - before; got != 1 {
+			t.Fatalf("a moved HEAD advanced the epoch by %d, want exactly 1", got)
+		}
+		if got := runCmdTree(t, m, cmd); len(got) != 1 {
+			t.Fatalf("a moved HEAD returned %d measured commands, want exactly 1", len(got))
+		}
+	})
+
+	t.Run("a git event that did not move HEAD dispatches none", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+		m.Update(arrival("same"))
+
+		before := m.measured.gen
+		_, cmd := m.Update(arrival("same"))
+		if got := m.measured.gen - before; got != 0 {
+			t.Fatalf("an unchanged HEAD advanced the epoch by %d, want none", got)
+		}
+		if got := runCmdTree(t, m, cmd); len(got) != 0 {
+			t.Fatalf("an unchanged HEAD returned %d measured commands, want none", len(got))
+		}
+	})
+
+	t.Run("the label tick dispatches none", func(t *testing.T) {
+		m := switchTestModel(t, 24)
+
+		before := m.measured.gen
+		_, cmd := m.Update(labelTickMsg(fixedNow))
+		if got := m.measured.gen - before; got != 0 {
+			t.Fatalf("the label tick advanced the epoch by %d, want none: the ticker is label-only", got)
+		}
+		// The tick always re-arms, and what it re-arms is the ticker: a command
+		// that is nil here would mean the chain had stopped, which is a
+		// different defect from a measurement riding it.
+		if cmd == nil {
+			t.Error("the label tick did not re-arm, so the chain would stop")
+		}
 	})
 }
 
@@ -3128,9 +3235,12 @@ func TestRecapLifetime(t *testing.T) {
 		// is the same key the log view uses, and here it reaches the source that
 		// already exists rather than building a second one — the debounce is what
 		// is bypassed, never the serialization or the source's identity.
-		if cmd := pressKey(m, keyMsg('r')); cmd != nil {
-			t.Fatal("the retry of a running source returned a command, want none")
-		}
+		//
+		// The command the key returns is D-10's measured refresh riding the same
+		// press, and nothing else: the source is forced in place, so the
+		// assertion below is that no second one was constructed, not that no
+		// command came back.
+		pressKey(m, keyMsg('r'))
 		if runs, forces, closes := stub.counts(); forces != 1 {
 			t.Fatalf("the retry forced %d parses, want 1 (run %d, closed %d)", forces, runs, closes)
 		}
@@ -3210,11 +3320,11 @@ func TestRecapLifetime(t *testing.T) {
 
 		enter := func(leg string) {
 			t.Helper()
-			if cmd := pressKey(m, tabMsg()); cmd == nil {
+			cmd := pressKey(m, tabMsg())
+			if cmd == nil {
 				t.Fatalf("[%s] entering the recap returned no source command", leg)
-			} else if msg := cmd(); msg != nil {
-				m.Update(msg)
 			}
+			runCmdTree(t, m, cmd)
 			// The opening parse is the first thing the entry promises: wait for
 			// it on the source's own emit seam and land it as the loop would.
 			_, pm := awaitParse(t, msgs, 5*time.Second)
@@ -3263,13 +3373,13 @@ func TestRecapLifetime(t *testing.T) {
 		}
 		m.newPlanningSource = failing
 
-		if cmd := pressKey(m, tabMsg()); cmd == nil {
+		cmd := pressKey(m, tabMsg())
+		if cmd == nil {
 			t.Fatal("entering the recap returned no source command")
-		} else if msg := cmd(); msg == nil {
-			t.Fatal("a failed registration returned no message")
-		} else {
-			m.Update(msg)
 		}
+		// The entry's batch carries the parse and the measurement: expanding it
+		// is what delivers the failed registration's planningWatchErrMsg.
+		runCmdTree(t, m, cmd)
 		if !m.planningDegraded || m.planningErr == nil {
 			t.Fatalf("the failed registration left degraded=%v err=%v, want the banner up with the error kept",
 				m.planningDegraded, m.planningErr)
@@ -3285,11 +3395,11 @@ func TestRecapLifetime(t *testing.T) {
 
 		// A retry that fails again keeps the banner up: the verdict is the
 		// registration's, never the key's.
-		if cmd := pressKey(m, keyMsg('r')); cmd == nil {
+		cmd = pressKey(m, keyMsg('r'))
+		if cmd == nil {
 			t.Fatal("the retry returned no source command")
-		} else if msg := cmd(); msg != nil {
-			m.Update(msg)
 		}
+		runCmdTree(t, m, cmd)
 		if !m.planningDegraded {
 			t.Fatal("a failed retry cleared the banner")
 		}
@@ -3314,11 +3424,11 @@ func TestRecapLifetime(t *testing.T) {
 		// Re-entry attempts registration again — still failing, still loud — and
 		// then a retry that actually registers is what clears the banner. The
 		// key press itself clears nothing.
-		if cmd := pressKey(m, tabMsg()); cmd == nil {
+		cmd = pressKey(m, tabMsg())
+		if cmd == nil {
 			t.Fatal("re-entry returned no source command")
-		} else if msg := cmd(); msg != nil {
-			m.Update(msg)
 		}
+		runCmdTree(t, m, cmd)
 		if !m.planningDegraded {
 			t.Fatal("the second failed registration did not raise the banner")
 		}
@@ -3328,15 +3438,14 @@ func TestRecapLifetime(t *testing.T) {
 			stub.parse, stub.gen, stub.emit = parse, gen, emit
 			return stub, nil
 		}
-		cmd := pressKey(m, keyMsg('r'))
+		cmd = pressKey(m, keyMsg('r'))
 		if !m.planningDegraded {
 			t.Fatal("the retry key alone cleared the banner")
 		}
 		if cmd == nil {
 			t.Fatal("the retry returned no source command")
-		} else if msg := cmd(); msg != nil {
-			m.Update(msg)
 		}
+		runCmdTree(t, m, cmd)
 		if m.planningDegraded {
 			t.Fatal("a registration that succeeded did not clear the banner")
 		}

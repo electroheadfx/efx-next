@@ -82,12 +82,22 @@ const (
 // Options carries the CLI-chosen inputs the TUI runs with. It is a struct
 // rather than another positional parameter so Run's surface stays readable as
 // the phase grows (RESEARCH's recommendation), and it is the only place the
-// project root enters this package: the recap's parse seam reads it, and no
-// code path here calls os.Getwd (D-10).
+// project root enters this package: the recap's parse seam reads it, the
+// measured status traversal resolves against it, and no code path here calls
+// os.Getwd — the CLI resolves the root and hands it over (D-10).
 type Options struct {
 	Profile render.Profile
-	// ProjectRoot is the repository's working-tree root, derived CLI-side
-	// exactly as runRecap derives it: the discovered git directory's parent.
+	// ProjectRoot is the repository's working-tree top level as
+	// git.WorktreeRoot resolves it — `git rev-parse --show-toplevel`, absolutised
+	// CLI-side and passed through unchanged.
+	//
+	// It is deliberately not the discovered git directory's parent: inside a
+	// linked worktree the git directory is <main>/.git/worktrees/<name>, whose
+	// parent is a path inside the main checkout's .git with no work tree above
+	// it, so both the recap's parse and the measured status traversal would
+	// resolve against the wrong tree. This field carries the tree the process is
+	// standing in, whether that is an ordinary checkout, a subdirectory or a
+	// linked worktree.
 	ProjectRoot string
 }
 
@@ -244,12 +254,23 @@ type model struct {
 	// by the constructor.
 	newPlanningSource func(root string, parse func() (gsd.Model, error), gen int, emit func(tea.Msg)) (planningSource, error)
 	// measured is the measured side's state: the last git state derived for
-	// this repository, its dispatch epoch and its last failure (D-11). It is a
-	// field of the model for the recap's own reason — the value outlives the
-	// frame that showed it — and it is written only on the update goroutine, so
-	// it needs no lock. It carries no measured value into this package's
-	// published surfaces: measured values are dashboard-only (D-13).
+	// this repository, its dispatch epoch, its last failure and the HEAD its
+	// last dispatch was triggered by (D-11). It is a field of the model for the
+	// recap's own reason — the value outlives the frame that showed it — and it
+	// is written only on the update goroutine, so it needs no lock. It carries
+	// no measured value into this package's published surfaces: measured values
+	// are dashboard-only (D-13).
 	measured measuredState
+	// measuredCtx is the measured side's lifetime: every refresh derives its
+	// context from this one, so a traversal in flight when the program quits is
+	// cancelled instead of running on into a gone program. Unlike the follower
+	// and the planning source there is nothing to close — a traversal holds no
+	// descriptors past its own execution — so cancel is the whole of the
+	// teardown. Both fields are written once by the constructor and read by
+	// Close, and context.CancelFunc is safe to call more than once, so neither
+	// needs mu.
+	measuredCtx    context.Context
+	measuredCancel context.CancelFunc
 	// loading is true while one extraction is in flight (D-07: at most one).
 	// It is what the trailing status row reports and what makes a second
 	// request a no-op.
@@ -378,12 +399,19 @@ func newModel(ctx context.Context, roots watch.Roots, opts follow.Options, optio
 	h.FullSeparator = "    "
 	h.Ellipsis = ""
 
+	// The measured side's lifetime is its own child of the program's: a refresh
+	// is not the follower and must not be cancelled by a follower rebuild, and
+	// Close cancels this one alone.
+	measuredCtx, measuredCancel := context.WithCancel(ctx)
+
 	m := &model{
-		ctx:     ctx,
-		roots:   roots,
-		opts:    opts,
-		profile: options.Profile,
-		win:     log.Window{Commits: []log.Commit{}},
+		ctx:            ctx,
+		roots:          roots,
+		opts:           opts,
+		profile:        options.Profile,
+		measuredCtx:    measuredCtx,
+		measuredCancel: measuredCancel,
+		win:            log.Window{Commits: []log.Commit{}},
 		// The pane is never blank at launch: the first frame carries the
 		// loading row until the follower's initial emission lands, and Init
 		// arms the tick chain that animates it.
@@ -490,6 +518,12 @@ func (m *model) Init() tea.Cmd {
 // running — on every exit path, including a recovered panic (runTUI defers it).
 // It is idempotent and safe to call from any goroutine.
 func (m *model) Close() {
+	// The measured side has nothing to release but its context: a traversal in
+	// flight is cancelled here rather than left to finish into a program that
+	// has gone. Cancelling before the lock is deliberate — it touches no field
+	// Close guards, and a refresh that returns on the cancellation lands on an
+	// update goroutine that Program.Run has already stopped.
+	m.measuredCancel()
 	m.mu.Lock()
 	f := m.follower
 	m.follower = nil
@@ -521,7 +555,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// (decision lock: no generation counter).
 		m.degraded = false
 		m.clearCopy()
-		return m, m.setWindow(msg.win)
+		// D-10's git-event trigger rides the arrival: a window is emitted only
+		// when the follower's own fingerprint moved, and the measured refresh is
+		// narrowed further to the arrivals that moved HEAD. It is batched rather
+		// than sequenced, because the two share nothing but the event that
+		// produced them — the window is applied to the frame, the measurement is
+		// derived off it.
+		return m, tea.Batch(m.setWindow(msg.win), m.measuredRefreshOnHead(msg.win.Head))
 
 	case followErrMsg:
 		if !m.current(msg.gen) {
@@ -1053,7 +1093,11 @@ func (m *model) cycleView() tea.Cmd {
 		return nil
 	}
 	m.setView(viewRecap)
-	return m.enterRecap()
+	// D-10's first trigger: entering the recap derives the measured side beside
+	// the parse it starts. The two are independent commands with independent
+	// failure stories — a git status that fails must not delay or fail the
+	// parse — so they are batched, not sequenced.
+	return tea.Batch(m.enterRecap(), m.startMeasuredGitRefresh())
 }
 
 // cursorRow is the gutter's cursor-row accessor: the row the selection marker

@@ -107,10 +107,19 @@ func runTUI(args []string) int {
 	// The model receives the same two-root watch set runFollow constructs: it is
 	// what a degraded `r` rebuilds the watcher from, and it must be the roots
 	// the follower was originally built on (D-13). The project root rides the
-	// options struct, derived here exactly as runRecap derives it (D-10): the
-	// recap parses the root the CLI resolved, and the TUI package never calls
-	// os.Getwd.
-	root := filepath.Dir(gitDir)
+	// options struct, resolved here exactly as runRecap resolves it (D-10): the
+	// work tree's top level, the tree the process is standing in — an ordinary
+	// checkout, a subdirectory and a linked worktree alike. The empty dir is
+	// this process's own working directory, the one Discover resolved the
+	// repository from, so the root is never re-derived from a path that has
+	// already been absolutised. The TUI package never calls os.Getwd: the root
+	// is resolved here and handed over.
+	root, err := git.WorktreeRoot(ctx, "")
+	if err != nil {
+		// A repository whose top level cannot be resolved must still render: the
+		// derivation this function replaced is the fallback, never an exit.
+		root = filepath.Dir(gitDir)
+	}
 	err = tui.Run(ctx, watch.Roots{GitDir: gitDir, CommonDir: commonDir}, follow.Options{Limit: defaultLimit},
 		tui.Options{Profile: profile, ProjectRoot: root})
 	code := tui.ExitCode(err)
@@ -264,10 +273,22 @@ func runRecap(args []string) int {
 		return exitFailure
 	}
 
-	// D-10: the project root is the discovered git directory's parent, never
-	// os.Getwd. Running from a subdirectory therefore reads the same tree as
-	// running from the root.
-	root := filepath.Dir(gitDir)
+	// D-10: the project root is the work tree's top level as git reports it,
+	// never os.Getwd's literal result and never the discovered git directory's
+	// parent — inside a linked worktree that parent is
+	// <main>/.git/worktrees/<name>, a path with no work tree above it and no
+	// `.planning/` under it. Running from a subdirectory therefore reads the
+	// same tree as running from the root, and a linked worktree reads its own.
+	// The empty dir is this process's working directory: the one Discover
+	// resolved the repository from, so nothing is re-derived from an
+	// already-absolutised path.
+	root, err := git.WorktreeRoot(ctx, "")
+	if err != nil {
+		// An unresolvable top level is a degradation, not an exit: a bare-ish or
+		// otherwise unusual repository still gets its report from the previous
+		// derivation rather than a failure message.
+		root = filepath.Dir(gitDir)
+	}
 	m, err := gsd.Parse(root)
 	if err != nil {
 		// Only the two typed input failures reach here — an unreadable

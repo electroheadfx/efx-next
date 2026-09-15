@@ -637,9 +637,9 @@ func TestPlanningBanner(t *testing.T) {
 		if cmd == nil {
 			t.Fatal("entering the recap returned no source command")
 		}
-		if msg := cmd(); msg != nil {
-			m.Update(msg)
-		}
+		// The entry's batch carries the parse and the measurement: expanding it
+		// is what delivers the failed registration's planningWatchErrMsg.
+		runCmdTree(t, m, cmd)
 		if !m.planningDegraded || m.recap.valid {
 			t.Fatalf("the failed registration left degraded %v and valid %v, want true and false",
 				m.planningDegraded, m.recap.valid)
@@ -665,9 +665,7 @@ func TestPlanningBanner(t *testing.T) {
 		if cmd == nil {
 			t.Fatal("the retry of a failed registration returned no source command")
 		}
-		if msg := cmd(); msg != nil {
-			m.Update(msg)
-		}
+		runCmdTree(t, m, cmd)
 		if m.planningDegraded {
 			t.Error("the successful registration left the banner raised")
 		}
