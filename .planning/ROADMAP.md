@@ -210,7 +210,7 @@ Plans:
   4. Every KPI is visibly sourced as derived or measured, and measured values display staleness.
   5. Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing.
 
-**Plans**: 10/10 plans executed, plus 3 gap-closure plans (05-08 … 05-10) from `05-VERIFICATION.md`
+**Plans**: 10/10 plans executed, plus 3 gap-closure plans (05-08 … 05-10) from `05-VERIFICATION.md` and 2 gap-closure plans (05-11 … 05-12) from `05-UAT.md`
 Plans:
 **Wave 1**
 
@@ -245,6 +245,11 @@ Plans:
 - [x] 05-08-PLAN.md — State the retained failures: the refused configuration and the two failed refreshes
 - [x] 05-09-PLAN.md — The `exclude:` contract: file-shaped entries are honored, and the README's example is tested
 - [x] 05-10-PLAN.md — The three warnings: the caller's deadline, the plan level's index, and the shortened lines
+
+**Gap closure (UAT)** *(from `05-UAT.md` G-05-1; waves 3–4)*
+
+- [ ] 05-11-PLAN.md — The Measured block becomes the KPI surface: the gated primitives, the cards and the regenerated frames
+- [ ] 05-12-PLAN.md — The two-column root: the KPI block beside Position, the remaining sections distributed
 
 **UI hint**: yes
 
