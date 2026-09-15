@@ -99,6 +99,21 @@ func locAt(t *testing.T, r *locRepo) LOCResult {
 	return res
 }
 
+// locAtWith measures the fixture's HEAD under a configuration, and fails the
+// test if the walk could not be completed at all.
+//
+// It is a sibling of locAt rather than a parameter on it: every other case in
+// this file measures the zero configuration, and threading a configuration
+// through locAt would touch all of them to serve the few that need one.
+func locAtWith(t *testing.T, r *locRepo, cfg Config) LOCResult {
+	t.Helper()
+	res, err := Loc(context.Background(), r.dir, r.head(), cfg)
+	if err != nil {
+		t.Fatalf("Loc: %v", err)
+	}
+	return res
+}
+
 // baselineGo is the fixture's source file, small enough that its three figures
 // are counted by hand here rather than taken from a run of the code under test.
 // A fixture whose expected counts came from the implementation would agree with
@@ -231,6 +246,39 @@ func TestLocExclusions(t *testing.T) {
 			if e.Path == "NOTES.qqzz" {
 				t.Errorf("NOTES.qqzz is listed as excluded by %q; it was admitted and its language could not be resolved", e.Rule)
 			}
+		}
+	})
+
+	t.Run("a file the user's own entry names is left out of the figure, and the figure does not move", func(t *testing.T) {
+		// The .gen.go file is a Go file like any other: nothing but the
+		// configured entry keeps it out, so if the entry reached the chain and
+		// died before the walk, these totals grow.
+		r.write("internal/api/x.gen.go", "package api\n\nvar Z = 3\n")
+		r.commit("a file the user's own entry names")
+
+		cfg := Config{Exclude: []string{"*.gen.go"}}
+		res := locAtWith(t, r, cfg)
+		if got := res.totals(); got != baselineFigures {
+			t.Errorf("totals = %+v, want %+v: the file the configured entry names was counted", got, baselineFigures)
+		}
+		want := []Exclusion{
+			{Path: "a/b/vendor/nested/nested.go", Rule: "vendor/"},
+			{Path: "internal/api/x.gen.go", Rule: "*.gen.go"},
+			{Path: "internal/gen/zz_generated.go", Rule: RuleGeneratedCode},
+			{Path: "vendor/dep/dep.go", Rule: "vendor/"},
+			{Path: "web/app.min.js", Rule: "*.min.js"},
+		}
+		if !reflect.DeepEqual(res.Excluded, want) {
+			t.Errorf("Excluded = %+v, want %+v", res.Excluded, want)
+		}
+
+		// And the walk stays a function of the commit: a second run over the
+		// same commit, under the same entry, yields the same lists in the same
+		// order — the property the caller's cache is built on.
+		again := locAtWith(t, r, cfg)
+		res.MeasuredAt, again.MeasuredAt = time.Time{}, time.Time{}
+		if !reflect.DeepEqual(res, again) {
+			t.Errorf("two runs of the configured walk disagree:\nfirst  = %+v\nsecond = %+v", res, again)
 		}
 	})
 

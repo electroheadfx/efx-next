@@ -135,6 +135,13 @@ type Excluder struct {
 	// contractual: a file matched by both a built-in and a configured rule
 	// reports the built-in, and the reported rule is what a user reads.
 	configured []pattern
+
+	// files is the same entries read as rules about files, tried fourth. They
+	// are consulted after configured and never instead of it, so the order
+	// stays one sentence — built-in directories, built-in filenames, the user's
+	// entries as directories, the user's entries as files — and a path the
+	// directory reading already excludes keeps the rule it has always reported.
+	files []fileRule
 }
 
 // pattern is one directory-shaped rule, reduced at construction to the path
@@ -158,6 +165,37 @@ type suffixRule struct {
 
 	// literal is what the basename is actually tested against — `.min.js`.
 	literal string
+}
+
+// fileRule is one configured entry read as a rule about files: the file's own
+// name, under the directory the entry names.
+//
+// The reading exists because a configured entry is not necessarily a directory.
+// The README's own example carries `*.pb.go` and a person's ordinary entry is
+// `main.go`, and neither can ever be reached by the directory reading: Path
+// hands the configured stage the path's components with the file's own name
+// already removed, so a rule naming a file has nothing left to match.
+type fileRule struct {
+	// name is the entry as the user wrote it — `*.gen.go`, `gen/main.go` — and
+	// is what Decision.Rule reports.
+	name string
+
+	// dir is the components the entry names before the file's own name. It must
+	// be a suffix of the file's directory components — see anchors — so that
+	// `gen/main.go` is the file `main.go` directly under a `gen` directory and
+	// not one anywhere beneath it. It is empty for an entry naming a bare
+	// filename, which is therefore a file under any directory.
+	dir []string
+
+	// literal is what the file's own name is tested against: the text after the
+	// entry's `*` for a wildcard entry, the whole name for any other.
+	literal string
+
+	// exact reports which of the two readings literal is. False means the
+	// basename must end with it — the `*.gen.go` reading, reduced the way the
+	// built-in suffix rules are reduced; true means the basename must equal it,
+	// character for character.
+	exact bool
 }
 
 // NewExcluder builds the chain from a configuration's optional `exclude` list
@@ -185,8 +223,12 @@ func NewExcluder(cfg Config) *Excluder {
 		})
 	}
 	for _, entry := range cfg.Exclude {
-		if p, ok := newPattern(entry); ok {
-			e.configured = append(e.configured, p)
+		r := reduceEntry(entry)
+		if r.dirOK {
+			e.configured = append(e.configured, r.dir)
+		}
+		if r.fileOK {
+			e.files = append(e.files, r.file)
 		}
 	}
 	return e
@@ -215,6 +257,85 @@ func newPattern(name string) (pattern, bool) {
 	return p, len(p.parts) > 0
 }
 
+// entryRules is one configured entry read both ways.
+//
+// An entry can be a directory rule, a file rule, both or neither, and the chain
+// needs each reading it can support. They are produced together because the
+// guards are shared — an entry naming no component has neither reading — and
+// because a reader asking "what does this entry do" is owed one answer rather
+// than a branch in the constructor.
+type entryRules struct {
+	// dir is the entry as the directory run the chain has always applied, and
+	// dirOK reports whether it names any component at all.
+	dir   pattern
+	dirOK bool
+
+	// file is the entry as a rule about files, and fileOK reports whether it has
+	// such a reading. A degenerate entry — one written with a trailing slash, or
+	// a bare `*` — has none, for the reasons on reduceEntry.
+	file   fileRule
+	fileOK bool
+}
+
+// reduceEntry reduces one configured entry to the rules it can be, applying the
+// guards that keep a degenerate spelling from naming more than it says.
+//
+// The file reading has two forms, and they are the two shapes the README's
+// example and a person's ordinary entry take:
+//
+//   - An entry whose last component begins with `*` becomes a suffix rule over
+//     the text after that `*`. This is the same reduction DefaultExcludeSuffixes
+//     gets, for the same reason: a `*` at the front and literal text behind it
+//     is the only glob the chain needs to speak, and a general glob engine would
+//     be a dependency and a surprise.
+//   - Any other entry whose last component is non-empty becomes an exact-basename
+//     rule: the file's name must equal that component, character for character.
+//
+// In both forms the components before the last are the directory the file must
+// sit under, held as a run that is anchored at the file's own directory. See
+// anchors for why that is not the search pattern.matches performs.
+//
+// Three spellings have no file reading, and each is guarded here rather than
+// left to the matcher:
+//
+//   - An entry whose last component is empty, which is how a trailing slash
+//     (`vendor/`) reduces. It names a directory and is already read as one; read
+//     as a file it would claim a file spelled `vendor`, which the user did not
+//     name.
+//   - An entry whose text after the `*` is empty — a bare `*`. A suffix match on
+//     the empty string matches every basename there is, so this is the one
+//     expansion of a user's shorthand nobody means: the figure would read zero
+//     under a rule that looked deliberate. `*` matching a directory literally
+//     named `*` is what it does today, it matches nothing, and it goes on
+//     matching nothing.
+//   - An entry naming no component at all — the empty string, `.` — which
+//     newPattern already drops. The file reading is dropped with it, because an
+//     entry that names no path cannot name a file.
+func reduceEntry(name string) entryRules {
+	var r entryRules
+	r.dir, r.dirOK = newPattern(name)
+
+	parts := strings.Split(name, "/")
+	last := parts[len(parts)-1]
+	if last == "" || last == "." {
+		return r
+	}
+
+	r.file.name = name
+	r.file.dir = parts[:len(parts)-1]
+	if strings.HasPrefix(last, "*") {
+		if len(last) == 1 {
+			return r
+		}
+		r.file.literal = last[1:]
+	} else {
+		r.file.literal = last
+		r.file.exact = true
+	}
+	r.fileOK = true
+	return r
+}
+
 // matches reports whether the rule's components appear as a contiguous run of
 // segments in segs.
 //
@@ -232,6 +353,46 @@ func (p pattern) matches(segs []string) bool {
 		}
 	}
 	return false
+}
+
+// matches reports whether the rule names this file: the entry's directory run
+// must end at the file's own directory, and the file's own name must be the one
+// the entry names — by its tail for a `*`-leading entry, exactly for any other.
+//
+// The comparison is by bytes and case-sensitive, deliberately shared with the
+// built-in suffix rules: an entry that folded case here would leave out a file
+// the same entry in DefaultExcludeSuffixes would keep, and two rules spelled
+// alike behaving differently is the trap this whole chain exists to avoid.
+func (r fileRule) matches(dirSegs []string, base string) bool {
+	if !anchors(r.dir, dirSegs) {
+		return false
+	}
+	if r.exact {
+		return base == r.literal
+	}
+	return strings.HasSuffix(base, r.literal)
+}
+
+// anchors reports whether want is a suffix of segs — that is, whether the
+// entry's directory run ends at the file's own directory.
+//
+// This is not what pattern.matches does, and the difference is the whole reason
+// the file reading has a matcher of its own. matches searches for its run
+// anywhere among the segments, because a vendored directory is vendored at
+// whatever depth it sits. The file reading names where a file is, so its run is
+// pinned to the end of the file's directory components: `gen/main.go` is the
+// file `main.go` directly under a `gen` directory — not `gen/deep/main.go`, and
+// not `other/gen/main.go`. A reader who collapses the two readings into one
+// reintroduces exactly the over-broad match this plan removes, and an over-broad
+// exclusion is invisible in the figure it shortens.
+//
+// An empty want is a suffix of every segs, which is the right reading of an
+// entry that names a bare filename: `main.go` is a file under any directory.
+func anchors(want, segs []string) bool {
+	if len(want) > len(segs) {
+		return false
+	}
+	return equalRun(segs[len(segs)-len(want):], want)
 }
 
 // equalRun reports whether two equal-length component runs are the same.
@@ -270,9 +431,15 @@ func baseName(path string) string {
 // without reading any of its contents.
 //
 // The rules are tried in the fixed order the chain documents: built-in
-// directories, then built-in suffixes, then the configured entries. When more
-// than one would match, the first is the one reported, so a vendored
-// `x.min.js` is reported as vendored — the rule a reader would name first.
+// directories, then built-in suffixes, then the configured entries as the
+// directories they name, then the same entries as the files they name. When
+// more than one would match, the first is the one reported, so a vendored
+// `x.min.js` is reported as vendored — the rule a reader would name first — and
+// a configured entry that is also a built-in directory keeps reporting the
+// built-in rule, because the directory reading is tried before the file one.
+//
+// The file reading is additive: it can only ever exclude more, and it cannot
+// change the rule any path excluded today reports.
 //
 // The path is a repository-relative name as git writes it, with `/`
 // separators; nothing here normalises an absolute path or resolves a symlink,
@@ -296,6 +463,12 @@ func (e *Excluder) Path(path string) Decision {
 	for _, p := range e.configured {
 		if p.matches(segs) {
 			return Decision{Excluded: true, Rule: p.name}
+		}
+	}
+
+	for _, f := range e.files {
+		if f.matches(segs, base) {
+			return Decision{Excluded: true, Rule: f.name}
 		}
 	}
 

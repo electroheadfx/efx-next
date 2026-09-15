@@ -178,6 +178,53 @@ func TestExcludeChain(t *testing.T) {
 		})
 	})
 
+	t.Run("a configured entry beginning with * leaves out files by their name, at any depth", func(t *testing.T) {
+		// The tail is `.gen.go`, deliberately not `.pb.go`. The built-in
+		// DefaultExcludeSuffixes carries `*.pb.go` and the built-in rules run
+		// first, so on a path both rules match the two are indistinguishable —
+		// a case written with it would pass whether or not this configured
+		// entry worked at all. That masking is exactly how the defect this case
+		// repairs survived 05-04: the built-in happened to spell the README's
+		// own example, so `*.pb.go` looked like it worked while every other
+		// file-shaped entry a user could write was inert.
+		e := NewExcluder(Config{Exclude: []string{"*.gen.go"}})
+
+		runChain(t, e, []chainCase{
+			{path: "api/x.gen.go", wantExcluded: true, wantRule: "*.gen.go"},
+			{path: "a/b/x.gen.go", wantExcluded: true, wantRule: "*.gen.go"},
+
+			// The entry names a suffix, not a substring and not a stem: a file
+			// that merely contains the tail is a file the user did not name.
+			{path: "xgen.go"},
+			{path: "x.gen.gold"},
+		})
+	})
+
+	t.Run("a degenerate entry keeps no file reading, so nothing is silently left out", func(t *testing.T) {
+		// `*` is the case that matters. A suffix match on the empty string
+		// matches every basename there is, so an entry that is nothing but the
+		// wildcard would leave the whole repository out of the figure — and the
+		// figure would read zero under a rule that looked deliberate. `*` goes
+		// on naming a directory literally called `*`, which no git tree has.
+		bare := NewExcluder(Config{Exclude: []string{"*"}})
+		runChain(t, bare, []chainCase{
+			{path: "main.go"},
+			{path: "cmd/efx-next/main.go"},
+			{path: "README.md"},
+		})
+
+		// A trailing slash names a directory. Read as a file as well, the entry
+		// would claim a file spelled like the directory — left out of the
+		// figure under a rule that reads like the directory rule it is not.
+		trailing := NewExcluder(Config{Exclude: []string{"spikes/"}})
+		runChain(t, trailing, []chainCase{
+			{path: "spikes/probe.go", wantExcluded: true, wantRule: "spikes/"},
+			{path: "a/spikes/probe.go", wantExcluded: true, wantRule: "spikes/"},
+			{path: "spikes"},
+			{path: "a/spikes"},
+		})
+	})
+
 	t.Run("an entry that names no path component is dropped rather than excluding everything", func(t *testing.T) {
 		// An empty run of components is contained in every path, so keeping
 		// such an entry would have the tool measure nothing at all. Dropping it
