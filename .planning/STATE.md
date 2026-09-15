@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 milestone: v2.0.5
 current_phase: 05
-current_phase_name: measured-kpis-hardening
+current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Phase 5 context gathered
-last_updated: "2026-09-15T10:22:01.744Z"
+stopped_at: Completed 05-01-PLAN.md
+last_updated: "2026-09-15T10:56:00.209Z"
 last_activity: 2026-09-15
-last_activity_desc: "Completed quick task 260915-c5e: re-measured the live-tree literals after phase 05's directory landed"
-state_head: 940a3c5168f9fce2d753f5ca72b8ca46bfc755fe
+last_activity_desc: Phase 05 execution started
+state_head: 114a89accba0ac1cfb5466fef13bf0cd945ec73d
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 29
-  completed_plans: 22
+  completed_plans: 23
 ---
 
 # Project State
@@ -27,10 +27,10 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 
 ## Current Position
 
-Phase: 05 (measured-kpis-hardening) — READY TO EXECUTE
-Plan: Not started
+Phase: 05 (Measured KPIs & Hardening) — EXECUTING
+Plan: 2 of 7
 Status: Ready to execute
-Last activity: 2026-09-15 — Completed quick task 260915-c5e: re-measured the live-tree literals after phase 05's directory landed
+Last activity: 2026-09-15 — Phase 05 execution started
 
 Progress: [████████░░] 80%
 
@@ -83,6 +83,7 @@ Progress: [████████░░] 80%
 | Phase 04 P02 | 26min | 3 tasks | 10 files |
 | Phase 04 P04 | 35min | 3 tasks | 11 files |
 | Phase 04 P05 | 18min | 3 tasks | 8 files |
+| Phase 05 P01 | ~21min | 3 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -194,6 +195,12 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 04]: The plan page states its coverage contribution in the page's own grammar with no percentage (D-12)
 - [Phase 04]: The reserved measured position is an empty helper whose only content is the Phase 5 comment (D-13)
 - [Phase 04]: Frames whose levels did not gain a line are pinned by a digest table instead of regenerated
+- [Phase 05]: [Phase 05]: 05-01: the measured refresh hangs off the follower's existing HEAD-fingerprint comparison, so a working-tree-only edit dispatches nothing and costs no git status fork (D-10)
+- [Phase 05]: [Phase 05]: 05-01: the measured command's context is derived from the model's lifetime and cancelled in Close(), never from the triggering message
+- [Phase 05]: [Phase 05]: 05-01: the Measured band's render call site is recapRootRows(), so the blast radius is exactly the root-level frames — the empty-state and plan-page goldens stay byte-identical
+- [Phase 05]: [Phase 05]: 05-01: filepath.Dir(gitDir) survives only as git.WorktreeRoot's error fallback; both CLI entry points route Options.ProjectRoot through the worktree top level
+- [Phase 05]: [Phase 05]: 05-01: startMeasuredGitRefresh is the only m.measured.gen increment site — one helper, three call sites (recap entry, r, a moved HEAD), and no view gating on the HEAD trigger
+- [Phase 05]: [Phase 05]: 05-01: the TUI test harness gained runCmdTree (batch-aware command expansion, since tea.Batch returns a BatchMsg that Update silently ignores) and plants the measured state inside renderRecapModel so every compared pair of frames is symmetric
 
 ### Pending Todos
 
@@ -223,6 +230,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T06:40:56.800Z
-Stopped at: Phase 5 context gathered
-Resume file: /Users/lmarques/Dev/efx-next/.planning/phases/05-measured-kpis-hardening/05-CONTEXT.md
+Last session: 2026-09-15T10:56:00.170Z
+Stopped at: Completed 05-01-PLAN.md
+Resume file: None
