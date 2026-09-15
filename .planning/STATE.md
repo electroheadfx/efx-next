@@ -5,10 +5,10 @@ current_phase: 5
 current_phase_name: Measured KPIs & Hardening
 status: planning
 stopped_at: Phase 5 context gathered
-last_updated: "2026-09-15T06:40:56.875Z"
+last_updated: "2026-09-15T06:53:44.086Z"
 last_activity: 2026-09-15
-last_activity_desc: Phase 04 complete, transitioned to Phase 5
-state_head: bc61f1745d40248c80a920960107332f4d28767f
+last_activity_desc: Completed quick task 260915-c5e: re-measured the live-tree literals after phase 05's directory landed
+state_head: 0736266e3cd2d022e20f2909cf659de5569a6f0a
 progress:
   total_phases: 5
   completed_phases: 4
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 Phase: 5 — Measured KPIs & Hardening
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-09-15 — Phase 04 complete, transitioned to Phase 5
+Last activity: 2026-09-15 — Completed quick task 260915-c5e: re-measured the live-tree literals after phase 05's directory landed
 
 Progress: [████████░░] 80%
 
@@ -211,6 +211,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260913-u1i | Fix LOG-08 freeze gap in Phase 2: a commit arriving while the user reads older history must not move the visible band (compensate the frozen YOffset by the prepended rows in `setWindow`) | 2026-09-13 | 1785547 | [260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi](./quick/260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi/) |
+| 260915-c5e | Re-measure the live-tree literals after phase 05's directory landed (5 directories, 0 declared phases without one) and repoint the stale comments at the three fixture tests pinning the declared-without-a-directory property | 2026-09-15 | 0736266 | [260915-c5e-re-measure-the-live-tree-test-literals-b](./quick/260915-c5e-re-measure-the-live-tree-test-literals-b/) |
 
 ## Deferred Items
 
