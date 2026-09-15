@@ -811,7 +811,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// that could not run is no reason to blank a count the reader is
 			// looking at, and the figure already on screen still carries the age
 			// of the walk that produced it.
+			//
+			// Keeping the figure is not the same as saying nothing about the walk,
+			// which is the git arm's rule stated for this figure: the row is
+			// recomposed through the same helper the success arm uses and the body
+			// is rebuilt here, so the failure is stated where the state changed.
+			// The walk's own message stays out of the row — the clause is
+			// measuredFailureClause's fixed literal and this error is read for
+			// whether it is set (T-05-42).
 			m.measured.locErr = msg.err
+			m.refreshMeasuredAges(m.now())
+			m.syncBody()
 			return m, nil
 		}
 		// The result's own commit against the HEAD the model is showing. It is

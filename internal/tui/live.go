@@ -106,10 +106,10 @@ func (m *model) refreshLabels(now time.Time) bool {
 // and neither is a second writer that could disagree with the other.
 func (m *model) refreshMeasuredAges(now time.Time) bool {
 	gitRow, locRow := "", ""
-	if m.measured.haveGit || m.measured.err != nil {
+	if measuredRowDue(m.measured.haveGit, m.measured.err) {
 		gitRow = m.measuredGitRow(now)
 	}
-	if m.measured.haveLoc || m.measured.locErr != nil {
+	if measuredRowDue(m.measured.haveLoc, m.measured.locErr) {
 		locRow = m.measuredLocRow(now)
 	}
 	buildRow, testRow := m.measuredRunRow(runBuild, now), m.measuredRunRow(runTest, now)
@@ -121,6 +121,18 @@ func (m *model) refreshMeasuredAges(now time.Time) bool {
 	m.measured.buildRow, m.measured.testRow = buildRow, testRow
 	return true
 }
+
+// measuredRowDue reports whether a figure's row must be composed: a figure was
+// measured, or the traversal that would have produced one failed. The rule is
+// stated once for both figures for the reason the epoch guard and the clause
+// helper are: it belongs to the model, not to either traversal, and a condition
+// written twice is a second place for "a failure earns a row" to be forgotten —
+// which is precisely the silence this plan repairs.
+//
+// The two facts are arguments rather than the state itself because the pair
+// differs per figure: the flags go on meaning "a figure was measured", and the
+// failure is the second half of the disjunction rather than a third state.
+func measuredRowDue(measured bool, err error) bool { return measured || err != nil }
 
 // atTop reports whether the body is looking at the top of the loaded region.
 // The freeze state is not a separate flag: it *is* the offset (decision lock,

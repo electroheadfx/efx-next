@@ -500,6 +500,12 @@ func TestMeasuredLocDispatch(t *testing.T) {
 		if !reflect.DeepEqual(m.measured.loc, held) {
 			t.Errorf("a stale figure replaced the held one: got %+v, want %+v", m.measured.loc, held)
 		}
+		// The drop raises no statement: a figure the reader has left is not a
+		// failure to report, and a row that said `refresh failed` here would name
+		// the one case where the walk did exactly what it was asked.
+		if row, ok := measuredRowMatching(m, "1,240 code"); ok && strings.Contains(row, measuredRefreshFailed) {
+			t.Errorf("a dropped stale figure raised the failure statement: %q", row)
+		}
 	})
 
 	t.Run("a superseded generation is dropped", func(t *testing.T) {
@@ -535,6 +541,23 @@ func TestMeasuredLocDispatch(t *testing.T) {
 		if !errors.Is(m.measured.locErr, failure) {
 			t.Errorf("the walk's failure was not retained: got %v, want %v", m.measured.locErr, failure)
 		}
+
+		// The frame leg: the row keeps the figure, the shortfall the walk recorded
+		// and the age of the walk that produced them, and states the failure beside
+		// them — appended after the age, never substituted for it (A-05-20).
+		row, ok := measuredRowMatching(m, "1,240 code")
+		if !ok {
+			t.Fatalf("a failed walk left no loc row in the body:\n%s",
+				strings.Join(rowTexts(m.recapBody()), "\n"))
+		}
+		for _, want := range []string{measuredRefreshFailed, "1 excluded", "1 minute ago"} {
+			if !strings.Contains(row, want) {
+				t.Errorf("the retained loc row lacks %q: %q", want, row)
+			}
+		}
+		if strings.Contains(row, failure.Error()) {
+			t.Errorf("the walk's own message reached the row: %q", row)
+		}
 	})
 
 	t.Run("a later success clears the retained walk failure", func(t *testing.T) {
@@ -550,6 +573,88 @@ func TestMeasuredLocDispatch(t *testing.T) {
 
 		if m.measured.locErr != nil {
 			t.Errorf("a successful walk left the failure retained: %v", m.measured.locErr)
+		}
+
+		// The frame leg: a success is a new fact about now, so the statement goes
+		// and the row that replaces it is the measured form.
+		row, ok := measuredRowMatching(m, "1,240 code")
+		if !ok {
+			t.Fatalf("a successful walk left no loc row behind:\n%s",
+				strings.Join(rowTexts(m.recapBody()), "\n"))
+		}
+		if strings.Contains(row, measuredRefreshFailed) {
+			t.Errorf("a successful walk left the statement on the row: %q", row)
+		}
+		if !strings.Contains(row, measuredMarker) {
+			t.Errorf("the row a success wrote is not the measured form: %q", row)
+		}
+	})
+
+	t.Run("a first walk that failed states itself with no figure", func(t *testing.T) {
+		// The systematic case (A-05-19): nothing has ever been counted, so the
+		// section's whole answer is the row that says why. It is built on a model
+		// that has entered the recap, because a model that had not would carry no
+		// section at all and the leg would pass by rendering nothing.
+		m := epochModel(t)
+
+		m.Update(measuredLocMsg{gen: m.measured.gen, commit: first, err: errors.New("cat-file: exit 128")})
+
+		if m.measured.haveLoc {
+			t.Fatal("a first walk that failed set haveLoc, so the row would claim a figure that was never counted")
+		}
+		row, ok := measuredRowMatching(m, "loc: ")
+		if !ok {
+			t.Fatalf("a first walk that failed left no loc row in the body:\n%s",
+				strings.Join(rowTexts(m.recapBody()), "\n"))
+		}
+		if !strings.Contains(row, measuredRefreshFailed) {
+			t.Errorf("the failure-only row does not state the failure: %q", row)
+		}
+		for _, absent := range []string{measuredMarker, "ago"} {
+			if strings.Contains(row, absent) {
+				t.Errorf("the failure-only row carries %q, which claims a measurement it does not have: %q",
+					absent, row)
+			}
+		}
+	})
+
+	t.Run("a shortfall and a failure are distinguishable on one row", func(t *testing.T) {
+		m, _ := warm(t)
+
+		// A walk that ran and left files out: the shortfall clause is the whole of
+		// what the row says beyond the figure, and the failure statement is absent
+		// — the walk did what it was asked and reported what it could not count
+		// (KPI-02).
+		fresh := plantedLocResult()
+		fresh.Commit = first
+		m.Update(measuredLocMsg{gen: m.measured.gen, commit: first, result: fresh})
+		ran, ok := measuredRowMatching(m, "1,240 code")
+		if !ok {
+			t.Fatalf("a successful walk left no loc row in the body:\n%s",
+				strings.Join(rowTexts(m.recapBody()), "\n"))
+		}
+		if !strings.Contains(ran, "left out:") {
+			t.Errorf("the successful walk's row dropped its shortfall: %q", ran)
+		}
+		if strings.Contains(ran, measuredRefreshFailed) {
+			t.Errorf("a walk that ran states that it failed: %q", ran)
+		}
+
+		// The same row after a walk that could not run: both facts are on it at
+		// once, and a reader can tell the omission from the failure.
+		m.Update(measuredLocMsg{gen: m.measured.gen, commit: first, err: errors.New("cat-file: exit 128")})
+		failed, ok := measuredRowMatching(m, "1,240 code")
+		if !ok {
+			t.Fatalf("a failed walk left no loc row in the body:\n%s",
+				strings.Join(rowTexts(m.recapBody()), "\n"))
+		}
+		for _, want := range []string{"left out:", measuredRefreshFailed} {
+			if !strings.Contains(failed, want) {
+				t.Errorf("the row after a failed walk lacks %q: %q", want, failed)
+			}
+		}
+		if failed == ran {
+			t.Errorf("a failed walk changed nothing on the row: %q", failed)
 		}
 	})
 }
