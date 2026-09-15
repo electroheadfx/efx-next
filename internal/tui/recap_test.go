@@ -3532,6 +3532,60 @@ func TestRecapPlanPage(t *testing.T) {
 	})
 }
 
+// TestRecapPlanPageFallsBack is the guard the plan level's single phase lookup
+// exists for: a plan page whose phase has left the model renders the root's rows
+// rather than indexing an inventory that no longer carries its subject.
+//
+// The state is constructed rather than reached, and it is worth saying so: the
+// two lookups the repair removed were adjacent and mutation-free, so the index
+// cannot differ today and no reader has been able to trigger this. The test pins
+// the guard, not a reproduced failure — a later edit that reintroduced an
+// unguarded index fails here instead of on a key press (A-05-29, T-05-51).
+func TestRecapPlanPageFallsBack(t *testing.T) {
+	// The body against the root's own rows, compared as text. The fallback IS the
+	// root's page, so any other body would be a page the reader did not ask for
+	// under a breadcrumb naming one they did.
+	assertRootRows := func(t *testing.T, m *model) {
+		t.Helper()
+		want := strings.Join(rowTexts(m.recapRootRows()), "\n")
+		got := strings.Join(rowTexts(m.recapBody()), "\n")
+		if got != want {
+			t.Errorf("the plan level fell back to something that is not the root's rows:\n%s", got)
+		}
+	}
+
+	t.Run("a plan level whose phase has left renders the root", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		m.recap.level = recapLevelPlan
+		m.recap.phaseID = "99"
+		m.recap.planID = "99-01"
+
+		assertRootRows(t, m)
+	})
+
+	t.Run("a plan level whose plan has left renders the root", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		m.recap.level = recapLevelPlan
+		m.recap.phaseID = "2"
+		m.recap.planID = "02-99"
+
+		assertRootRows(t, m)
+	})
+
+	t.Run("a plan level whose subject is present still renders the plan", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		enterFixturePlan(t, m, "2", "02-01")
+
+		body := strings.Join(rowTexts(m.recapBody()), "\n")
+		if !strings.Contains(body, "Plan 02-01") {
+			t.Errorf("the plan page stopped rendering the plan it is on:\n%s", body)
+		}
+		if body == strings.Join(rowTexts(m.recapRootRows()), "\n") {
+			t.Error("the plan level rendered the root's rows with its subject present, so the guard swallows the page it is meant to protect")
+		}
+	})
+}
+
 // writeHostilePlan writes the smallest planning tree whose one plan carries an
 // escape sequence, a bell and a tab in the fields the page renders. It is a real
 // tree read by the real gsd.Parse on purpose: the sanitizing boundary under test

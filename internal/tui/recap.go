@@ -772,8 +772,25 @@ func (m *model) recapRows() []recapRow {
 			return m.recapPhaseBody(m.recap.model, &m.recap.model.Phases[i], m.recap.collapsed)
 		}
 	case recapLevelPlan:
-		if i := m.recapPlanIndex(); i >= 0 {
-			return m.recapPlanBody(m.recap.model.Phases[m.recapPhaseIndex()].Plans[i])
+		// The phase is resolved once and the plan lookup is justified by that
+		// one resolution, so the index this arm indexes with is the value it
+		// guarded rather than a second call's answer.
+		//
+		// This is a repair and not a refactor, and the defect it removes is
+		// latent rather than reached: the expression this replaces called
+		// recapPhaseIndex a second time and used that result as the slice index,
+		// so the index's safety rested on the absence of any mutation between
+		// the two calls rather than on a guard. The calls are adjacent and
+		// nothing between them mutates the model, so the two cannot in fact
+		// disagree and no reader has ever hit this. It is repaired anyway
+		// because the next edit to that expression — a log line, a metric, a
+		// callback — would remove the accident, and an index whose safety
+		// depends on the code between two statements is a guard only by accident
+		// (T-05-51).
+		if pi := m.recapPhaseIndex(); pi >= 0 {
+			if i := m.recapPlanIndex(); i >= 0 {
+				return m.recapPlanBody(m.recap.model.Phases[pi].Plans[i])
+			}
 		}
 	case recapLevelBuild:
 		// No existence check beside the other two: a held result is never
