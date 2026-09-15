@@ -1,0 +1,249 @@
+package measured
+
+import (
+	"strings"
+	"testing"
+)
+
+// chainCase is one file put to the chain: its repository-relative path, the
+// head of its contents, and what the chain owes the user for it.
+//
+// head is a string rather than a []byte so a case reads as the file it is; the
+// content stage takes bytes because that is what a blob read yields.
+type chainCase struct {
+	path string
+	head string
+
+	wantExcluded bool
+
+	// wantRule is the rule the decision must name, for an excluded file. It is
+	// asserted for every excluded case and not only for the interesting ones:
+	// KPI-02's transparency promise is that an omission is explained, so an
+	// exclusion with the wrong rule — or none — is a failure in its own right.
+	wantRule string
+}
+
+// decide runs the chain the way the walk runs it: the path stage first, and the
+// content stage only for a path the first stage admitted.
+//
+// The order is part of the contract, so this helper does not skip to Content
+// for a path the path stage would have caught — a test that did would pass
+// while the walk read a blob it never needed.
+func decide(e *Excluder, c chainCase) Decision {
+	if d := e.Path(c.path); d.Excluded {
+		return d
+	}
+	return e.Content([]byte(c.head))
+}
+
+// runChain puts every case to the chain and reports what diverged.
+func runChain(t *testing.T, e *Excluder, cases []chainCase) {
+	t.Helper()
+	for _, c := range cases {
+		got := decide(e, c)
+		switch {
+		case got.Excluded != c.wantExcluded:
+			t.Errorf("%s: excluded = %v (rule %q), want %v", c.path, got.Excluded, got.Rule, c.wantExcluded)
+		case c.wantExcluded && got.Rule != c.wantRule:
+			t.Errorf("%s: rule = %q, want %q", c.path, got.Rule, c.wantRule)
+		case !c.wantExcluded && got.Rule != "":
+			t.Errorf("%s: admitted but the decision carries rule %q; an admitted file has no rule to report", c.path, got.Rule)
+		}
+	}
+}
+
+// TestExcludeChain pins D-16's four exclusion classes and, more importantly,
+// the files they must NOT catch.
+//
+// The positive cases pass under almost any implementation of these rules, so
+// they are the cheap half of the contract. The near-misses — a directory whose
+// name merely starts like a vendored one, a file that merely contains the word
+// minified, a file that merely discusses the generated convention — are what
+// makes the chain trustworthy, and each has its own named subtest so a failure
+// names the false positive rather than a count.
+func TestExcludeChain(t *testing.T) {
+	builtIn := NewExcluder(Config{})
+
+	t.Run("a vendored path is excluded at any depth, attributed to the directory rule", func(t *testing.T) {
+		runChain(t, builtIn, []chainCase{
+			{path: "vendor/x.go", wantExcluded: true, wantRule: "vendor/"},
+			{path: "./vendor/x.go", wantExcluded: true, wantRule: "vendor/"},
+			{path: "a/vendor/x.go", wantExcluded: true, wantRule: "vendor/"},
+			{path: "a/b/vendor/deep/x.go", wantExcluded: true, wantRule: "vendor/"},
+			{path: "node_modules/left-pad/index.js", wantExcluded: true, wantRule: "node_modules/"},
+			{path: "third_party/zlib/zlib.go", wantExcluded: true, wantRule: "third_party/"},
+			{path: "dist/bundle.js", wantExcluded: true, wantRule: "dist/"},
+		})
+	})
+
+	t.Run("vendorish is not a vendor directory", func(t *testing.T) {
+		// The rule matches a run of whole path components. A comparison that
+		// looked at the beginning of the string would exclude every one of
+		// these, and the figure they were counted into would be quietly short.
+		runChain(t, builtIn, []chainCase{
+			{path: "vendorish/x.go"},
+			{path: "a/vendorish/x.go"},
+			{path: "mynode_modules/x.go"},
+			{path: "disturbed/x.go"},
+			{path: "distribution/x.go"},
+			// A file named like the directory is a file: the last component is
+			// the file's own name, and only the components before it are
+			// directories.
+			{path: "vendor"},
+			{path: "dist"},
+		})
+	})
+
+	t.Run("a .js file that is not minified is admitted", func(t *testing.T) {
+		runChain(t, builtIn, []chainCase{
+			{path: "web/app.min.js", wantExcluded: true, wantRule: "*.min.js"},
+			{path: "web/app.min.css", wantExcluded: true, wantRule: "*.min.css"},
+			{path: "web/app.js"},
+			{path: "web/minified.js"},
+			{path: "web/min.js"},
+			// The rule is the suffix D-16 names, matched case-sensitively and
+			// no further: a source map beside a minified file is not itself
+			// minified, and a file spelled in capitals is not the artifact the
+			// rule is for.
+			{path: "web/app.min.js.map"},
+			{path: "web/app.MIN.JS"},
+		})
+	})
+
+	t.Run("an ordinary .go file is not excluded by the protobuf suffix", func(t *testing.T) {
+		runChain(t, builtIn, []chainCase{
+			{path: "api/service.pb.go", wantExcluded: true, wantRule: "*.pb.go"},
+			{path: "api/service.go"},
+			{path: "api/pb.go"},
+			{path: "api/service_pb.go"},
+			{path: "api/service.pb.cc"},
+		})
+	})
+
+	t.Run("a file whose leading content declares it generated is excluded by its contents", func(t *testing.T) {
+		runChain(t, builtIn, []chainCase{
+			{
+				path:         "internal/api/zz_generated.go",
+				head:         "// Code generated by stringer -type=Kind. DO NOT EDIT.\n\npackage api\n",
+				wantExcluded: true,
+				wantRule:     RuleGeneratedCode,
+			},
+			{
+				path:         "web/types.ts",
+				head:         "/* @generated by openapi-generator. Do not edit. */\nexport type Kind = string;\n",
+				wantExcluded: true,
+				wantRule:     RuleGeneratedAt,
+			},
+		})
+	})
+
+	t.Run("a marker mentioned in prose below the leading region does not exclude the file", func(t *testing.T) {
+		// The chain inspects the head of a file, not the whole of it, because
+		// these markers are a claim a generator makes in a file's opening
+		// lines. A whole-file scan would exclude the tests that prove this
+		// rule works — this one included — since they quote the markers.
+		marker := "// Code generated by hand. DO NOT EDIT.\n"
+		filler := strings.Repeat("// ordinary commentary\n", contentMarkerRegion/21+1)
+		if len(filler) <= contentMarkerRegion {
+			t.Fatalf("the fixture's filler is %d bytes, which does not push the marker past the %d-byte region", len(filler), contentMarkerRegion)
+		}
+
+		runChain(t, builtIn, []chainCase{
+			{path: "internal/measured/prose.go", head: filler + marker + "package prose\n"},
+			// And the conjunction itself: the tooling's marker needs both
+			// phrases on one line, so a line carrying only the first — which is
+			// how a file discusses the convention — decides nothing.
+			{path: "internal/measured/discussion.go", head: "// Code generated output is what this comment describes.\npackage discussion\n"},
+		})
+	})
+
+	t.Run("a configured entry excludes exactly what it names and nothing else", func(t *testing.T) {
+		e := NewExcluder(Config{Exclude: []string{"spikes/", "tools/fixtures/"}})
+
+		runChain(t, e, []chainCase{
+			{path: "spikes/probe.go", wantExcluded: true, wantRule: "spikes/"},
+			{path: "a/spikes/probe.go", wantExcluded: true, wantRule: "spikes/"},
+			{path: "tools/fixtures/data.json", wantExcluded: true, wantRule: "tools/fixtures/"},
+			{path: "x/tools/fixtures/data.json", wantExcluded: true, wantRule: "tools/fixtures/"},
+
+			// The entry names a run of components, so a directory that is only
+			// part of that run is not what it names.
+			{path: "fixtures/data.json"},
+			{path: "tools/data.json"},
+			{path: "tools/fixtures"},
+			{path: "spikes"},
+			// Nor is a directory whose name merely starts the same way.
+			{path: "spikes-old/probe.go"},
+			{path: "other/x.go"},
+		})
+	})
+
+	t.Run("an entry that names no path component is dropped rather than excluding everything", func(t *testing.T) {
+		// An empty run of components is contained in every path, so keeping
+		// such an entry would have the tool measure nothing at all. Dropping it
+		// costs the user a rule that does nothing, which is the harmless
+		// reading of a spelling nobody means.
+		e := NewExcluder(Config{Exclude: []string{"", "/", "./", "."}})
+		runChain(t, e, []chainCase{
+			{path: "main.go"},
+			{path: "a/b/c.go"},
+		})
+	})
+
+	t.Run("the first rule to match is the one reported", func(t *testing.T) {
+		e := NewExcluder(Config{Exclude: []string{"vendor/", "tool/fixtures/"}})
+
+		runChain(t, e, []chainCase{
+			// Vendored and minified: the directory rules run before the suffix
+			// rules, so the more specific story is the one told.
+			{path: "vendor/app.min.js", wantExcluded: true, wantRule: "vendor/"},
+
+			// Vendored and self-declaring generated: the path stage decides
+			// before the content stage, so no blob is read for this file.
+			{
+				path:         "vendor/zz_generated.go",
+				head:         "// Code generated by stringer. DO NOT EDIT.\n",
+				wantExcluded: true,
+				wantRule:     "vendor/",
+			},
+
+			// Minified and configured: the built-in suffix rules run before the
+			// user's entries.
+			{path: "tool/fixtures/app.min.js", wantExcluded: true, wantRule: "*.min.js"},
+		})
+	})
+
+	t.Run("a file no rule names is admitted", func(t *testing.T) {
+		runChain(t, builtIn, []chainCase{
+			{path: "cmd/efx-next/main.go"},
+			{path: "README.md"},
+			{path: "internal/measured/loc.go"},
+			{path: "go.mod"},
+		})
+	})
+}
+
+// TestExcludeRulesAreStated pins the exported lists against the decisions the
+// chain makes with them.
+//
+// The lists are exported so a surface can state the rules without restating
+// them; that is only worth anything if an element of a list is exactly what a
+// file excluded by that rule is told. A list that had drifted from the matcher
+// would have the tool explain itself with a rule it does not apply.
+func TestExcludeRulesAreStated(t *testing.T) {
+	e := NewExcluder(Config{})
+
+	for _, dir := range DefaultExcludeDirs {
+		path := strings.TrimSuffix(dir, "/") + "/file.go"
+		if got := e.Path(path); got.Rule != dir {
+			t.Errorf("Path(%q) reported rule %q, want the stated rule %q", path, got.Rule, dir)
+		}
+	}
+
+	for _, suffix := range DefaultExcludeSuffixes {
+		path := "a/file" + strings.TrimPrefix(suffix, "*")
+		if got := e.Path(path); got.Rule != suffix {
+			t.Errorf("Path(%q) reported rule %q, want the stated suffix %q", path, got.Rule, suffix)
+		}
+	}
+}
