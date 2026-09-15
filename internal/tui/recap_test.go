@@ -880,6 +880,50 @@ func frameCarriesRow(t *testing.T, m *model, frame, id string) bool {
 	return strings.Contains(frame, body)
 }
 
+// walkKeepsRowsInFrame is the walk's own leg, run at a caller's pane: the level
+// opens on the first row of its path, each movement key steps to the next one,
+// and every selectable row is inside the frame the walk passed through. It is
+// B-1's reach, asserted at the pane the caller is asserting it for — 45x24,
+// where the single column stacks, and 80x24, where the root folds.
+//
+// The assertions are on the frame rather than on the offset alone, because the
+// frame is what the reader sees and the offset is only the mechanism that gets
+// them there.
+func walkKeepsRowsInFrame(t *testing.T, m *model, width, height int) {
+	t.Helper()
+	ids := recapRootPath(t, m)
+
+	seen := make(map[string]bool, len(ids))
+	record := func() {
+		frame := renderRecapFrame(t, m, width, height)
+		for _, id := range ids {
+			if frameCarriesRow(t, m, frame, id) {
+				seen[id] = true
+			}
+		}
+	}
+
+	// The walk is the user's: the level opens on the first row of the path and
+	// the movement key steps to each next one, the frame read after every press.
+	if got := m.recapResolved(m.recapBody()); got != ids[0] {
+		t.Fatalf("the root opens on %q, want the first row of the path %q", got, ids[0])
+	}
+	record()
+	for _, id := range ids[1:] {
+		pressKey(m, keyMsg('j'))
+		if got := m.recapResolved(m.recapBody()); got != id {
+			t.Fatalf("the press left the cursor on %q, want %q", got, id)
+		}
+		record()
+	}
+
+	for _, id := range ids {
+		if !seen[id] {
+			t.Errorf("the row %q never entered the frame during the walk:\n%s", id, m.render())
+		}
+	}
+}
+
 // TestRecapRootReachability is B-1's proof at the surface the defect names: at
 // 45x24, in the measured fixture with no configuration — so no command row sits
 // beside the measured rows and the cursor's path is the level's own — the walk
@@ -910,37 +954,16 @@ func TestRecapRootReachability(t *testing.T) {
 
 	t.Run("the cursor's whole walk keeps every selectable row in the frame", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
-		ids := recapRootPath(t, m)
+		walkKeepsRowsInFrame(t, m, width, height)
+	})
 
-		seen := make(map[string]bool, len(ids))
-		record := func() {
-			frame := renderRecapFrame(t, m, width, height)
-			for _, id := range ids {
-				if frameCarriesRow(t, m, frame, id) {
-					seen[id] = true
-				}
-			}
-		}
-
-		// The walk is the user's: the level opens on the first row of the path and
-		// the movement key steps to each next one, the frame read after every press.
-		if got := m.recapResolved(m.recapBody()); got != ids[0] {
-			t.Fatalf("the root opens on %q, want the first row of the path %q", got, ids[0])
-		}
-		record()
-		for _, id := range ids[1:] {
-			pressKey(m, keyMsg('j'))
-			if got := m.recapResolved(m.recapBody()); got != id {
-				t.Fatalf("the press left the cursor on %q, want %q", got, id)
-			}
-			record()
-		}
-
-		for _, id := range ids {
-			if !seen[id] {
-				t.Errorf("the row %q never entered the frame during the walk:\n%s", id, m.render())
-			}
-		}
+	// The walk re-run on the joined frame: the reach is the defect's own
+	// property, so the folded root has to keep it — the cursor's path is the
+	// left column's phase rows and the band is where the reader meets them, with
+	// the right column's cells sharing every row they land on.
+	t.Run("the same walk holds on the joined frame at 80x24", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		walkKeepsRowsInFrame(t, m, 80, 24)
 	})
 
 	t.Run("a press either moves the cursor or scrolls the band, never both", func(t *testing.T) {
@@ -1016,6 +1039,322 @@ func TestRecapRootReachability(t *testing.T) {
 		}
 		if after := strings.TrimSuffix(m.render(), "\n"); after != before {
 			t.Errorf("the walk changed the frame; equal down and up presses must be reversible:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	})
+}
+
+// cellOf is the frame row that carries needle and the cell column needle opens
+// at: the reader's own question — where does this start — read back out of the
+// frame's own bytes, so a column's alignment is asserted where it is drawn. The
+// needle is matched against the SGR-stripped row, so the same call reads the
+// frame under either profile. It fails the test rather than returning a default,
+// because a frame that lost the needle is not a frame whose columns line up.
+func cellOf(t *testing.T, frame, needle string) (row, cell int) {
+	t.Helper()
+	for i, line := range strings.Split(frame, "\n") {
+		plain := stripSGR(line)
+		if at := strings.Index(plain, needle); at >= 0 {
+			return i, ansi.StringWidth(plain[:at])
+		}
+	}
+	t.Fatalf("the frame carries no row with %q:\n%s", needle, frame)
+	return -1, -1
+}
+
+// sgrPaintsBackground returns the first sequence in s that sets a background
+// attribute, or the empty string: the parameter families that would paint the
+// cells a style spans (40-49, 100-107, and the extended 48). The palette emits
+// foreground and attribute codes only, so this is a canary for a style entering
+// a frame from outside it — which is what the no-floating-box rule forbids —
+// rather than a re-implementation of the palette.
+func sgrPaintsBackground(s string) string {
+	for _, seq := range sgrPattern.FindAllString(s, -1) {
+		params := strings.TrimSuffix(strings.TrimPrefix(seq, "\x1b["), "m")
+		for _, param := range strings.Split(params, ";") {
+			n, err := strconv.Atoi(param)
+			if err != nil {
+				continue
+			}
+			if n == 48 || (n >= 40 && n <= 49) || (n >= 100 && n <= 107) {
+				return seq
+			}
+		}
+	}
+	return ""
+}
+
+// TestJoinedFrameIntegrity is this plan's gate on the frame the fold produces:
+// the grid contract on the joined rows, each column's cells in their own column
+// with the gap never spent, colour as an overlay rather than as content, the
+// cursor's marker keeping a joined row's body where it was, the run card's
+// selectable row still reachable by the walk, and the canaries outside the
+// fold's reach unmoved.
+//
+// The properties are asserted on the joined body rows — the composer's own
+// output, the very rows the viewport is handed — and on the frame for the two
+// headings, which is where "the columns begin where the geometry says they do"
+// is a statement a reader can make. The body is what the frame draws verbatim,
+// so a failure names the join; the headings on the frame keep the gate tied to
+// the surface the reader meets.
+func TestJoinedFrameIntegrity(t *testing.T) {
+	const (
+		width  = 80
+		height = 24
+	)
+	// paneOf is the two tiers every joined-frame leg is run at.
+	paneOf := []struct {
+		name string
+		w, h int
+	}{
+		{"80x24", width, height},
+		{"45x24", 45, 24},
+	}
+
+	t.Run("every joined row is inside the pane and one wrapped row tall", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		if _, ok := m.recapColumnGeometry(); !ok {
+			t.Fatalf("the %d-cell root did not fold, so there is no joined frame to assert:\n%q",
+				width, rowTexts(m.recapBody()))
+		}
+		frame := renderRecapFrame(t, m, width, height)
+
+		// The grid contract at the fold's surface: the frame is its pane's height
+		// and no row is wider than it. renderRecapFrame already asserts this
+		// through assertFrameFits; the restatement is deliberate, so a joined
+		// frame's failure names the fold rather than the viewport.
+		for i, line := range strings.Split(frame, "\n") {
+			if w := ansi.StringWidth(line); w > width {
+				t.Errorf("frame row %d measures %d cells against the %d-cell pane, so the terminal wraps it:\n%q",
+					i, w, width, line)
+			}
+		}
+
+		// One wrapped row per joined line, measured with the viewport's own
+		// arithmetic over the rows it is about to receive: a joined line cannot be
+		// re-wrapped into two screen rows, which is what would interleave the
+		// right column's bytes between the left column's.
+		body := recapBodyWidth(m.recap.vp)
+		for i, row := range m.recapBody() {
+			if w := ansi.StringWidth(row.text); w > width {
+				t.Errorf("joined row %d measures %d cells against the %d-cell pane:\n%q", i, w, width, row.text)
+			}
+			if heights := recapWrappedHeights([]string{row.text}, body); heights[0] != 1 {
+				t.Errorf("joined row %d measures %d wrapped rows at the %d-cell body width, so the viewport wraps it and the columns interleave:\n%q",
+					i, heights[0], body, row.text)
+			}
+		}
+	})
+
+	t.Run("each column's lines begin at their own cell column", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		geo, ok := m.recapColumnGeometry()
+		if !ok {
+			t.Fatalf("the %d-cell root did not fold:\n%q", width, rowTexts(m.recapBody()))
+		}
+		frame := renderRecapFrame(t, m, width, height)
+
+		// The two headings are the frame's own claim about its columns: the left
+		// column's opens at the pane's first cell, the right column's at the cell
+		// the left column and the gap spend. And the top band pairs them, which is
+		// the layout reading G-05-1 is closed against — a section that wandered
+		// into the other column fails here, where the reader would see it.
+		measuredAt, measuredCell := cellOf(t, frame, recapMeasuredHeading)
+		positionAt, positionCell := cellOf(t, frame, render.RecapHeadingPosition)
+		if measuredCell != 0 {
+			t.Errorf("the %q heading opens at cell %d, want the pane's first cell", recapMeasuredHeading, measuredCell)
+		}
+		if positionCell != geo.span() {
+			t.Errorf("the %q heading opens at cell %d, want the right column's %d (the %d-cell left column and the %d-cell gap)",
+				render.RecapHeadingPosition, positionCell, geo.span(), geo.left, ansi.StringWidth(geo.gap))
+		}
+		if measuredAt != positionAt {
+			t.Errorf("the %q heading is on frame row %d and %q on row %d, want the two to open the frame side by side",
+				recapMeasuredHeading, measuredAt, render.RecapHeadingPosition, positionAt)
+		}
+
+		// The gap is a gap: no joined row spends a cell between the columns, so no
+		// content crosses from one into the other and nothing is painted behind
+		// the span (view.go's no-floating-box rule). A row shorter than the span
+		// is only required to be blank there — its content ends before the right
+		// column begins.
+		for i, row := range m.recapBody() {
+			plain := stripSGR(row.text)
+			spent := ansi.StringWidth(plain)
+			if spent <= geo.left {
+				continue
+			}
+			gap := ansi.Cut(plain, geo.left, min(spent, geo.span()))
+			if spent >= geo.span() {
+				if gap != geo.gap {
+					t.Errorf("joined row %d spends %q between the columns, want the %d-cell gap:\n%q",
+						i, gap, ansi.StringWidth(geo.gap), row.text)
+				}
+				continue
+			}
+			if strings.TrimRight(gap, " ") != "" {
+				t.Errorf("joined row %d spends %q in the gap, want the span blank:\n%q", i, gap, row.text)
+			}
+		}
+	})
+
+	t.Run("colour is an overlay on the joined frame and the gap stays unpainted", func(t *testing.T) {
+		mono := renderRecapFrame(t, measuredFixtureModel(t, render.Profile{}), width, height)
+		colouredModel := measuredFixtureModel(t, render.Profile{Enabled: true})
+		coloured := renderRecapFrame(t, colouredModel, width, height)
+
+		if strings.ContainsRune(mono, '\x1b') {
+			t.Errorf("the monochrome joined frame carries an ESC byte:\n%s", mono)
+		}
+		if !strings.ContainsRune(coloured, '\x1b') {
+			t.Fatal("the colour-enabled joined frame carries no SGR byte")
+		}
+		if got := stripSGR(coloured); got != mono {
+			t.Fatalf("colour changed the joined frame's logical content:\n%s\n---\n%s", got, mono)
+		}
+
+		// The join's own risk, which the strip comparison cannot see: a background
+		// opened before the gap and closed after it would paint the span and the
+		// cell the right column opens at, changing no stripped byte. So the gap is
+		// read in the coloured frame twice — the cells it spends have to be the
+		// gap's own two spaces, and no sequence across it may set a background
+		// attribute. The cut legitimately carries the zero-width register pairs of
+		// the cells it borders, which is why the visible cells are compared
+		// stripped and the escapes are read for their parameters rather than for
+		// their presence.
+		geo, ok := colouredModel.recapColumnGeometry()
+		if !ok {
+			t.Fatalf("the colour-enabled %d-cell root did not fold:\n%q", width, rowTexts(colouredModel.recapBody()))
+		}
+		for i, row := range colouredModel.recapBody() {
+			if w := ansi.StringWidth(stripSGR(row.text)); w < geo.span() {
+				continue
+			}
+			gap := ansi.Cut(row.text, geo.left, geo.span())
+			if got := stripSGR(gap); got != geo.gap {
+				t.Errorf("the coloured joined row %d spends %q between the columns, want the %d-cell gap:\n%q",
+					i, got, ansi.StringWidth(geo.gap), row.text)
+				continue
+			}
+			if seq := sgrPaintsBackground(gap); seq != "" {
+				t.Errorf("the coloured joined row %d paints a background (%q) behind the gap, which the design forbids:\n%q",
+					i, seq, row.text)
+			}
+		}
+	})
+
+	t.Run("selecting a joined row keeps its body column and its identity", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		geo, ok := m.recapColumnGeometry()
+		if !ok {
+			t.Fatalf("the %d-cell root did not fold:\n%q", width, rowTexts(m.recapBody()))
+		}
+		ids := recapRootPath(t, m)
+		id := ids[len(ids)-1]
+		index := recapRowIndex(m.recapBody(), id)
+		if index < 0 {
+			t.Fatalf("the joined body carries no row with the phase's id %q:\n%q", id, rowTexts(m.recapBody()))
+		}
+		// The row's body as the marker leaves it: the row's own text with the two
+		// cells the marker spends removed, so the same needle reads the row whether
+		// it is selected or not.
+		body := strings.TrimRight(stripSGR(m.recapMarkerText(m.recapBody()[index].text)), " ")
+
+		// The premise the alignment rests on, asserted rather than assumed: the
+		// marker and the indent it replaces are the same two cells.
+		if got, want := ansi.StringWidth(gutterMarker+" "), ansi.StringWidth(render.RecapIndent); got != want {
+			t.Fatalf("the marker spends %d cells and the row's indent spends %d, so a selected row cannot keep its column", got, want)
+		}
+
+		before := renderRecapFrame(t, m, width, height)
+		if got := m.recapResolved(m.recapBody()); got == id {
+			t.Fatalf("the cursor opens on %q, so the unselected frame would prove nothing", got)
+		}
+		_, unselected := cellOf(t, before, body)
+		if unselected >= geo.left {
+			t.Errorf("the selectable row's body opens at cell %d, want it inside the %d-cell left column:\n%s", unselected, geo.left, before)
+		}
+
+		stepTo(t, m, id)
+		if got := m.recapResolved(m.recapBody()); got != id {
+			t.Fatalf("the cursor landed on %q, want the phase's own id %q: the identity has to survive the join", got, id)
+		}
+		after := renderRecapFrame(t, m, width, height)
+		row, selected := cellOf(t, after, body)
+		if selected != unselected {
+			t.Errorf("selecting the joined row moved its body from cell %d to cell %d:\n%s", unselected, selected, after)
+		}
+		if line := strings.Split(after, "\n")[row]; !strings.HasPrefix(line, gutterMarker+" ") {
+			t.Errorf("the selected joined row does not open with the marker %q: %q", gutterMarker, line)
+		}
+	})
+
+	t.Run("the run card's selectable row enters the frame during the walk at both tiers", func(t *testing.T) {
+		run := runBuild.label()
+		for _, pane := range paneOf {
+			t.Run(pane.name, func(t *testing.T) {
+				m := configuredRunModel(t, runBuild, plantedRunResult())
+				ids := m.recapSelectableIDs(m.recapBody())
+				onPath := false
+				for _, id := range ids {
+					if id == run {
+						onPath = true
+					}
+				}
+				if !onPath {
+					t.Fatalf("the run's accepted result earns no selectable row on the %s root: %q", pane.name, ids)
+				}
+
+				stepTo(t, m, ids[0])
+				seen := false
+				for i := range ids {
+					if got := m.recapResolved(m.recapBody()); got != ids[i] {
+						t.Fatalf("the walk is on %q at step %d, want %q", got, i, ids[i])
+					}
+					if frameCarriesRow(t, m, renderRecapFrame(t, m, pane.w, pane.h), run) {
+						seen = true
+					}
+					if i+1 < len(ids) {
+						pressKey(m, keyMsg('j'))
+					}
+				}
+				if !seen {
+					t.Errorf("the run card's selectable row %q never entered the %s frame during the walk:\n%s",
+						run, pane.name, m.render())
+				}
+			})
+		}
+	})
+
+	t.Run("the canaries outside the fold's reach are unmoved", func(t *testing.T) {
+		// The frames this plan promised not to move, recorded at its base
+		// (9ee3d73) and asserted by digest rather than re-rendered: a regeneration
+		// cannot make a moved frame agree with a moved render, which is the
+		// failure a canary exists for. The four band-free recap goldens carry no
+		// Measured band at all — the empty state, the phase page, the plan page
+		// and the build page — and the two 45x24 band frames are the narrow tiers
+		// whose bytes the stacked path has to keep.
+		//
+		// The digest table's own half lives in TestRecapKPIRules' "the frames this
+		// plan did not move are byte-identical" subtest, in this task's -run set:
+		// the log frames and its two recap entries are hashed there, and a second
+		// copy of those digests here would only give the two tables a way to
+		// disagree.
+		frozen := map[string]string{
+			"golden-recap-empty-80x24.golden":     "f8e6c8e170fe795b185ae494fdc0e323343bd9f9791802fac601845218093352",
+			"golden-recap-phase-80x24.golden":     "643e4938358fc1ed16aaab4b5e374310d37d8e28bcd66402d199e2ff114b9322",
+			"golden-recap-plan-80x24.golden":      "8209c7cc23aa343f5cb0f4591cd1853d0430b14512294438953a4b10b00d4fce",
+			"golden-buildoutput-80x24.golden":     "c867d806b8a8459353f17d7cf614a804dbc89b3092252d9c893ecff9140e4a29",
+			"golden-recap-measured-45x24.golden":  "c0d0fc201b270ffc96906a6c0efa04f3301f5d1ce1236c3ee76f2540868dbbad",
+			"golden-recap-kpi-phase-45x24.golden": "ddec4ee2ddf2fcdf63d11214b4f204931509b0c18144d93143fa3b464622b54b",
+		}
+		for name, want := range frozen {
+			raw, err := os.ReadFile(filepath.Join("testdata", name))
+			if err != nil {
+				t.Fatalf("read %s: %v", name, err)
+			}
+			if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != want {
+				t.Errorf("%s moved: digest %s, want the pre-plan %s", name, got, want)
+			}
 		}
 	})
 }
