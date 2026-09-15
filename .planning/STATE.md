@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-03-PLAN.md
-last_updated: "2026-09-15T12:30:23.448Z"
+stopped_at: Completed 05-04-PLAN.md
+last_updated: "2026-09-15T12:44:06.959Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 2210d67ef8679649a9ecb19a032778511c096567
+state_head: 9fc607b1f273cfcbf85ddcab16dc6775f1522698
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 29
-  completed_plans: 25
+  completed_plans: 26
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 4 of 7
+Plan: 5 of 7
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -86,6 +86,7 @@ Progress: [████████░░] 80%
 | Phase 05 P01 | ~21min | 3 tasks | 16 files |
 | Phase 05 P02 | ~15min | 3 tasks | 8 files |
 | Phase 05 P03 | ~1h12min | 3 tasks | 10 files |
+| Phase 05-measured-kpis-hardening P04 | 12min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -212,6 +213,8 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: io.Pipe is the single writer for both stdout and stderr, so the run's output arrives in process order and the reader holds one pipe; the Wait goroutine closes the write end, which is what ends the reader loop.
 - [Phase 05]: bufio.Reader.ReadLine over bufio.Scanner: Scanner's ErrTooLong would end the read on a pathological line, so an over-long line is cut to MaxLineBytes and recorded in TruncatedLines instead of being dropped.
 - [Phase 05]: A non-zero exit and a timeout are results, not errors: Result carries ExitCode/TimedOut and the error is nil; only a cancelled context returns a zero Result with an error, because a figure from a stream cut short cannot say how much of its evidence is missing (T-05-18).
+- [Phase 05]: The exclusion chain is two stages, not one: the free path stage decides before any blob is read and the content stage only ever sees survivors — the performance contract stated as a type.
+- [Phase 05]: A file the counter could not read in full contributes nothing to any total; a truncated count is not a smaller count, it is a wrong one.
 
 ### Pending Todos
 
@@ -241,6 +244,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T12:30:23.412Z
-Stopped at: Completed 05-03-PLAN.md
+Last session: 2026-09-15T12:44:06.919Z
+Stopped at: Completed 05-04-PLAN.md
 Resume file: None
