@@ -3239,6 +3239,18 @@ func TestGitStateRefreshTriggers(t *testing.T) {
 // pane exactly at every tier this phase's frames are held at, and none carries
 // an ESC byte under the monochrome profile. The frame is rendered at the tier
 // being asserted rather than rendered once and measured against three sizes.
+// assertKPIFrameFits holds every KPI frame at the three tiers the product draws
+// at — the 80-cell pane, the 45-cell herdr pane and the 30-cell floor — to the
+// grid: exactly the pane's rows, no row over the pane's width, and no escape
+// byte under the monochrome profile.
+//
+// It also asserts the card grammar's own width contract inside the body, which
+// is the arithmetic the frame-level check cannot see: a card is drawn at the
+// body's width (recapBodyWidth), so every one of its lines — the rules and the
+// interior alike — measures at most the body, and a drawn card measures it
+// exactly. A card that spent one cell more would be the row that wraps the pane;
+// one that spent fewer would leave the block's right edge ragged against the
+// pane's own wrap, which is the drift the shared body width exists to prevent.
 func assertKPIFrameFits(t *testing.T, m *model) {
 	t.Helper()
 	for _, size := range []struct{ w, h int }{{80, 24}, {45, 24}, {30, 10}} {
@@ -3246,6 +3258,26 @@ func assertKPIFrameFits(t *testing.T, m *model) {
 		assertFrameFits(t, frame, size.w, size.h)
 		if strings.ContainsRune(frame, '\x1b') {
 			t.Errorf("%dx%d: the KPI frame carries an ESC byte under the monochrome profile:\n%s", size.w, size.h, frame)
+		}
+
+		body := recapBodyWidth(m.recap.vp)
+		if body <= 0 {
+			t.Errorf("%dx%d: the body wraps at %d cells", size.w, size.h, body)
+			continue
+		}
+		for i, row := range m.recapMeasuredPosition() {
+			if w := ansi.StringWidth(row.text); w > body {
+				t.Errorf("%dx%d: the block's row %d measures %d cells against the %d-cell body:\n%q",
+					size.w, size.h, i, w, body, row.text)
+			}
+			plain := stripSGR(row.text)
+			if !render.BoxDrawn(body) || !strings.HasPrefix(plain, render.BoxTopLeft) {
+				continue
+			}
+			if w := ansi.StringWidth(row.text); w != body {
+				t.Errorf("%dx%d: the card's rule %d measures %d cells, want the body's %d:\n%q",
+					size.w, size.h, i, w, body, row.text)
+			}
 		}
 	}
 }
