@@ -15,9 +15,16 @@ import (
 // Both are pure computation: net/netip is an IP address type and net/url a URL
 // parser, and neither imports net, so neither can dial.
 //
-// Measurement (2026-09-14, local toolchain): the closure is 176 packages; of
+// Measurement (2026-09-15, local toolchain): the closure is 177 packages; of
 // them exactly these two begin with `net`, and crypto/tls is absent. They
 // arrive transitively through the Charm stack's terminal and colour handling.
+//
+// The 176 -> 177 step is Phase 05-01's new internal/measured package, not a
+// module addition: 05-02 put github.com/hhatto/gocloc into go.mod as a direct
+// require, and a requirement no package imports contributes nothing to the
+// closure. gocloc's own six non-stdlib packages (and the ~64 stdlib packages
+// behind them) enter only when the LOC walk imports them — which is when this
+// number must be re-measured again.
 var networkAllowlist = map[string]bool{
 	"net/netip": true,
 	"net/url":   true,
