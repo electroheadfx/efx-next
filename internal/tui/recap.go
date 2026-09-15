@@ -1493,6 +1493,20 @@ const (
 	// sign that the press did nothing, which is the one reading worse than an
 	// empty line.
 	runCouldNotRun = "could not run"
+	// measuredRefreshFailed is the statement a measured row carries when the
+	// traversal that would have renewed its figure did not run — the same
+	// discipline as the two above, applied to the section's own measurements. A
+	// reader who keeps a figure the tool stopped renewing is trusting it, and a
+	// figure that silently stopped being refreshed is worse than no figure at
+	// all; without this clause the ROW would be silent about the failure while
+	// the silence read as a clean result.
+	//
+	// One literal for both figures: a failure is the section's fact and not
+	// either traversal's, and two spellings of it would be two grammars for one
+	// state. It is deliberately neither a count nor an age — a row that says the
+	// refresh failed carries no figure and no age, because an age is a claim
+	// about a measurement and there is none (T-05-42).
+	measuredRefreshFailed = "refresh failed"
 )
 
 // measuredStaleAfter is D-08's age half: how old a measured value may be before
@@ -1597,10 +1611,50 @@ func (m *model) measuredRunLine(kind measuredRunKind) (recapRow, bool) {
 // exactly what has not.
 func (m *model) measuredLocRow(now time.Time) string {
 	res := m.measured.loc
-	return fmt.Sprintf("%s%s  loc %s code · %s comment · %s blank%s · %s",
+	clause := m.measuredFailureClause(m.measured.locErr)
+	if !m.measured.haveLoc {
+		// The failure with no figure behind it, mirroring measuredRunRow's
+		// `could not run` arm: a reader who expects a figure and finds nothing
+		// must be told the walk did not run rather than left to read the absence
+		// as a clean result. No `counted` marker and no age — the row carries no
+		// count, and an age is a claim about a measurement there is none of.
+		if clause == "" {
+			return ""
+		}
+		return render.RecapIndent + "loc: " + clause
+	}
+	row := fmt.Sprintf("%s%s  loc %s code · %s comment · %s blank%s · %s",
 		render.RecapIndent, measuredMarker,
 		groupThousands(res.Code), groupThousands(res.Comment), groupThousands(res.Blank),
 		recapLocShortfall(res), m.measuredAge(res.MeasuredAt, now, false))
+	// The statement is appended after the figure, the shortfall and the age, so
+	// the row reads the count first, then what is missing from it, then how old
+	// it is, and last whether the walk that produced it still runs — and it is
+	// appended rather than substituted, because D-17's keep-last-good is why the
+	// reader keeps a figure a later walk could not renew.
+	if clause != "" {
+		row += " · " + clause
+	}
+	return row
+}
+
+// measuredFailureClause is the statement a measured row carries when its
+// traversal did not run: the fixed literal in the dim register, or the empty
+// string when nothing failed. It is stated once for both figures — the phase
+// already argues that a rule shared by two figures belongs to the model and not
+// to either figure, and a clause written twice would be two spellings of one
+// fact.
+//
+// The dim register is staleMark's, for staleMark's reason: a refresh that could
+// not run is a fact about the frame rather than an alarm inside it, and the
+// error register is spent on the conflict and error counts. The error value is
+// read for whether it is set and never for what it says, so a traversal's own
+// message — a path, a stderr line — reaches no row (T-05-42).
+func (m *model) measuredFailureClause(err error) string {
+	if err == nil {
+		return ""
+	}
+	return render.Style(measuredRefreshFailed, render.SGRDim, m.profile.Enabled)
 }
 
 // measuredGitRow is the git-state line: the three figures D-11 defines, in the
@@ -1621,6 +1675,22 @@ func (m *model) measuredLocRow(now time.Time) string {
 // figures are read, never recomputed.
 func (m *model) measuredGitRow(now time.Time) string {
 	g := m.measured.git
+	label := "git: "
+	clause := m.measuredFailureClause(m.measured.err)
+	if !m.measured.haveGit {
+		// The failure with no figure behind it, mirroring measuredRunRow's
+		// `could not run` arm: a reader who expects the section's first figure
+		// and finds nothing must be told the traversal did not run rather than
+		// left to read the absence as a clean tree. It is the systematic case —
+		// a refused configuration makes every traversal fail — which is why the
+		// statement is a row of its own and not only a clause on a figure
+		// (A-05-19). No `counted` marker and no age: the row carries no count,
+		// and an age is a claim about a measurement there is none of.
+		if clause == "" {
+			return ""
+		}
+		return render.RecapIndent + label + clause
+	}
 	noun := "conflicts"
 	if g.Counts.Conflicts == 1 {
 		noun = "conflict"
@@ -1629,9 +1699,16 @@ func (m *model) measuredGitRow(now time.Time) string {
 	if g.Counts.Conflicts > 0 {
 		conflicts = render.Style(conflicts, render.SGRBoldRed, m.profile.Enabled)
 	}
-	return fmt.Sprintf("%s%s  git: %d modified · %d untracked · %s · %s",
-		render.RecapIndent, measuredMarker, g.Counts.Modified, g.Counts.Untracked, conflicts,
-		m.measuredAge(g.MeasuredAt, now, true))
+	row := fmt.Sprintf("%s%s  %s%d modified · %d untracked · %s",
+		render.RecapIndent, measuredMarker, label, g.Counts.Modified, g.Counts.Untracked, conflicts)
+	// The statement is appended rather than substituted, and it sits beside the
+	// age rather than replacing it: the counts were measured, the age is a fact
+	// about when, and D-17's keep-last-good is why the reader keeps both while a
+	// refresh they expected did not run (A-05-20).
+	if clause != "" {
+		row += " · " + clause
+	}
+	return row + " · " + m.measuredAge(g.MeasuredAt, now, true)
 }
 
 // measuredRunRow is one configured command's line in the Measured section: the

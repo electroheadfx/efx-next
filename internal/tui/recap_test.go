@@ -121,7 +121,38 @@ func enterRecapView(t *testing.T, m *model) {
 	// registration surfaces from inside it as a planningWatchErrMsg, which is
 	// landed like any other message.
 	runCmdTree(t, m, cmd)
+	// The refresh's artifact is dropped before the parse lands, never after: the
+	// parse's own publish is the one that composes the fixture's body, and the
+	// measured rows are strings the composer has already written by then.
+	discardRefreshArtifact(t, m)
 	landRecapParse(t, m)
+}
+
+// discardRefreshArtifact drops the measured failure the entry's own refresh
+// leaves on every harness model, and it exists because of one fact about the
+// fixture: its root is either a path that does not exist (testProjectRoot) or a
+// copied `.planning/` tree with no repository around it, so both traversals the
+// entry dispatches fail by construction. Before the failure was stated on a row
+// that artifact was invisible; now it would put the harness's own root into
+// every golden — the cold ones would render `git: refresh failed` where A-05-11's
+// pre-measurement shape is what they freeze, and the measured ones would carry a
+// clause no test planted.
+//
+// The failure rendering is not left untested by the drop: those tests plant the
+// error on the model and assert the row, which is the shape the rows' contracts
+// deserve anyway — a fixture that failed to reach a repository would be asserting
+// the harness, not the rule. Dropping it here is what keeps every other test
+// reading the state it actually built, and the recompose makes the section's rows
+// the ones a cold model has.
+func discardRefreshArtifact(t *testing.T, m *model) {
+	t.Helper()
+	m.measured.err, m.measured.locErr = nil, nil
+	// The rows are recomposed and the body is deliberately not rebuilt: the
+	// landing parse republishes the body a moment later, and a second publish
+	// after the cursor has been placed would re-follow a row taller than the band
+	// back to its head — recapFollowCursor's two rules are mutually unsatisfiable
+	// for such a row, so a republish is not idempotent there.
+	m.refreshMeasuredAges(m.now())
 }
 
 // landRecapParse delivers one parse through the model's parse seam — the

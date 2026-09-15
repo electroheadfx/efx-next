@@ -88,17 +88,24 @@ type measuredState struct {
 	// gen is the epoch of the most recent dispatch. A result whose gen is not
 	// this one has been superseded and is dropped unread.
 	gen int
-	// err is the last git-state refresh's failure, retained so a later plan can
-	// state the shortfall. A failure never clears the counts: a figure the reader
-	// is looking at is not blanked by a refresh that could not run, and it keeps
-	// the age of the traversal that actually produced it (D-17).
+	// err is the last git-state refresh's failure, and this is where it is
+	// stated: the git row carries the fixed `refresh failed` clause (via
+	// measuredFailureClause), and a figure that was never measured still earns a
+	// row when this is set, so a section that has nothing to show says why rather
+	// than staying silent. The field is read for whether it is set and never for
+	// what it says — the traversal's diagnostic reaches no frame (T-05-42).
+	//
+	// A failure never clears the counts: a figure the reader is looking at is not
+	// blanked by a refresh that could not run, and it keeps the age of the
+	// traversal that actually produced it (D-17).
 	err error
-	// locErr is the last lines-of-code walk's failure. It is kept apart from err
-	// because the two figures fail independently — a cancelled walk must not make
-	// the git counts read as failed, and a status read that timed out must not
-	// make a perfectly good code figure read as one — and because the two
-	// failures call for different remedies. Like err, it never clears the figure:
-	// a result the reader is looking at survives a later walk that could not run.
+	// locErr is the last lines-of-code walk's failure, stated on the loc row on
+	// exactly err's terms. It is kept apart from err because the two figures fail
+	// independently — a cancelled walk must not make the git counts read as
+	// failed, and a status read that timed out must not make a perfectly good
+	// code figure read as one — and because the two failures call for different
+	// remedies. Like err, it never clears the figure: a result the reader is
+	// looking at survives a later walk that could not run.
 	locErr error
 	// head is the HEAD the measured side last refreshed on, and haveHead says a
 	// HEAD has been observed at all. The pair is D-10's third trigger's memory:

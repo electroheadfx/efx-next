@@ -766,7 +766,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// screen stay: they were measured, they carry their own age, and a
 			// traversal that could not run is no reason to hide a figure the
 			// reader is looking at.
+			//
+			// Keeping the figure is not the same as saying nothing about the
+			// failure: a reader looking at counts that a repository event has
+			// since made unrefreshable deserves to be told, and told without the
+			// traversal's own words — the row carries one fixed clause, and the
+			// error is read for whether it is set and never for what it says
+			// (T-05-42). The row is recomposed through the same helper the
+			// success arm uses, so the failure path is not a second composer that
+			// could disagree with it, and the body is rebuilt here rather than
+			// waiting for the next event to carry it.
 			m.measured.err = msg.err
+			m.refreshMeasuredAges(m.now())
+			m.syncBody()
 			return m, nil
 		}
 		// The value is already dated by the traversal that produced it, so

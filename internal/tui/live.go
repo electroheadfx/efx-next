@@ -91,6 +91,14 @@ func (m *model) refreshLabels(now time.Time) bool {
 // comparison is against the stored strings, so the write above and the write
 // from the tick cannot disagree about what the section looks like.
 //
+// A figure that was never measured still earns a row when its last traversal
+// failed: the failure is a state of the section, and a reader who expects a
+// figure must be told why there is none rather than left to read the band's
+// silence as a clean result. The flags are deliberately not set by that case —
+// haveGit and haveLoc go on meaning "a figure was measured", which a statement
+// is not — so the statement and the figure stay distinguishable at every site
+// that asks about either.
+//
 // The two commands' lines ride the same pass for the same reason they share one
 // storage: their age is a function of the instant, and their staleness is a
 // comparison of the result's stamp against the HEAD on screen — so a tick past
@@ -98,10 +106,10 @@ func (m *model) refreshLabels(now time.Time) bool {
 // and neither is a second writer that could disagree with the other.
 func (m *model) refreshMeasuredAges(now time.Time) bool {
 	gitRow, locRow := "", ""
-	if m.measured.haveGit {
+	if m.measured.haveGit || m.measured.err != nil {
 		gitRow = m.measuredGitRow(now)
 	}
-	if m.measured.haveLoc {
+	if m.measured.haveLoc || m.measured.locErr != nil {
 		locRow = m.measuredLocRow(now)
 	}
 	buildRow, testRow := m.measuredRunRow(runBuild, now), m.measuredRunRow(runTest, now)

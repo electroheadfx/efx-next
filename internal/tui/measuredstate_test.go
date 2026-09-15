@@ -15,7 +15,6 @@ import (
 	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
 	"github.com/lmarques/efx-next/internal/measured"
-	"github.com/lmarques/efx-next/internal/render"
 )
 
 // plantedGitState is the git state the recap fixture renders: three modified
@@ -83,6 +82,38 @@ func withMeasuredLoc(m *model) *model {
 	m.measured.loc = plantedLocResult()
 	m.measured.haveLoc = true
 	m.refreshMeasuredAges(m.now())
+	return m
+}
+
+// measuredRowMatching returns the Measured section's row that carries want, or
+// false when the body holds no such row. It reads the body rather than the
+// composed strings because the body is where the defect lives: a row that is
+// written on the model and never reaches the report is exactly the state this
+// plan repairs.
+//
+// The rows are matched by substring rather than by prefix because the two forms
+// of a figure's line start differently — the measured form opens with the
+// provenance mark, the failure-only form does not — and both are the same
+// figure's row.
+func measuredRowMatching(m *model, want string) (string, bool) {
+	for _, row := range m.recapBody() {
+		if strings.Contains(row.text, want) {
+			return row.text, true
+		}
+	}
+	return "", false
+}
+
+// epochModel is the model the retention subtests read the frame from: a recap
+// that has landed a parsed fixture at its root level, so its body carries the
+// Measured section the rows are read out of. The frame legs need a body that
+// could carry the statement — on a model that had not entered the recap the
+// section is absent entirely, and a leg asserted on it would pass by rendering
+// nothing at all.
+func epochModel(t *testing.T) *model {
+	t.Helper()
+	m := switchTestModel(t, 24)
+	enterRecapView(t, m)
 	return m
 }
 
@@ -154,7 +185,7 @@ func TestMeasuredEpochGuard(t *testing.T) {
 	}
 
 	t.Run("a superseded generation is dropped before it can overwrite the state", func(t *testing.T) {
-		m := newTestModel(render.Profile{})
+		m := epochModel(t)
 		m.measured.gen = 4
 
 		m.Update(measuredGitMsg{gen: 4, state: accepted})
@@ -185,10 +216,24 @@ func TestMeasuredEpochGuard(t *testing.T) {
 		if m.measured.git != accepted {
 			t.Errorf("a superseded failure changed the counts: got %+v, want %+v", m.measured.git, accepted)
 		}
+		// The frame leg: the accepted figure is on the row and the superseded
+		// failure raised no statement about it — the guard's purpose read at the
+		// surface the reader actually sees.
+		row, ok := measuredRowMatching(m, "git: ")
+		if !ok {
+			t.Fatalf("the accepted measurement left no git row behind:\n%s",
+				strings.Join(rowTexts(m.recapBody()), "\n"))
+		}
+		if strings.Contains(row, measuredRefreshFailed) {
+			t.Errorf("a superseded failure was stated on the row: %q", row)
+		}
+		if !strings.Contains(row, "3 modified") {
+			t.Errorf("the accepted counts are not on the row: %q", row)
+		}
 	})
 
 	t.Run("a failed refresh keeps the counts on screen", func(t *testing.T) {
-		m := newTestModel(render.Profile{})
+		m := epochModel(t)
 		m.measured.gen = 2
 
 		m.Update(measuredGitMsg{gen: 2, state: accepted})
@@ -212,10 +257,28 @@ func TestMeasuredEpochGuard(t *testing.T) {
 		if !errors.Is(m.measured.err, failure) {
 			t.Errorf("the failure was not retained: got %v, want %v", m.measured.err, failure)
 		}
+
+		// The frame leg: retaining the counts is not the same as stating the
+		// failure. The row carries the figure, the age of the traversal that
+		// produced it, and the fixed statement beside them — appended, never
+		// substituted, and never in the traversal's own words (A-05-20, T-05-42).
+		row, ok := measuredRowMatching(m, "git: ")
+		if !ok {
+			t.Fatalf("a failed refresh left no git row in the body:\n%s",
+				strings.Join(rowTexts(m.recapBody()), "\n"))
+		}
+		for _, want := range []string{measuredRefreshFailed, "3 modified", "1 untracked", "2 minutes ago"} {
+			if !strings.Contains(row, want) {
+				t.Errorf("the retained git row lacks %q: %q", want, row)
+			}
+		}
+		if strings.Contains(row, failure.Error()) {
+			t.Errorf("the traversal's own message reached the row: %q", row)
+		}
 	})
 
 	t.Run("a later success clears the retained failure", func(t *testing.T) {
-		m := newTestModel(render.Profile{})
+		m := epochModel(t)
 		m.measured.gen = 1
 
 		m.Update(measuredGitMsg{gen: 1, err: errors.New("git status: exit 128")})
@@ -226,12 +289,45 @@ func TestMeasuredEpochGuard(t *testing.T) {
 			t.Error("a first refresh that failed set haveGit, so the band would render a figure that was never measured")
 		}
 
+		// The frame leg's first half — the systematic case: nothing has ever been
+		// measured, and the row still appears, stating the failure with no figure,
+		// no provenance mark and no age. Silence here would be indistinguishable
+		// from a section that has not loaded yet, and only one of those two states
+		// is a problem the reader can act on (A-05-19).
+		failureRow, ok := measuredRowMatching(m, "git: ")
+		if !ok {
+			t.Fatalf("a first refresh that failed left no git row in the body:\n%s",
+				strings.Join(rowTexts(m.recapBody()), "\n"))
+		}
+		if !strings.Contains(failureRow, measuredRefreshFailed) {
+			t.Errorf("the failure-only row does not state the failure: %q", failureRow)
+		}
+		for _, absent := range []string{measuredMarker, "ago"} {
+			if strings.Contains(failureRow, absent) {
+				t.Errorf("the failure-only row carries %q, which claims a measurement it does not have: %q",
+					absent, failureRow)
+			}
+		}
+
 		m.Update(measuredGitMsg{gen: 1, state: accepted})
 		if m.measured.err != nil {
 			t.Errorf("a successful refresh left the failure retained: %v", m.measured.err)
 		}
 		if m.measured.git != accepted {
 			t.Errorf("the accepted measurement is %+v, want %+v", m.measured.git, accepted)
+		}
+
+		// The second half: a success is a new fact about now, so the statement
+		// goes — and the row that replaces it is the measured one.
+		row, ok := measuredRowMatching(m, "git: ")
+		if !ok {
+			t.Fatal("a successful refresh left no git row behind")
+		}
+		if strings.Contains(row, measuredRefreshFailed) {
+			t.Errorf("a successful refresh left the statement on the row: %q", row)
+		}
+		if !strings.Contains(row, measuredMarker) {
+			t.Errorf("the row a success wrote is not the measured form: %q", row)
 		}
 	})
 
