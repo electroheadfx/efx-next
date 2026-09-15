@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
@@ -103,7 +104,23 @@ func withMeasuredLoc(m *model) *model {
 // block's border, the failure-only form opens with the row's own indent — and
 // both are the same figure's row.
 func measuredRowMatching(m *model, want string) (string, bool) {
+	// The rows the card is read out of: the frame's own, or — when the root folds
+	// its sections into two columns at the shared threshold — their left column
+	// alone. A card is drawn inside a column, and a joined row carries the
+	// neighbouring section's words beside it; reading the whole row would put
+	// them between the card's own lines.
 	rows := m.recapBody()
+	if geo, ok := m.recapColumnGeometry(); ok {
+		cut := make([]recapRow, 0, len(rows))
+		for _, row := range rows {
+			plain := stripSGR(row.text)
+			if ansi.StringWidth(plain) > geo.left {
+				plain = ansi.Cut(plain, 0, geo.left)
+			}
+			cut = append(cut, recapRow{kind: row.kind, id: row.id, text: strings.TrimRight(plain, " ")})
+		}
+		rows = cut
+	}
 	for i, row := range rows {
 		if strings.Contains(row.text, want) {
 			return strings.Join(measuredCardContent(rows, i), "\n"), true
@@ -113,16 +130,24 @@ func measuredRowMatching(m *model, want string) (string, bool) {
 }
 
 // measuredCardParts splits the value measuredRowMatching returns into the card's
-// figure line and the clause lines beneath it, failing when the row is not a
-// card: the figure-less statement is one plain line, and the break between the
-// two is what tells the shapes apart (measuredFigureRows).
+// figure line and its clause, failing when the row is not a card: the
+// figure-less statement is one plain line, and the break between the two is what
+// tells the shapes apart (measuredFigureRows).
+//
+// The clause comes back at logical-line resolution: the lines beneath the figure
+// are joined with the single space the block's wrap drops at a break, so the
+// clauses are the sentence the model composed rather than the pieces the drawn
+// width made of it. A card is drawn at recapCardWidth — the body in a stacked
+// frame, the left column when the root folds — so the loc card's clause is one
+// line at some tiers and two at others, and a gate asserting the age's place in
+// the sentence would otherwise be asserting the wrap.
 func measuredCardParts(t *testing.T, content, want string) (figure, clauses string) {
 	t.Helper()
-	figure, clauses, ok := strings.Cut(content, "\n")
+	figure, rest, ok := strings.Cut(content, "\n")
 	if !ok {
 		t.Fatalf("the row carrying %q is a plain row, want a card's figure line and its clauses: %q", want, content)
 	}
-	return figure, clauses
+	return figure, strings.Join(strings.Split(rest, "\n"), " ")
 }
 
 // epochModel is the model the retention subtests read the frame from: a recap

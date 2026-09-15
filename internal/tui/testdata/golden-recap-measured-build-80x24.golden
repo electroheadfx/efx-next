@@ -1,24 +1,24 @@
 recap > efx-next · milestone v0.1.0
-Measured                                                                        
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ loc 1,240 code · 318 comment · 96 blank                                      │
-│ counted · left out: 1 excluded, 1 unresolved · 1 minute ago                  │
-└──────────────────────────────────────────────────────────────────────────────┘
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ git: 3 modified · 2 untracked · 1 conflict                                   │
-│ counted · 2 minutes ago                                                      │
-└──────────────────────────────────────────────────────────────────────────────┘
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ build: 3 errors                                                              │
-│ generic · 2 minutes ago                                                      │
-└──────────────────────────────────────────────────────────────────────────────┘
-                                                                                
-Position                                                                        
-  Phase 01 — Fixture Diverging                                                  
-  status: executing                                                             
-  coverage 0% (0/2 plans)                                                       
-  phases 0/2 (state: 1/3) · plans 0/2 (state: 2/4)                              
-                                                                                
-Phases                                                                          
+Measured                                        Position                        
+┌────────────────────────────────────────────┐    Phase 01 — Fixture Diverging  
+│ loc 1,240 code · 318 comment · 96 blank    │    status: executing             
+│ counted · left out: 1 excluded,            │    coverage 0% (0/2 plans)       
+│ 1 unresolved · 1 minute ago                │    phases 0/2 (state: 1/3) ·     
+└────────────────────────────────────────────┘  plans 0/2 (state: 2/4)          
+┌────────────────────────────────────────────┐                                  
+│ git: 3 modified · 2 untracked · 1 conflict │  Attention                       
+│ counted · 2 minutes ago                    │    - blocker: One recorded       
+└────────────────────────────────────────────┘  blocker, so the Attention       
+┌────────────────────────────────────────────┐  section carries a bullet rather 
+│ build: 3 errors                            │  than only figures.              
+│ generic · 2 minutes ago                    │    - verification: 1 gaps,       
+└────────────────────────────────────────────┘  1 human checkpoints             
+                                                  - blocked UAT: 1              
+Phases                                            - parse problems: none        
 > ▸ 01 Fixture Diverging  0/1 plans                                             
+  ○ 02 Fixture Phase      0/1 plans                                             
+                                                                                
+                                                                                
+                                                                                
+                                                                                
 j/k move  B run build  T run tests  tab log  ? help

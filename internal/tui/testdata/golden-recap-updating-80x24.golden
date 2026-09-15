@@ -1,22 +1,22 @@
 recap > efx-next · milestone v0.1.0
-Measured                                                                        
+Measured                                        Position                        
+                                                  Phase 01 — Fixture Diverging  
+Phases                                            status: executing             
+> ▸ 01 Fixture Diverging  0/1 plans               coverage 0% (0/2 plans)       
+  ○ 02 Fixture Phase      0/1 plans               phases 0/2 (state: 1/3) ·     
+                                                plans 0/2 (state: 2/4)          
                                                                                 
-Position                                                                        
-  Phase 01 — Fixture Diverging                                                  
-  status: executing                                                             
-  coverage 0% (0/2 plans)                                                       
-  phases 0/2 (state: 1/3) · plans 0/2 (state: 2/4)                              
+                                                Attention                       
+                                                  - blocker: One recorded       
+                                                blocker, so the Attention       
+                                                section carries a bullet rather 
+                                                than only figures.              
+                                                  - verification: 1 gaps,       
+                                                1 human checkpoints             
+                                                  - blocked UAT: 1              
+                                                  - parse problems: none        
                                                                                 
-Phases                                                                          
-> ▸ 01 Fixture Diverging  0/1 plans                                             
-  ○ 02 Fixture Phase      0/1 plans                                             
                                                                                 
-Attention                                                                       
-  - blocker: One recorded blocker, so the Attention section carries a bullet rat
-her than only figures.                                                          
-  - verification: 1 gaps, 1 human checkpoints                                   
-  - blocked UAT: 1                                                              
-  - parse problems: none                                                        
                                                                                 
                                                                                 
                                                                                 

@@ -73,12 +73,15 @@ const (
 	helpConfigLine = "commands run as written, with your privileges"
 )
 
-// The UI-SPEC's overlay layout rule: two columns at W >= 60, one below. The
-// gap is plain spaces — the overlay paints no background and styles nothing of
-// its own.
+// The UI-SPEC's two-column layout rule: two columns at W >= 60, one below. The
+// boundary is one number rather than one per surface — the help overlay's key
+// groups and the recap root's sections fold at the same width, so a pane that
+// has room for two columns has room for both — and the gap is plain spaces: the
+// overlay and the root paint no background and style nothing of their own
+// (view.go's no-floating-box rule).
 const (
-	helpTwoColumnWidth = 60
-	helpColumnGap      = "  "
+	twoColumnWidth = 60
+	columnGap      = "  "
 )
 
 // The footer's own constants. zoneGap is the UI-SPEC's two-cell blank gap
@@ -379,7 +382,7 @@ func (m *model) helpBody() string {
 	h := m.help
 	h.SetWidth(1 << 20) // the frame, not the component, owns the column split
 
-	if m.width < helpTwoColumnWidth {
+	if m.width < twoColumnWidth {
 		return strings.Join(helpColumn(groups, h), "\n") + m.helpFootnote()
 	}
 	// The halves keep the declared order: the viewport's keys (the log's Move,
@@ -390,7 +393,7 @@ func (m *model) helpBody() string {
 	mid := len(groups) / 2
 	left := strings.Join(helpColumn(groups[:mid], h), "\n")
 	right := strings.Join(helpColumn(groups[mid:], h), "\n")
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, helpColumnGap, right) +
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, columnGap, right) +
 		m.helpFootnote()
 }
 

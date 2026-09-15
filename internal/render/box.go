@@ -133,6 +133,23 @@ func padCells(s string, w int) string {
 	return s
 }
 
+// WrapLine wraps s to lines of at most width cells, word-aware with a
+// character fallback, and ANSI-aware: a styled span that straddles a break is
+// closed at the break and re-opened on the next line, so the lines carry the
+// same styling they would as one line and stripping every escape sequence
+// yields the plain bytes.
+//
+// It is the block primitive's own ladder, exported because a line that breaks in
+// this product has to break at the same cell wherever it is drawn: the recap's
+// root wraps each of its columns to its own width before laying them side by
+// side, and a second wrap living beside this one is exactly the drift that would
+// put a joined line one cell over the pane. The break-space rule is this
+// ladder's: the space a break lands on is dropped, and a space between a count
+// and the word it counts is not a preferred break.
+func WrapLine(s string, width int) []string {
+	return wrapCells(s, width)
+}
+
 // wrapCells wraps s to lines of at most w cells.
 //
 // The wrap is written here rather than taken from a wrapper because the input

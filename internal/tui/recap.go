@@ -1034,35 +1034,119 @@ func (m *model) recapPhaseRow(ph *gsd.Phase, countColumn int) string {
 //
 // The phase rows are the level's selectable rows, and each carries the phase's
 // own ID as its identity.
+//
+// Above the shared threshold the sections are laid out in two columns
+// (recapRootFold): the KPI block and Phases in the first, Position and Attention
+// in the second. Below it they stack in the shipped single-column order —
+// Measured, Position, Phases, Attention — which is the narrower pane's report and
+// the shape every tier under 60 cells is frozen at.
 func (m *model) recapRootRows() []recapRow {
+	measured, position, phases, attention := m.recapRootSections()
+	if geo, ok := m.recapColumnGeometry(); ok {
+		left, right := recapRootFold(measured, position, phases, attention)
+		return joinColumns(left, right, geo)
+	}
+
+	rows := make([]recapRow, 0, len(measured)+len(position)+len(phases)+len(attention)+4)
+	rows = append(rows, measured...)
+	rows = append(rows, recapTextRows("")...)
+	rows = append(rows, position...)
+	rows = append(rows, recapTextRows("")...)
+	rows = append(rows, phases...)
+	rows = append(rows, recapTextRows("")...)
+	rows = append(rows, attention...)
+	rows = append(rows, recapTextRows("")...)
+	return rows
+}
+
+// recapRootSections is the root's four sections, each as its own row list: the
+// Measured block, Position, Phases and Attention. It is split out of
+// recapRootRows so the sections have one owner — the stacked report reads them
+// in its order and the fold distributes exactly these lists across the two
+// columns — and so a gate can read a section back without re-deriving it from a
+// frame (foldRightColumn).
+func (m *model) recapRootSections() (measured, position, phases, attention []recapRow) {
 	mdl := m.recap.model
 	countColumn := render.RecapCountColumn(mdl)
 
-	rows := make([]recapRow, 0, len(mdl.Phases)+len(mdl.State.Blockers)+18)
 	// Measured leads: it is the report's KPI surface, and the reader meets the
 	// counted figures before the planning state they qualify against (G-05-1,
 	// the UAT's supersede of the reserved after-Attention slot).
-	rows = append(rows, m.recapMeasuredPosition()...)
-	rows = append(rows, recapTextRows("")...)
+	measured = m.recapMeasuredPosition()
 
-	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingPosition))...)
-	rows = append(rows, recapTextRows(render.RecapPositionLines(mdl)...)...)
-	rows = append(rows, recapTextRows(m.recapProgressLine(mdl), "")...)
+	position = recapTextRows(m.recapSectionHeader(render.RecapHeadingPosition))
+	position = append(position, recapTextRows(render.RecapPositionLines(mdl)...)...)
+	position = append(position, recapTextRows(m.recapProgressLine(mdl))...)
 
-	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingPhases))...)
+	phases = recapTextRows(m.recapSectionHeader(render.RecapHeadingPhases))
 	for i := range mdl.Phases {
-		rows = append(rows, recapRow{
+		phases = append(phases, recapRow{
 			kind: recapRowPhase,
 			id:   mdl.Phases[i].ID,
 			text: m.recapPhaseRow(&mdl.Phases[i], countColumn),
 		})
 	}
-	rows = append(rows, recapTextRows("")...)
 
-	rows = append(rows, recapTextRows(m.recapSectionHeader(render.RecapHeadingAttention))...)
-	rows = append(rows, recapTextRows(m.recapAttentionBody(mdl)...)...)
-	rows = append(rows, recapTextRows("")...)
-	return rows
+	attention = recapTextRows(m.recapSectionHeader(render.RecapHeadingAttention))
+	attention = append(attention, recapTextRows(m.recapAttentionBody(mdl)...)...)
+	return measured, position, phases, attention
+}
+
+// recapRootFold distributes the root's four sections across the two columns: the
+// KPI block and the Phases section take the first column, Position and Attention
+// the second (G-05-1's "the KPIs in the first column, Position on the second row
+// of the other", read as Position opening the second column).
+//
+// Measured stays with Phases rather than following Position because the two are
+// the project's own state — the counted figures and the planning progress they
+// qualify — while the second column carries the reading of that state: where the
+// project is and what wants attention. Each section is separated from the next by
+// one blank row and each column ends with one, so the fold's last line is blank
+// wherever the taller column ends and the block never abuts a heading.
+func recapRootFold(measured, position, phases, attention []recapRow) (left, right []recapRow) {
+	left = make([]recapRow, 0, len(measured)+len(phases)+2)
+	left = append(left, measured...)
+	left = append(left, recapTextRows("")...)
+	left = append(left, phases...)
+	left = append(left, recapTextRows("")...)
+
+	right = make([]recapRow, 0, len(position)+len(attention)+2)
+	right = append(right, position...)
+	right = append(right, recapTextRows("")...)
+	right = append(right, attention...)
+	right = append(right, recapTextRows("")...)
+	return left, right
+}
+
+// recapColumnGeometry is the root's two-column layout, or false when the pane is
+// too narrow to fold. The rail is the block primitive's own prefix at this
+// profile, so a boxed row's continuations re-open with exactly the cells the
+// cursor's marker replaces (recapMarkerText).
+func (m *model) recapColumnGeometry() (columnGeometry, bool) {
+	left, right, ok := columnWidths(m.recapPaneWidth(), columnGap)
+	if !ok {
+		return columnGeometry{}, false
+	}
+	return columnGeometry{
+		left:  left,
+		right: right,
+		gap:   columnGap,
+		rail:  render.BoxRailPrefix(m.profile),
+	}, true
+}
+
+// recapPaneWidth is the width the recap's body composes at, with the frame's
+// width as the fallback for a model whose viewport has not been sized yet (the
+// size the model's first View sees). The body and the pane are the same width —
+// the recap's viewport carries no frame and no gutter — so one helper answers
+// for both the fold's threshold and the card's width, and the two cannot measure
+// against different panes.
+func (m *model) recapPaneWidth() int {
+	width := recapBodyWidth(m.recap.vp)
+	if width <= 0 {
+		width = m.width
+	}
+	return width
 }
 
 // recapPhaseBody is the phase level: the phase's own row — the mirror's, so the
@@ -1675,18 +1759,21 @@ func (m *model) measuredFigureRows(stored string) ([]recapRow, int) {
 	return recapTextRows(render.Box(content, width, m.profile)...), at
 }
 
-// recapCardWidth is the width a figure's card is drawn at: the viewport's own
-// (recapBodyWidth), so a card line and the pane's soft wrap cannot disagree by a
-// cell, with the frame's width as the fallback for a model whose viewport has
-// not been sized yet. It is one function because the card's drawing and the
-// question of whether the card drew a border at all (measuredFigureRows) must be
-// asked at one width.
+// recapCardWidth is the width a figure's card is drawn at: the column the card
+// lands in. Below the shared threshold that column is the whole body
+// (recapPaneWidth), so a card line and the pane's soft wrap cannot disagree by a
+// cell; above it the card is the first column's width, because the card is a row
+// of that column and a card drawn at the pane's width would be pushed through
+// the join's wrap.
+//
+// It is one function because the card's drawing and the question of whether the
+// card drew a border at all (measuredFigureRows) must be asked at one width, and
+// because the join's left column must measure what the card spent.
 func (m *model) recapCardWidth() int {
-	width := recapBodyWidth(m.recap.vp)
-	if width <= 0 {
-		width = m.width
+	if geo, ok := m.recapColumnGeometry(); ok {
+		return geo.left
 	}
-	return width
+	return m.recapPaneWidth()
 }
 
 // measuredRunLine is one command's rows in the section, or false when the
