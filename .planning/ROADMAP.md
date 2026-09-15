@@ -212,12 +212,32 @@ Plans:
 
 **Plans**: 7 plans
 Plans:
+**Wave 1**
+
 - [ ] 05-01-PLAN.md — Git state end to end: the worktree-root fix, the status traversal, the measured state and the recap's first measured band (tracer)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 05-02-PLAN.md — The commit's blobs: the stdin exec seam, the HEAD tree walk and the batch content reader
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [ ] 05-03-PLAN.md — The user's command: the `.efx-next.yaml` loader, the timeout/group-kill runner and the error classifier
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
 - [ ] 05-04-PLAN.md — The lines-of-code figure: the exclusion chain, the language resolver and the commit-scoped count
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
 - [ ] 05-05-PLAN.md — The Measured section: three numbers, provenance markers, every age
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
 - [ ] 05-06-PLAN.md — Build/test keys, the measured line, the output page and the trust statement
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
 - [ ] 05-07-PLAN.md — The soak, the orphan round and the read-only round
 
 **UI hint**: yes
