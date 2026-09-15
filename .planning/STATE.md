@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-10-PLAN.md
-last_updated: "2026-09-15T16:13:39.216Z"
+stopped_at: Completed 05-11-PLAN.md
+last_updated: "2026-09-15T20:50:44.584Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: 98cf61a5bde47df4ff8e08cba072a5d1b8bfe565
+state_head: 064a4de6be8f1c3c20c8cfc8260dabf642651bf4
 progress:
   total_phases: 5
   completed_phases: 4
-  total_plans: 32
-  completed_plans: 32
+  total_plans: 34
+  completed_plans: 33
 ---
 
 # Project State
@@ -28,9 +28,9 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 4 of 10
+Plan: 2 of 12
 Status: Ready to execute
-Last activity: 2026-09-15 — Completed quick task 260915-qg1: the recap root's measured rows are reachable by keyboard (WINDOWS #36)
+Last activity: 2026-09-15 — Phase 05 execution started
 
 Progress: [████████░░] 80%
 
@@ -93,6 +93,7 @@ Progress: [████████░░] 80%
 | Phase 05 P08 | 16min | 3 tasks | 7 files |
 | Phase 05 P09 | 8min | 3 tasks | 4 files |
 | Phase 05 P10 | 8min | 3 tasks | 5 files |
+| Phase 05 P11 | 38 | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -258,6 +259,10 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: The truncation notice is a sentence and not a bare count, with lineNoun giving the singular at one (05-10): a reader who counted the lines above it would otherwise be told nothing about their shape, and a count's noun belongs beside the sentence that spends it
 - [Phase 05]: The truncation notice lives on the output page and not on the measured row, ordered before the omission notice with the argument written into the code (05-10): the row is one line at the narrow tier's width and already carries the figure, the shortfall and the age, while short lines are a fact about the evidence — and the row's equality across the two models is asserted, which pins the surface choice rather than describing it
 - [Phase 05]: Each of the three repairs is tested by a state constructed on purpose, with the construction explained in the comment (05-10): the fallback case plants a subject the model no longer has, because the identity rule that makes it unreachable is the very thing under test (A-05-29)
+- [Phase 05]: The Measured block leads the recap root, above Position: the UAT report (G-05-1) supersedes the pinned 05-CONTEXT decision that reserved the band for after Attention, and the layout assertion was inverted (Measured at-or-above Position, strictly above the parse-problems line) rather than deleted
+- [Phase 05]: A figure's card isolates the figure on its own unindented line inside a printed border, with its qualifications beneath: the rail is the card's gutter, every styled span flows through render.Style, and stripping SGR returns the monochrome bytes exactly
+- [Phase 05]: The run figures are drawn by the same composer as the code and git figures (measuredFigureRows, which reports the figure's own row so a selectable run's identity sits on the line the figure is read on), keep the marker-less provenance UAT test 7 accepted, and keep the SGRBoldRed register on a non-zero count with the card's emphasis wrapped around it
+- [Phase 05]: render.BoxDrawn is exported as the predicate Box itself branches on, so the tui can find a card's first content line without re-deriving boxMinWidth; BoxDrawn, the card composer and the body width are one source for that geometry
 
 ### Pending Todos
 
@@ -288,6 +293,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T16:13:39.178Z
-Stopped at: Completed 05-10-PLAN.md
+Last session: 2026-09-15T20:50:44.543Z
+Stopped at: Completed 05-11-PLAN.md
 Resume file: None
