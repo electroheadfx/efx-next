@@ -8,7 +8,15 @@
 // mirror. Those surfaces serialize gsd.Model, so a value gsd.Model can never
 // hold is a value they cannot serialize — the separation is enforced by the
 // import graph rather than by a convention someone has to remember. Nothing
-// here is imported by internal/gsd, and nothing here performs I/O.
+// here is imported by internal/gsd.
+//
+// The separation is the whole claim; the package reads what it measures. It
+// reads the project configuration (config.go), walks a commit's blobs
+// (loc.go) and runs the user's build and test commands (runner.go), and every
+// one of those is a read of a thing the user owns rather than a write of a
+// thing the tool does. What the separate package buys is that none of it can
+// reach a serializer: the values travel to the dashboard's own model, and the
+// import graph is what keeps them there.
 package measured
 
 import (
