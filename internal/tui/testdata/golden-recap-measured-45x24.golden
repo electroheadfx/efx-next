@@ -1,0 +1,24 @@
+recap > efx-next · milestone v0.1.0
+Position                                     
+  Phase 01 — Fixture Diverging               
+  status: executing                          
+  coverage 0% (0/2 plans)                    
+  phases 0/2 (state: 1/3) · plans 0/2 (state:
+ 2/4)                                        
+                                             
+Phases                                       
+> ▸ 01 Fixture Diverging  0/1 plans          
+  ○ 02 Fixture Phase      0/1 plans          
+                                             
+Attention                                    
+  - blocker: One recorded blocker, so the Att
+ention section carries a bullet rather than o
+nly figures.                                 
+  - verification: 1 gaps, 1 human checkpoints
+  - blocked UAT: 1                           
+  - parse problems: none                     
+Measured                                     
+  counted  loc 1,240 code · 318 comment · 96 
+blank · left out: 1 excluded, 1 unresolved · 
+1 minute ago                                 
+j/k move  tab log  ? help

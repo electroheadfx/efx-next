@@ -465,14 +465,14 @@ func recapFixtureModel(t *testing.T) (*model, gsd.Model) {
 // variant of the parse beside it — the model seam through which the annotation
 // pair and the zero-total case are produced.
 //
-// Every model built here carries the planted measured figures — both of them,
-// git state and lines of code — so each frame the harness renders carries the
-// Measured section whole. They are planted rather than measured for the reason
-// plantedGitState documents — the fixture is a copied `.planning/` tree with no
-// repository around it — and they are planted here rather than at each call
-// site so the section is symmetric across every pair of frames a test compares:
-// an asymmetry would show up as a differing row in the annotation test, which
-// reads exactly one differing row as its contract.
+// The models built here carry no measured state: a measurement is not a parse,
+// it has not landed in this model, and the fixture is a copied `.planning/`
+// tree with no repository around it to measure. Every figure the frame derives
+// from planning files is therefore present and the Measured section is exactly
+// its heading — which is A-05-11's pre-measurement shape, and the shape the
+// root golden freezes. A test that needs the other shape asks for it by name,
+// through measuredFixtureModel, so the two frames can be read as a pair and the
+// difference between them is the whole of what a measurement adds.
 func renderRecapModel(t *testing.T, mdl gsd.Model) *model {
 	t.Helper()
 	return renderRecapModelProfile(t, mdl, render.Profile{})
@@ -490,18 +490,24 @@ func renderRecapModelProfile(t *testing.T, mdl gsd.Model, profile render.Profile
 	installStubSource(m)
 	m.recapParse = func() (gsd.Model, error) { return mdl, nil }
 	enterRecapView(t, m)
-	return withMeasuredLoc(withMeasuredGit(m))
+	return m
 }
 
 // measuredFixtureModel is the warmed fixture: the fixture tree, read by the real
 // parser under the harness's own guard, rendered through the harness's model at
-// a caller-chosen profile, with both measured figures planted. It is the
-// fixture's warmed form rather than a second fixture, so the difference between
-// a measured frame and an unmeasured one is exactly the planted state.
+// a caller-chosen profile, with both measured figures attached.
+//
+// It is the same fixture with a measured state attached rather than a second
+// fixture, so the difference between the measured frames and the cold ones is
+// exactly the Measured section. That is what makes the pair reviewable: the
+// figures are planted — for the reason plantedGitState documents — and
+// everything around them is the parse the root golden already freezes. The two
+// figures are attached together, at the one place, so no frame the section is
+// asserted on can carry one figure and not the other.
 func measuredFixtureModel(t *testing.T, profile render.Profile) *model {
 	t.Helper()
 	_, parsed := recapFixtureModel(t)
-	return renderRecapModelProfile(t, parsed, profile)
+	return withMeasuredLoc(withMeasuredGit(renderRecapModelProfile(t, parsed, profile)))
 }
 
 // renderRecapFrame is the single seam a recap golden's bytes come through: the
@@ -559,8 +565,14 @@ func TestRecapFixtureParses(t *testing.T) {
 // report over the two-phase fixture, rendered from the real parse rather than
 // from a hand-built model, and asserted to fit the narrower panes it soft-wraps
 // into. The figure-level assertions stay out of this test on purpose — the
-// fixture tree grows in Task 2, and the frozen bytes are where the figures
-// live.
+// frozen bytes are where the figures live.
+//
+// The frame is the pre-measurement one, and freezes A-05-11's shape: the
+// Measured section is present as its heading with nothing under it, because a
+// section that appeared and vanished as measurements landed would make the
+// report's layout depend on timing. The measured shape is frozen beside it, at
+// the same pane size, by TestGoldenRecapMeasured — so the diff between the two
+// goldens is the whole of what a measurement adds to the frame.
 func TestGoldenRecapRoot(t *testing.T) {
 	m, parsed := recapFixtureModel(t)
 	got := renderRecapFrame(t, m, 80, 24)
@@ -587,6 +599,105 @@ func TestGoldenRecapRoot(t *testing.T) {
 	// Every declared pane size, the two the golden is not frozen at included:
 	// the body soft-wraps rather than being cut (D-04).
 	assertRecapFits(t, m)
+}
+
+// TestGoldenRecapMeasured freezes the populated Measured section at the two
+// tiers the phase's frames are held at: the same fixture parse the root golden
+// renders, warmed with both measured figures, so the pair of goldens is a pair
+// of states of one frame and the diff between them is the whole of what a
+// measurement adds (T-05-25's assertion, read at byte resolution rather than
+// through a substring).
+//
+// The 45x24 tier is the one that earns its bytes: it is the narrow pane where
+// the three figures, the provenance mark and the omissions clause have to
+// coexist, and it is where a phrase that reads well at 80 columns becomes a
+// truncated sentence. Both frames must satisfy the three-tier fit contract and
+// carry no ESC byte under the monochrome profile, which is what makes the
+// marker's legibility without colour a frozen fact rather than a claim.
+//
+// The 45x24 frame freezes the section's head only, and that is a finding
+// rather than a convenience: the report at 45 cells wraps past the band, and
+// the measured rows are not selectable, so no key the root level honours can
+// scroll them into view. The frame is frozen as it is rather than scrolled into
+// a shape a reader cannot reach — a golden of an unreachable state would be the
+// dishonest one. What the narrow tier can show it does show whole: the heading,
+// the provenance mark, the three D-15 figures and the omissions clause, wrapped
+// rather than truncated. The git row's unreachability at this tier is recorded
+// in the plan's summary; changing it is a layout decision this task's file list
+// does not carry.
+func TestGoldenRecapMeasured(t *testing.T) {
+	// The two figures are planted rather than measured for plantedGitState's
+	// reason — the fixture is a copied `.planning/` tree with no repository
+	// around it — and the instants are the shared fixed clock's, so the ages in
+	// the frozen bytes are stable across runs and across machines.
+	for _, tc := range []struct {
+		name string
+		w, h int
+		want []string
+	}{
+		{
+			name: "golden-recap-measured-80x24", w: 80, h: 24,
+			want: []string{
+				recapMeasuredHeading,
+				"loc 1,240 code · 318 comment · 96 blank",
+				"git: 3 modified · 2 untracked · 1 conflict",
+			},
+		},
+		{
+			name: "golden-recap-measured-45x24", w: 45, h: 24,
+			want: []string{
+				recapMeasuredHeading,
+				// The mark and the figure share a line at this tier, which is the
+				// narrow case the mark exists for.
+				measuredMarker + "  loc 1,240 code",
+				"318 comment",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := measuredFixtureModel(t, render.Profile{})
+			got := renderRecapFrame(t, m, tc.w, tc.h)
+			goldenBytes(t, tc.name, got, render.Profile{})
+
+			// The section is in the frozen frame rather than below its band: a
+			// golden of the frame the section is not in would freeze the very
+			// thing this test exists to prove the opposite of.
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("the frozen frame lacks %q:\n%s", want, got)
+				}
+			}
+			if strings.ContainsRune(got, '\x1b') {
+				t.Errorf("the measured frame carries an ESC byte under the monochrome profile:\n%s", got)
+			}
+
+			// The figures and the omissions clause are asserted on the rows rather
+			// than on the frame: both are longer than the narrow pane is wide, and
+			// where the soft wrap falls is not part of the contract — that the
+			// figure and its qualification survive it whole is. A frame-level
+			// substring here would be a test of where the wrap happened to break.
+			rows := m.recapMeasuredPosition()
+			if len(rows) != 3 {
+				t.Fatalf("the section renders %d rows, want the heading and its two figures:\n%q",
+					len(rows), rowTexts(rows))
+			}
+			for _, want := range []struct {
+				row  int
+				text string
+			}{
+				{1, "loc 1,240 code · 318 comment · 96 blank"},
+				{1, "left out: 1 excluded, 1 unresolved"},
+				{2, "git: 3 modified · 2 untracked · 1 conflict"},
+			} {
+				if !strings.Contains(rows[want.row].text, want.text) {
+					t.Errorf("the section's row %d does not carry %q whole:\n%q", want.row, want.text, rows[want.row].text)
+				}
+			}
+
+			// Every declared tier, the two the frame is not frozen at included.
+			assertKPIFrameFits(t, m)
+		})
+	}
 }
 
 // TestGoldenRecapEmpty freezes RECAP-05's outside-a-project frame at 80x24: a
@@ -1091,13 +1202,11 @@ func TestRecapFixtureFacts(t *testing.T) {
 		installStubSource(m2)
 		m2.recapParse = func() (gsd.Model, error) { return parsedAgain, nil }
 		enterRecapView(t, m2)
-		// The measured figures are not part of the parse, and so are not part of
-		// the provenance this test proves: both are carried on both sides because
-		// the harness model carries them too, and a comparison of two frames that
-		// differ only in a planted figure would prove nothing about the parse.
-		// The planted values are the harness's own, so these bytes are the bytes
-		// on disk.
-		withMeasuredLoc(withMeasuredGit(m2))
+		// A measurement is not part of the parse, and so is not part of the
+		// provenance this test proves: neither model carries measured figures,
+		// because a comparison of two frames that differed only in a planted
+		// figure would prove nothing about the parse. The bytes compared here are
+		// the bytes on disk.
 		if again := renderRecapFrame(t, m2, 80, 24); again != harness {
 			t.Fatalf("a second real parse of the fixture rendered different bytes, so the harness's model is not the parse:\n%s\n---\n%s",
 				again, harness)
@@ -1633,7 +1742,7 @@ func TestRecapMeasuredPosition(t *testing.T) {
 	})
 
 	t.Run("a measured model renders the heading, the code figure and the git state, in that order", func(t *testing.T) {
-		m, _ := recapFixtureModel(t)
+		m := measuredFixtureModel(t, render.Profile{})
 		rows := m.recapMeasuredPosition()
 		if len(rows) != 3 {
 			t.Fatalf("the measured position renders %d rows, want the heading and the section's two figures:\n%q",
@@ -1671,7 +1780,7 @@ func TestRecapMeasuredPosition(t *testing.T) {
 	})
 
 	t.Run("the frame carries both figures, each with its own age, and what the walk left out", func(t *testing.T) {
-		m, _ := recapFixtureModel(t)
+		m := measuredFixtureModel(t, render.Profile{})
 		frame := renderRecapFrame(t, m, 80, 24)
 
 		for _, want := range []string{
@@ -1731,8 +1840,128 @@ func TestRecapMeasuredPosition(t *testing.T) {
 	})
 
 	t.Run("the populated section fits every pane the KPI frames are held at", func(t *testing.T) {
-		m, _ := recapFixtureModel(t)
+		m := measuredFixtureModel(t, render.Profile{})
 		assertKPIFrameFits(t, m)
+	})
+}
+
+// measuredRowClause splits a measured row into the part that carries the figure
+// and the trailing clause that carries its age. The measured rows are composed
+// with ` · ` between every clause, so the last separator is the one the age
+// sits behind; a row with no separator is its own prefix and carries no clause,
+// which is what lets the assertions below distinguish "the figure moved" from
+// "the figure's age moved".
+func measuredRowClause(row string) (prefix, clause string) {
+	if at := strings.LastIndex(row, " · "); at >= 0 {
+		return row[:at], row[at+len(" · "):]
+	}
+	return row, ""
+}
+
+// TestRecapRenderIsClockFree is the plan's central structural obligation, tested
+// rather than asserted: the frame is a pure function of the model, so nothing on
+// the render path may read a clock, and every age is a string the label tick
+// wrote. Three things follow from that, and each is asserted here.
+//
+// Two renders with no intervening message are byte-identical — the property the
+// golden tests depend on, and the one a `time.Since` in the renderer would
+// quietly destroy.
+//
+// A tick at the instant the figures were measured moves nothing. This is the
+// half that a rewrite-with-an-equal-value would still pass and a `did anything
+// actually change` guard is what makes true: the guard's own answer is asserted
+// directly, because a frame-level comparison alone cannot tell a tick that wrote
+// nothing from one that wrote the same bytes back.
+//
+// A tick that crosses a validity boundary changes the marker and nothing else.
+// That last clause cannot be asserted at frame resolution — both rows carry a
+// relative age, so a tick three minutes later necessarily moves the code
+// figure's age too, and a frame-level "nothing else changed" would be asserting
+// something false. It is asserted at row resolution instead: the same rows in
+// the same order, every row's pre-age-clause prefix byte-identical, exactly the
+// two figure rows moved, the git row's clause now exactly the staleness literal,
+// and the code figure's still an age — because the figure is a pure function of
+// the commit it names and does not expire (D-08, measuredAge's asymmetry).
+func TestRecapRenderIsClockFree(t *testing.T) {
+	t.Run("two renders of an unchanged warmed model are byte-identical", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		first := renderRecapFrame(t, m, 80, 24)
+		if second := strings.TrimSuffix(m.render(), "\n"); second != first {
+			t.Errorf("two renders of one model differ, so the frame is not a pure function of it:\n%s\n---\n%s",
+				first, second)
+		}
+	})
+
+	t.Run("a tick at the measured instant writes nothing", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		frame := renderRecapFrame(t, m, 80, 24)
+
+		// The guard itself, before any tick is driven. A false here is the claim
+		// that the rows are already the rows this instant composes, which is what
+		// makes the byte-identity below a fact about the guard rather than about
+		// two equal writes.
+		if m.refreshMeasuredAges(fixedNow) {
+			t.Error("refreshMeasuredAges reports a change at the instant the figures were measured")
+		}
+		if m.refreshLabels(fixedNow) {
+			t.Error("refreshLabels reports a change at the instant the figures were measured")
+		}
+		if after := strings.TrimSuffix(m.render(), "\n"); after != frame {
+			t.Errorf("the guard's own tick moved the frame:\n%s\n---\n%s", frame, after)
+		}
+
+		m.Update(labelTickMsg(fixedNow))
+		if after := strings.TrimSuffix(m.render(), "\n"); after != frame {
+			t.Errorf("a label tick at the measured instant moved the frame:\n%s\n---\n%s", frame, after)
+		}
+	})
+
+	t.Run("a tick that crosses the validity boundary changes the marker and nothing else", func(t *testing.T) {
+		m := measuredFixtureModel(t, render.Profile{})
+		frame := renderRecapFrame(t, m, 80, 24)
+		before := m.recapMeasuredPosition()
+
+		// The git state was measured two minutes before the fixed clock, so three
+		// minutes of tick put it exactly at measuredStaleAfter — the boundary is
+		// crossed by the tick rather than approached by it.
+		m.Update(labelTickMsg(fixedNow.Add(3 * time.Minute)))
+		after := m.recapMeasuredPosition()
+
+		if after := strings.TrimSuffix(m.render(), "\n"); after == frame {
+			t.Fatal("the crossing tick left the frame unchanged, so the marker is never reached")
+		}
+		if len(after) != len(before) {
+			t.Fatalf("the crossing tick changed the row count from %d to %d, want the section's rows to be kept",
+				len(before), len(after))
+		}
+
+		moved := 0
+		for i := range before {
+			bp, bc := measuredRowClause(before[i].text)
+			ap, ac := measuredRowClause(after[i].text)
+			if bp != ap {
+				t.Errorf("row %d's figure moved, want only its age clause to:\n was: %s\nnow: %s", i, bp, ap)
+			}
+			if bc != ac {
+				moved++
+			}
+		}
+		if moved != 2 {
+			t.Errorf("%d rows moved, want exactly the section's two figures", moved)
+		}
+
+		// The row order is the section's contract (A-05-10): the code figure at 1,
+		// the git state at 2, both after the heading.
+		if _, git := measuredRowClause(after[2].text); git != staleLabel {
+			t.Errorf("the git row's clause is %q, want the %q literal once its age has outlived its validity",
+				git, staleLabel)
+		}
+		if _, loc := measuredRowClause(after[1].text); loc == staleLabel {
+			t.Errorf("the code row's clause is the %q literal, want an age: the figure is a pure function of the "+
+				"commit it names and does not expire", staleLabel)
+		} else if loc == "" {
+			t.Error("the code row carries no age clause at all")
+		}
 	})
 }
 

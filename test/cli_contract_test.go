@@ -644,6 +644,71 @@ func TestRecapJSONDivergence(t *testing.T) {
 	if env.Divergences == nil || len(env.Divergences) != 0 {
 		t.Errorf("divergences = %#v, want an empty non-nil list", env.Divergences)
 	}
+
+	// D-13's boundary, tested behaviourally rather than by inspecting the types
+	// (T-05-28). The measured figures the dashboard shows are functions of the
+	// working tree and of HEAD, so a serialized surface that had quietly
+	// acquired one would move when either moved. This arm moves both — a tracked
+	// file edited in place, a file no commit knows about, and then a real commit
+	// — and asserts the envelope and the text mirror are byte-identical across
+	// it, in both directions and at both moves.
+	//
+	// The assertion is the one that catches a future change threading a measured
+	// value into the derived model to reuse its formatting, which is why it is
+	// made here rather than left to the type boundary alone: the repository the
+	// fixture lives in has a commit, a tracked file a lines-of-code walk would
+	// count and, after the first move, a dirty tree the git state would report —
+	// so there is no state in which these outputs are identical because there was
+	// nothing to measure.
+	jsonBefore, _, code := runEf(t, repo, "recap", "--json")
+	if code != 0 {
+		t.Fatalf("recap --json before the measured moves: exit code %d, want 0", code)
+	}
+	textBefore, _, code := runEf(t, repo, "recap")
+	if code != 0 {
+		t.Fatalf("recap before the measured moves: exit code %d, want 0", code)
+	}
+	if len(jsonBefore) == 0 || len(textBefore) == 0 {
+		t.Fatal("a surface wrote nothing, so the byte-identity below would be vacuous")
+	}
+
+	saveWorkingTreeFile(t, repo)
+	if err := os.WriteFile(filepath.Join(repo, "untracked-code.go"),
+		[]byte("package untracked\n\n// counted nowhere until a walk is asked for it\n"), 0o644); err != nil {
+		t.Fatalf("write the untracked file: %v", err)
+	}
+	jsonDirty, _, code := runEf(t, repo, "recap", "--json")
+	if code != 0 {
+		t.Fatalf("recap --json over a dirty tree: exit code %d, want 0", code)
+	}
+	if !bytes.Equal(jsonBefore, jsonDirty) {
+		t.Errorf("recap --json moved when the working tree moved, so a measured value reached the envelope (D-13):\n%s\n---\n%s",
+			jsonBefore, jsonDirty)
+	}
+	textDirty, _, code := runEf(t, repo, "recap")
+	if code != 0 {
+		t.Fatalf("recap over a dirty tree: exit code %d, want 0", code)
+	}
+	if !bytes.Equal(textBefore, textDirty) {
+		t.Errorf("the text mirror moved when the working tree moved (D-13):\n%s\n---\n%s", textBefore, textDirty)
+	}
+
+	commit(t, repo, "a commit the measured figures would follow")
+	jsonCommitted, _, code := runEf(t, repo, "recap", "--json")
+	if code != 0 {
+		t.Fatalf("recap --json after the commit: exit code %d, want 0", code)
+	}
+	if !bytes.Equal(jsonBefore, jsonCommitted) {
+		t.Errorf("recap --json moved when HEAD moved, so a measured value reached the envelope (D-13):\n%s\n---\n%s",
+			jsonBefore, jsonCommitted)
+	}
+	textCommitted, _, code := runEf(t, repo, "recap")
+	if code != 0 {
+		t.Fatalf("recap after the commit: exit code %d, want 0", code)
+	}
+	if !bytes.Equal(textBefore, textCommitted) {
+		t.Errorf("the text mirror moved when HEAD moved (D-13):\n%s\n---\n%s", textBefore, textCommitted)
+	}
 }
 
 // writeRecapFixture plants a two-phase `.planning/` tree in repo, replacing any
