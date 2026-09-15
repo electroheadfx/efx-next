@@ -247,14 +247,33 @@ func NewExcluder(cfg Config) *Excluder {
 // carry one, so such an entry matches nothing — which is the only safe reading
 // of a rule that points outside the repository being measured.
 func newPattern(name string) (pattern, bool) {
-	p := pattern{name: name}
+	p := pattern{name: name, parts: splitComponents(name)}
+	return p, len(p.parts) > 0
+}
+
+// splitComponents splits an entry into the path components both readings share,
+// dropping the empty and `.` parts a person's spelling carries: `./main.go` is
+// `main.go` under the root, not a file under a directory named `.`.
+//
+// One split serves both readings, and that is the point of it being a function
+// rather than a line inside each. A second split, spelled for one reading
+// alone, is how an entry would come to mean one thing to the directory rule and
+// another to the file rule — `./main.go` excluded as a directory run by one and
+// as an unreachable run by the other.
+//
+// An empty or `.` component before the last is dropped too, so `gen/./main.go`
+// names the same file as `gen/main.go`. A `..` is kept, as it is in newPattern:
+// a git tree's paths never carry one, so such an entry matches nothing, which
+// is the only safe reading of a rule pointing outside the repository.
+func splitComponents(name string) []string {
+	parts := make([]string, 0, strings.Count(name, "/")+1)
 	for _, part := range strings.Split(name, "/") {
 		if part == "" || part == "." {
 			continue
 		}
-		p.parts = append(p.parts, part)
+		parts = append(parts, part)
 	}
-	return p, len(p.parts) > 0
+	return parts
 }
 
 // entryRules is one configured entry read both ways.
@@ -298,10 +317,11 @@ type entryRules struct {
 // Three spellings have no file reading, and each is guarded here rather than
 // left to the matcher:
 //
-//   - An entry whose last component is empty, which is how a trailing slash
-//     (`vendor/`) reduces. It names a directory and is already read as one; read
-//     as a file it would claim a file spelled `vendor`, which the user did not
-//     name.
+//   - An entry written with a trailing slash — `vendor/` — which is how a person
+//     spells a directory name and is already read as one. Read as a file as
+//     well it would claim a file spelled `vendor`, which the user did not name.
+//     The split below drops the empty part a trailing slash leaves, so the
+//     guard has to be on the spelling itself.
 //   - An entry whose text after the `*` is empty — a bare `*`. A suffix match on
 //     the empty string matches every basename there is, so this is the one
 //     expansion of a user's shorthand nobody means: the figure would read zero
@@ -315,12 +335,16 @@ func reduceEntry(name string) entryRules {
 	var r entryRules
 	r.dir, r.dirOK = newPattern(name)
 
-	parts := strings.Split(name, "/")
-	last := parts[len(parts)-1]
-	if last == "" || last == "." {
+	if strings.HasSuffix(name, "/") {
 		return r
 	}
 
+	parts := splitComponents(name)
+	if len(parts) == 0 {
+		return r
+	}
+
+	last := parts[len(parts)-1]
 	r.file.name = name
 	r.file.dir = parts[:len(parts)-1]
 	if strings.HasPrefix(last, "*") {
@@ -343,6 +367,13 @@ func reduceEntry(name string) entryRules {
 // have `vendor/` match `vendorish/x.go`, and a boundary-free substring search
 // would have it match `a/notvendor/x.go`. Comparing runs of components is what
 // makes a rule mean the directory it names and nothing else.
+//
+// The run may sit anywhere in the segments, because a directory is vendored at
+// whatever depth it sits. That is what separates this matcher from
+// fileRule.matches, whose run is anchored at the file's own directory — see
+// anchors. The two are deliberately not one function: a rule naming a file
+// names where that file is, and a reader who collapses the two over-excludes
+// without the figure ever saying so.
 func (p pattern) matches(segs []string) bool {
 	if len(p.parts) == 0 || len(p.parts) > len(segs) {
 		return false

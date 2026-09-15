@@ -200,6 +200,96 @@ func TestExcludeChain(t *testing.T) {
 		})
 	})
 
+	t.Run("a configured entry naming a file excludes exactly that file, and nothing beside it", func(t *testing.T) {
+		// The admits and the rejects sit in one case so the boundary is read
+		// rather than inferred. The entry names a bare filename, which is a
+		// file under any directory; what it does NOT name is every name that
+		// merely resembles it.
+		e := NewExcluder(Config{Exclude: []string{"main.go"}})
+
+		runChain(t, e, []chainCase{
+			{path: "main.go", wantExcluded: true, wantRule: "main.go"},
+			{path: "cmd/efx-next/main.go", wantExcluded: true, wantRule: "main.go"},
+
+			// The name is compared whole and by bytes, exactly as the built-in
+			// suffix rules compare theirs: not a prefix, not a stem, not a
+			// tail, and not case-folded. `main.go.bak` is the near-miss a
+			// suffix comparison would swallow, and `MAIN.GO` the one a
+			// case-folding comparison would.
+			{path: "main_test.go"},
+			{path: "domain.go"},
+			{path: "main.go.bak"},
+			{path: "MAIN.GO"},
+			{path: "cmd/main.go.bak"},
+		})
+	})
+
+	t.Run("a path-qualified entry anchors its file under the directory it names", func(t *testing.T) {
+		// The components before the last name the directory the file sits
+		// under, and that run ends at the file's own directory. So `gen` is
+		// named wherever it sits, and a deeper path is a different file.
+		e := NewExcluder(Config{Exclude: []string{"gen/main.go"}})
+
+		runChain(t, e, []chainCase{
+			{path: "gen/main.go", wantExcluded: true, wantRule: "gen/main.go"},
+			{path: "a/gen/main.go", wantExcluded: true, wantRule: "gen/main.go"},
+
+			// The three ways to be beside the entry rather than inside it: a
+			// file whose name the entry does not carry, a file under a deeper
+			// directory than it names — where the run in the segments is still
+			// found, which is why the file reading anchors instead of
+			// searching — and a file merely ending the same way.
+			{path: "other/main.go"},
+			{path: "gen/deep/main.go"},
+			{path: "gen/main.go.bak"},
+		})
+	})
+
+	t.Run("a leading ./ is the root, not a directory component", func(t *testing.T) {
+		// Both readings reduce through one split, so `./main.go` is `main.go`:
+		// the file reading does not carry the `.` as a directory the file would
+		// have to sit under, which no git tree could satisfy.
+		e := NewExcluder(Config{Exclude: []string{"./main.go"}})
+
+		runChain(t, e, []chainCase{
+			{path: "main.go", wantExcluded: true, wantRule: "./main.go"},
+			{path: "cmd/efx-next/main.go", wantExcluded: true, wantRule: "./main.go"},
+			{path: "main_test.go"},
+		})
+	})
+
+	t.Run("a configured entry is outranked by the built-in rule that also matches", func(t *testing.T) {
+		// The chain's order is contractual, and this is where it is observable:
+		// the configured `app.min.js` names the very file the built-in suffix
+		// rule names, and the user's spelling never appears in the reported
+		// rule — which is what "the built-in decides first" means to a reader.
+		// The configured `vendor/` is the directory-shaped twin of the same
+		// fact.
+		e := NewExcluder(Config{Exclude: []string{"vendor/", "app.min.js", "probe.go"}})
+
+		runChain(t, e, []chainCase{
+			{path: "web/app.min.js", wantExcluded: true, wantRule: "*.min.js"},
+			{path: "vendor/dep/dep.go", wantExcluded: true, wantRule: "vendor/"},
+
+			// Ordering is not dropping: where no built-in fires, the user's own
+			// entry is the rule that decides and the rule that is reported.
+			{path: "spikes/probe.go", wantExcluded: true, wantRule: "probe.go"},
+		})
+	})
+
+	t.Run("an entry naming nothing in the tree is silent and harmless", func(t *testing.T) {
+		// A-05-25: an entry naming a file that is not there is a legitimate
+		// entry — it describes a file that would be excluded if it existed —
+		// so it excludes nothing, reports nothing and raises nothing.
+		e := NewExcluder(Config{Exclude: []string{"nonexistent.go", "missing/deep.go", "*.zig"}})
+
+		runChain(t, e, []chainCase{
+			{path: "main.go"},
+			{path: "cmd/efx-next/main.go"},
+			{path: "README.md"},
+		})
+	})
+
 	t.Run("a degenerate entry keeps no file reading, so nothing is silently left out", func(t *testing.T) {
 		// `*` is the case that matters. A suffix match on the empty string
 		// matches every basename there is, so an entry that is nothing but the

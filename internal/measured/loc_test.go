@@ -282,6 +282,23 @@ func TestLocExclusions(t *testing.T) {
 		}
 	})
 
+	t.Run("an entry that names nothing in the tree excludes nothing and raises nothing", func(t *testing.T) {
+		// An entry is a description of a file, not a claim that the file
+		// exists: one that matches nothing here is not an error, it is not a
+		// rule the figure reports, and it moves no number (A-05-25).
+		r := newLocRepo(t)
+		r.write("sample.go", baselineGo)
+		r.commit("a tree no configured entry names")
+
+		res := locAtWith(t, r, Config{Exclude: []string{"nonexistent.go", "missing/deep.go", "*.zig"}})
+		if got := res.totals(); got != baselineFigures {
+			t.Errorf("totals = %+v, want %+v: an entry naming nothing moved the figure", got, baselineFigures)
+		}
+		if len(res.Excluded) != 0 {
+			t.Errorf("Excluded = %+v, want none: no entry names the one file in this tree", res.Excluded)
+		}
+	})
+
 	t.Run("a file the counter cannot scan in full is reported rather than counted short", func(t *testing.T) {
 		r := newLocRepo(t)
 		r.write("sample.go", baselineGo)
