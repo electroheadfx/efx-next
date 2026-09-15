@@ -343,6 +343,57 @@ func TestLocExclusions(t *testing.T) {
 	})
 }
 
+// TestLocREADMEExample walks the configuration the README tells a user to write
+// — its own `exclude:` line, loaded from a real file the way a user's would be —
+// into a real commit, and asserts the outcome the README describes.
+//
+// It is a sibling of TestExcludeRulesAreStated (exclude_test.go): that test
+// pins the built-in rules against the decisions the chain makes with them, and
+// this one pins the documented example against the figure it produces.
+//
+// What it proves: the line the README shows is a line the loader accepts and a
+// rule the walk applies, from the file a user writes to the number they read.
+// What it does not prove: that the configured entry did the work. The `.pb.go`
+// file would be left out by the built-in `*.pb.go` suffix rule with no
+// configuration at all — the built-in rules run first, so on that path the two
+// rules are indistinguishable. The claim that a configured file-shaped entry is
+// honoured rests on TestExcludeChain's `.gen.go` case and on the configured step
+// above, where the tail is deliberately one no built-in carries. Documentation
+// verified and documentation that merely agrees with itself are different
+// things, and this comment is the difference.
+func TestLocREADMEExample(t *testing.T) {
+	r := newLocRepo(t)
+	r.write("sample.go", baselineGo)
+	r.write("vendor/dep/dep.go", "package dep\n\n// Dep does nothing.\nfunc Dep() {}\n")
+	r.write("api/service.pb.go", "package api\n\n// Service is generated.\nvar Service = 1\n")
+	r.commit("a vendored file and a protobuf file")
+
+	// The README's line, written to a real file and loaded through the entry
+	// point a user's configuration takes. It is written after the commit so the
+	// walk measures exactly the files above, and the configuration is not
+	// itself a path in the measured tree.
+	r.write(ConfigFileName, "exclude: [\"vendor/\", \"*.pb.go\"]\n")
+	cfg, err := Load(r.dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := []string{"vendor/", "*.pb.go"}; !reflect.DeepEqual(cfg.Exclude, want) {
+		t.Fatalf("Exclude = %q, want the README's own line %q", cfg.Exclude, want)
+	}
+
+	res := locAtWith(t, r, cfg)
+	if got := res.totals(); got != baselineFigures {
+		t.Errorf("totals = %+v, want %+v: a path the documented example names was counted", got, baselineFigures)
+	}
+	want := []Exclusion{
+		{Path: "api/service.pb.go", Rule: "*.pb.go"},
+		{Path: "vendor/dep/dep.go", Rule: "vendor/"},
+	}
+	if !reflect.DeepEqual(res.Excluded, want) {
+		t.Errorf("Excluded = %+v, want %+v", res.Excluded, want)
+	}
+}
+
 // TestLocDeterminism pins the property that makes a cache of this figure
 // legitimate rather than merely fast: the result is a function of the commit.
 //

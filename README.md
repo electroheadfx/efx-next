@@ -61,9 +61,11 @@ its timeout is reported as stopped, never as a clean one.
 errors. Without it, the tool's own generic rule does the counting; with it, your regular
 expression does, and the measured line says which rule produced the number.
 
-**`exclude`** leaves paths out of the lines-of-code figure. Entries are plain strings: a
-trailing `/` matches a directory, anything else matches path components or globs
-(`"*.pb.go"`). What was left out is named on the figure's own line.
+**`exclude`** leaves paths out of the lines-of-code figure. A trailing `/` names a directory and
+matches it at any depth. An entry whose last component begins with `*` names files whose name
+ends with the text after the `*`; any other entry names a file by its own name, and anything
+before that name is the directory it must sit under. What was left out is named on the figure's
+own line.
 
 When the file is **absent**, none of this exists: no build or test key, no entry in the key
 overlay, no line in the recap. The feature is absent rather than present-and-disabled. When the
