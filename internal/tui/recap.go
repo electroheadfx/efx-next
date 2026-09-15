@@ -50,6 +50,29 @@ import (
 // nothing a reader can act on beyond the retry (T-02-04's discipline).
 const recapLoadError = "could not read the project root - r retries"
 
+// recapConfigError is the recap's refused-configuration statement: one fixed
+// literal, in recapLoadError's shape, naming the file that was refused, the
+// consequence the reader is meeting — no command is bound, which is why the run
+// keys do nothing — and the one remedy the tool actually implements.
+//
+// The loader's own message never enters the frame, for recapLoadError's reason
+// and one more worth stating here because the temptation is stronger: this text
+// is produced by the user's own file, so it feels like the user's own words. It
+// is not — it is a parser's diagnostic about a line number, and the frame's job
+// is the one fact the reader acts on. m.measured.configErr is therefore read for
+// whether it is set and never for what it says (T-05-41).
+//
+// The remedy is the user's edit, seen by the next launch: the configuration is
+// read once, in the constructor, and no key re-reads it — so a line promising
+// that some key retries the read would be the same class of lie as the silence
+// this constant repairs. Should a reload key ever land, this literal is the one
+// place that must change with it (A-05-21).
+//
+// The file is named through measured.ConfigFileName rather than spelled, so a
+// rename moves the loader and the sentence that reports on it together.
+const recapConfigError = measured.ConfigFileName +
+	" refused - no commands bound; fix it and restart"
+
 // D-07's empty state, in the log's empty-state convention: a heading, then a
 // dim body line naming what the recap reads and the GSD commands that create
 // it. It is a state, not an error — frame composition, key handling and the
@@ -700,9 +723,31 @@ func recapRowIndex(rows []recapRow, id string) int {
 func (m *model) recapBodyRows() int { return max(1, m.paneBodyRows()-1) }
 
 // recapBody is the recap's body, whole: the two states the view has before a
-// model lands, and otherwise the current level's page. The band is never blank
-// — a view with nothing to say says which state it is in.
+// model lands, and otherwise the current level's page — with the refused
+// configuration's statement above whichever of them it is. The band is never
+// blank — a view with nothing to say says which state it is in.
+//
+// The statement is prepended rather than substituted, and it rides above every
+// state `!valid` included: a configuration the loader refused is a fact about
+// the project, not about the page the reader happens to be on, and it disables
+// the feature rather than the dashboard — blanking a working report would trade
+// one silence for another. The reader whose file was refused before any model
+// landed is exactly the reader who needs the sentence, which is why it cannot
+// live in a branch that only decorates a loaded report (A-05-18, T-05-43).
 func (m *model) recapBody() []recapRow {
+	rows := m.recapStateRows()
+	if m.measured.configErr != nil {
+		statement := recapTextRows(render.Style(recapConfigError, render.SGRDim, m.profile.Enabled))
+		rows = append(statement, rows...)
+	}
+	return rows
+}
+
+// recapStateRows is the recap's body before any project-wide statement: the two
+// states the view has before a model lands, and otherwise the current level's
+// page. It is split out of recapBody so the statement above it is composed in
+// one place for every state rather than once per branch.
+func (m *model) recapStateRows() []recapRow {
 	switch {
 	case !m.recap.valid && m.recap.failed:
 		return recapTextRows(render.Style(recapLoadError, render.SGRDim, m.profile.Enabled))

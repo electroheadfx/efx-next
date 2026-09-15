@@ -11,6 +11,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -231,8 +232,16 @@ func TestNoConfigNoFeature(t *testing.T) {
 		if cmd := pressKey(m, keyMsg('T')); cmd != nil {
 			t.Fatal("pressing T ran something in a project that configured nothing")
 		}
-		if frame := m.render(); strings.Contains(frame, "run build") || strings.Contains(frame, "run tests") {
+		frame := m.render()
+		if strings.Contains(frame, "run build") || strings.Contains(frame, "run tests") {
 			t.Fatalf("the recap advertises a command no configuration declares:\n%s", frame)
+		}
+		// The statement's other clear direction, asserted here so it cannot
+		// become a permanent fixture of the frame: an absent file is D-03's
+		// state with no trace, and the refused-configuration line is part of
+		// that absence.
+		if strings.Contains(frame, recapConfigError) {
+			t.Fatalf("a project that never wrote a configuration is told its file was refused:\n%s", frame)
 		}
 	})
 
@@ -256,8 +265,41 @@ func TestNoConfigNoFeature(t *testing.T) {
 		if cmd := pressKey(m, keyMsg('B')); cmd != nil {
 			t.Fatal("pressing B ran something in a project whose configuration was refused")
 		}
-		if frame := m.render(); strings.Contains(frame, "run build") || strings.Contains(frame, "run tests") {
+		frame := m.render()
+		if strings.Contains(frame, "run build") || strings.Contains(frame, "run tests") {
 			t.Fatalf("the recap advertises a command from a refused configuration:\n%s", frame)
+		}
+		// The field being set is not the same fact as the reader being told
+		// (05-VERIFICATION.md Gap 1): the statement is asserted on the rendered
+		// frame, because the frame is the surface the reader actually sees.
+		if !strings.Contains(frame, recapConfigError) {
+			t.Fatalf("the file was refused and the recap says nothing about it:\n%s", frame)
+		}
+		// And it did not take the dashboard with it: a refused configuration
+		// disables the feature, so the report renders beneath the statement
+		// rather than being replaced by it.
+		if !strings.Contains(frame, render.RecapHeadingPhases) {
+			t.Fatalf("the statement blanked the report instead of riding above it:\n%s", frame)
+		}
+	})
+
+	t.Run("the loader's own message never reaches the frame", func(t *testing.T) {
+		// What recapConfigError's comment argues, asserted rather than argued: a
+		// real loader message and a planted sentinel are the same thing to the
+		// frame, and the sentinel keeps the assertion a test of the frame's
+		// discipline rather than of the loader's current phrasing (T-05-41).
+		m := configuredFixtureModel(t, "")
+		m.measured.configErr = errors.New("sentinel: line 3: cannot unmarshal string into []string")
+		// The publication seam the production paths use, so the frame under
+		// test is the frame a landed measurement would have produced.
+		m.syncBody()
+
+		frame := m.render()
+		if !strings.Contains(frame, recapConfigError) {
+			t.Fatalf("a planted refusal raised no statement, so the absence below proves nothing:\n%s", frame)
+		}
+		if strings.Contains(frame, "sentinel") {
+			t.Fatalf("the loader's own message reached the frame:\n%s", frame)
 		}
 	})
 
@@ -269,6 +311,11 @@ func TestNoConfigNoFeature(t *testing.T) {
 		assertRunBindings(t, "the recap hint ladder", m.keys.hintLadder(viewRecap))
 		assertRunBindings(t, "the recap overlay", m.keys.fullHelp(viewRecap))
 		assertSectionShowsRun(t, m, runBuild)
+		// The third direction: a configuration the loader accepted is never
+		// announced as refused.
+		if frame := m.render(); strings.Contains(frame, recapConfigError) {
+			t.Fatalf("a usable configuration is announced as refused:\n%s", frame)
+		}
 	})
 }
 

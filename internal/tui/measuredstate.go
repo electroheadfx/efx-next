@@ -149,6 +149,11 @@ type measuredState struct {
 	// could not be understood. That failure never clears on its own, because
 	// nothing about a running program changes what the file says; the remedy is
 	// the user's edit, seen by the next launch.
+	//
+	// recapBody is where it is stated: recapConfigError, one fixed literal,
+	// above whichever state the body is in. This field is read for whether it is
+	// set and never for what it says, so the loader's own diagnostic reaches no
+	// frame (T-05-41).
 	cfg       measured.Config
 	runner    *measured.Runner
 	configErr error
