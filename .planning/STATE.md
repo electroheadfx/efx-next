@@ -4,16 +4,16 @@ milestone: v2.0.5
 current_phase: 05
 current_phase_name: Measured KPIs & Hardening
 status: executing
-stopped_at: Completed 05-09-PLAN.md
-last_updated: "2026-09-15T16:01:23.624Z"
+stopped_at: Completed 05-10-PLAN.md
+last_updated: "2026-09-15T16:13:39.216Z"
 last_activity: 2026-09-15
 last_activity_desc: Phase 05 execution started
-state_head: f11af7cd9d02c0bdfcba8271e73dc9411e4d3f45
+state_head: 98cf61a5bde47df4ff8e08cba072a5d1b8bfe565
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 32
-  completed_plans: 31
+  completed_plans: 32
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-09-15)
 ## Current Position
 
 Phase: 05 (Measured KPIs & Hardening) — EXECUTING
-Plan: 3 of 10
+Plan: 4 of 10
 Status: Ready to execute
 Last activity: 2026-09-15 — Phase 05 execution started
 
@@ -92,6 +92,7 @@ Progress: [████████░░] 80%
 | Phase 05 P07 | 39min | 3 tasks | 7 files |
 | Phase 05 P08 | 16min | 3 tasks | 7 files |
 | Phase 05 P09 | 8min | 3 tasks | 4 files |
+| Phase 05 P10 | 8min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -250,6 +251,13 @@ Full log lives in PROJECT.md Key Decisions. Roadmap-shaping decisions made durin
 - [Phase 05]: Degenerate entries keep no file reading, each guard named for what it prevents (05-09): a trailing slash is the directory it already is, and a bare '*' would match every basename and silently measure nothing (T-05-47) — '*' still excludes nothing, as it does today
 - [Phase 05]: The configured-file tests use a tail no built-in carries (.gen.go, never .pb.go), 05-09: the built-in suffix carries .pb.go and runs first, so a test written with it would pass whether or not the configured entry worked — the masking that let CR-01 survive 05-04
 - [Phase 05]: The README's example block is untouched and TestLocREADMEExample loads it from a real .efx-next.yaml (05-09): the documented example is truthful end to end, and the test's comment says it does not by itself prove the configured entry did the work
+- [Phase 05]: The runner's own bound is a named cause (errRunTimeout) handed to context.WithTimeoutCause and the outcome switch reads context.Cause (05-10): with WithTimeout the two deadlines are indistinguishable by error alone, and the reader would be told the command was slow when the tool had simply abandoned it
+- [Phase 05]: Only the runner's own sentinel arm sets TimedOut; the abandoned arm returns the caller's own cause with the zero Result (05-10): a deadline the tool did not configure is not the tool's bound, and a partial count from a cut stream cannot say how much of its evidence is missing
+- [Phase 05]: The plan level resolves its phase once into pi and indexes Phases[pi], removing the second recapPhaseIndex() call rather than trusting it (05-10): the two calls are adjacent and mutation-free today, so the defect is latent, and the repair is one capture either way (T-05-51)
+- [Phase 05]: The truncation notice's count is the result's own TruncatedLines, passed in rather than recomputed (05-10): the fixture is three cut against two retained, so a page that derived its own figure would state 2 and be caught by the test rather than by a reader
+- [Phase 05]: The truncation notice is a sentence and not a bare count, with lineNoun giving the singular at one (05-10): a reader who counted the lines above it would otherwise be told nothing about their shape, and a count's noun belongs beside the sentence that spends it
+- [Phase 05]: The truncation notice lives on the output page and not on the measured row, ordered before the omission notice with the argument written into the code (05-10): the row is one line at the narrow tier's width and already carries the figure, the shortfall and the age, while short lines are a fact about the evidence — and the row's equality across the two models is asserted, which pins the surface choice rather than describing it
+- [Phase 05]: Each of the three repairs is tested by a state constructed on purpose, with the construction explained in the comment (05-10): the fallback case plants a subject the model no longer has, because the identity rule that makes it unreachable is the very thing under test (A-05-29)
 
 ### Pending Todos
 
@@ -279,6 +287,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T16:01:23.587Z
-Stopped at: Completed 05-09-PLAN.md
+Last session: 2026-09-15T16:13:39.178Z
+Stopped at: Completed 05-10-PLAN.md
 Resume file: None
