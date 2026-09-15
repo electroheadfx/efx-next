@@ -210,7 +210,16 @@ Plans:
   4. Every KPI is visibly sourced as derived or measured, and measured values display staleness.
   5. Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing.
 
-**Plans**: TBD
+**Plans**: 7 plans
+Plans:
+- [ ] 05-01-PLAN.md — Git state end to end: the worktree-root fix, the status traversal, the measured state and the recap's first measured band (tracer)
+- [ ] 05-02-PLAN.md — The commit's blobs: the stdin exec seam, the HEAD tree walk and the batch content reader
+- [ ] 05-03-PLAN.md — The user's command: the `.efx-next.yaml` loader, the timeout/group-kill runner and the error classifier
+- [ ] 05-04-PLAN.md — The lines-of-code figure: the exclusion chain, the language resolver and the commit-scoped count
+- [ ] 05-05-PLAN.md — The Measured section: three numbers, provenance markers, every age
+- [ ] 05-06-PLAN.md — Build/test keys, the measured line, the output page and the trust statement
+- [ ] 05-07-PLAN.md — The soak, the orphan round and the read-only round
+
 **UI hint**: yes
 
 ## Progress
@@ -224,4 +233,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
 | 4. Recap Dashboard & Derived KPIs | 6/6 | Complete    | 2026-09-15 |
-| 5. Measured KPIs & Hardening | 0/TBD | Not started | - |
+| 5. Measured KPIs & Hardening | 0/7 | Planned | - |
