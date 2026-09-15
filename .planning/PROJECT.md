@@ -27,13 +27,17 @@ The project's state — live commits and GSD progress — is always visible and 
 - ✓ Terminal state always restored on quit and crash (SIGINT, panic) — Phase 2
 - ✓ `efx-next recap` deterministically parses `.planning/` (ROADMAP.md, STATE.md, phase PLAN/SUMMARY/VERIFICATION/UAT artifacts) into a recap model — no AI, no network, tolerant of torn/malformed artifacts — Phase 3
 - ✓ Scriptable `efx-next recap` subcommand: text mirror and `--json` envelope (the `efx-next log` half shipped in Phase 1) — Phase 3
+- ✓ Live recap dashboard with waves → phases → plans drill-down (Enter/Esc), foldable wave groups, reached by Tab from the log and closed back into whichever view opened it — Phase 4
+- ✓ Recap auto-refreshes when `.planning/` changes on disk — debounced, poll-free watcher, keep-last-good on torn writes, with the freshness pair (updating…/stale) heading the state zone — Phase 4
+- ✓ Outside a GSD project the recap shows an intentional empty state (an existing `.planning/` with zero phases still renders the ordinary report) — Phase 4
+- ✓ Progress KPI under one documented precedence rule (`coverage 42% (5/12 plans)`, `phases 3/5 · plans 5/12`), with source divergences as dim inline diagnostics rather than warnings — Phase 4
+- ✓ Verification failures, human checkpoints and blocked UAT items counted on every recap level and refreshed with the recap — Phase 4
 
 ### Active
 
-- [ ] User can open a GSD recap view with waves → phases → plans drill-down (Enter/Esc) over the parsed model
-- [ ] User can see a KPI dashboard: progress (phases/plans complete), lines of code, error counts
-- [ ] Error KPIs: GSD verification failures (KO/blocked/human checkpoints) and git state refresh automatically; build/test errors compute on explicit key press via a per-project configurable command
-- [ ] Recap refreshes automatically when `.planning/` files change on disk (e.g. while Claude Code is executing a phase)
+- [ ] Measured KPIs on the dashboard: lines of code (git-tracked only, cached by HEAD sha, computed off the UI thread) and git state (conflicts, modified/untracked counts) refreshing automatically
+- [ ] Build/test error KPI on explicit key press: per-project configured command with a timeout, process-group kill on quit, bounded output, and visible last-run time and classification method
+- [ ] Every KPI visibly sourced as derived or measured; measured values display staleness
 - [ ] Log follower works inside a linked worktree — refs written to the shared git common dir refresh, with the two-root layout (`.git` + common dir) and its containment rules — emerged in Phase 1
 
 ### Out of Scope
@@ -95,6 +99,11 @@ The project's state — live commits and GSD progress — is always visible and 
 | Every unknown value at every classification site owes exactly one low-severity vocabulary problem; an absent value is unclassified and owes none | Drift must be visible but never fatal — and absence is state, not damage | ✓ Phase 3 |
 | Derived state (plan status, phase completion, position) is computed exactly once inside `internal/gsd`; presenters derive nothing | One derivation site means the JSON envelope and the text mirror cannot disagree | ✓ Phase 3 |
 | The `.planning/` walk refuses symlinked entries, contains every read under the planning root, and caps artifacts at 64 KB | The parser reads untrusted trees; refusing symlinks and bounding size keeps every read inside the planning directory and every failure tolerant | ✓ Phase 3 |
+| The recap UI derives nothing: the root renders the published model's exported grammar, the Position progress line reads `Totals` (never STATE.md's declared counters), and per-view overlays/listings are the view's own | One derivation site (`internal/gsd`) means the JSON envelope, the text mirror and the screen cannot disagree | ✓ Phase 4 |
+| A collapsed wave header keeps its wave number and its plan count — folding hides the plans, never the magnitude | The fold is a navigation affordance; a header reduced to a bare "Wave 2" would hide what the reader folded it to survey | ✓ Phase 4 |
+| Divergences are counts-based and one shape for both kinds: the ROADMAP checkbox outranks artifact-derived display fields, `DeclaredPlans <= 0` means unclassified (no divergence against zero), and the completion claim publishes both sides as X/1 | A single-shape comparison keeps the presenter free of comparison logic and the zero case honest instead of noisy | ✓ Phase 4 |
+| The planning watcher is debounced and poll-free with keep-last-good: a torn parse never displaces a good model, `planningErr` retires only on a successful registration, and no key press clears a freshness literal | The same zero-polling discipline as the git side; a torn write during agent work must degrade the badge, not blank the view | ✓ Phase 4 |
+| The recap text mirror and JSON envelope grow by insertion only — no existing line's bytes change as new KPIs land | A scripted consumer and the golden frames stay byte-stable while the dashboard gains fields | ✓ Phase 4 |
 
 ## Evolution
 
@@ -114,4 +123,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-14 after Phase 03*
+*Last updated: 2026-09-15 after Phase 04*

@@ -1,44 +1,45 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.0.5
-current_phase: 04
-current_phase_name: Recap Dashboard & Derived KPIs
-status: verifying
-stopped_at: Completed 04-05-PLAN.md
-last_updated: "2026-09-14T18:03:41.142Z"
-last_activity: 2026-09-14
-last_activity_desc: Phase 04 execution started
-state_head: c3297a82ca32be9d89e54a1dd918420b5e915e81
+current_phase: 5
+current_phase_name: Measured KPIs & Hardening
+status: planning
+stopped_at: Phase 04 complete, ready to plan Phase 5
+last_updated: "2026-09-15T06:10:16.371Z"
+last_activity: 2026-09-15
+last_activity_desc: Phase 04 complete, transitioned to Phase 5
+state_head: 33f23f3a2916c8821cfd8f5bfe0eb3c8150237d6
 progress:
   total_phases: 5
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 22
   completed_plans: 22
+  percent: 80
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-14)
+See: .planning/PROJECT.md (updated 2026-09-15)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Phase 04 — Recap Dashboard & Derived KPIs
+**Current focus:** Phase 05 — Measured KPIs & Hardening
 
 ## Current Position
 
-Phase: 04 (Recap Dashboard & Derived KPIs) — EXECUTING
-Plan: 6 of 6
-Status: Phase complete — ready for verification
-Last activity: 2026-09-14 — Phase 04 execution started
+Phase: 5 — Measured KPIs & Hardening
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-09-15 — Phase 04 complete, transitioned to Phase 5
 
-Progress: [██████░░░░] 60%
+Progress: [████████░░] 80%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 16
+- Total plans completed: 22
 - Average duration: 14 min
 - Total execution time: ~1.2 hours
 
@@ -49,6 +50,7 @@ Progress: [██████░░░░] 60%
 | 01 | 5 | - | - |
 | 02 | 6 | - | - |
 | 03 | 5 | - | - |
+| 04 | 6 | - | - |
 
 **Recent Trend:**
 
@@ -201,6 +203,7 @@ None yet.
 ### Blockers/Concerns
 
 - [Phase 1, two of three closed by 02-02] Parse-side data-quality: `graphAlphabet` no longer omits `-`/`.` (widened to git's drawing set `*|\/_ -.`) and the surplus-`fieldSep` rejoin is anchored from the end — both fixed in Phase 2 with tests. Still accepted, not fixed: dates bypass sanitization (measured 0 ESC bytes).
+- [Phase 4 UAT follow-up] The recap's fold default is expanded-by-default as planned; Laurent prefers waves collapsed by default. Routed as a `## Deferred Follow-Ups` entry in 04-UAT.md — flip via `/gsd-quick` (not a phase-04 gap).
 - Phase 5: on-demand build/test command config location unresolved — `.planning/config.json` is off-limits (read-only invariant); use a separate read-only project file.
 - Toolchain: Go 1.27.1 installed; the four `charm.land/*/v2` modules are pinned (bubbletea v2.0.9, bubbles v2.2.1, lipgloss v2.0.5, x/ansi v0.11.7) and resolve from the local cache — the offline `GOPROXY=off` build was verified in Phase 2.
 
@@ -220,6 +223,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-14T18:03:41.109Z
-Stopped at: Completed 04-05-PLAN.md
+Last session: 2026-09-15T06:10:58Z
+Stopped at: Phase 04 complete (UAT 6/6 passed), ready to plan Phase 5
 Resume file: None
