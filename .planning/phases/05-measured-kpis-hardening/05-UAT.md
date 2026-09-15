@@ -1,9 +1,9 @@
 ---
-status: complete
+status: diagnosed
 phase: 05-measured-kpis-hardening
 source: [05-VERIFICATION.md]
 started: 2026-09-15T16:44:28Z
-updated: 2026-09-15T18:57:34Z
+updated: 2026-09-15T19:08:00Z
 ---
 
 ## Current Test
@@ -71,5 +71,21 @@ blocked: 0
     You could enhance the layout to have two cols layouts and the KPI/measured in one col at first and the position at 2nd row on one col. And the next on the 2 cols réparti
   severity: major
   test: 1
-  artifacts: []
-  missing: []
+  root_cause: "Not a defect — a product/layout reversal of pinned decisions. recapRootRows (internal/tui/recap.go:1025-1049) appends the Measured band last, after Attention, via recapMeasuredPosition() at recap.go:1046 — the slot Phase 4 reserved (D-13) and Phase 5 filled in the neighbours' section shape (05-CONTEXT.md:19); the band renders as plain row-grammar lines with the product's SGR constants only (internal/render/text.go:21-33). Placement, visual treatment and a two-column root are each changes to pinned GSD decisions, not bug fixes."
+  artifacts:
+    - path: "internal/tui/recap.go"
+      issue: "recapRootRows :1025-1049 is the single composition site (Measured appended at :1046); band composers recapMeasuredPosition :1606-1620, measuredLocRow :1666-1693, measuredGitRow :1730-1766, measuredRunRow :1798-1820; constants recapMeasuredHeading :1515, measuredMarker :1531, measuredStaleAfter :1580"
+    - path: "internal/render/text.go"
+      issue: "the entire styling vocabulary is 7 SGR constants (:21-33) applied via render.Style (:80-85); no lipgloss border or background exists in production code"
+    - path: "internal/tui/view.go"
+      issue: "the only in-house two-column precedent is helpBody's lipgloss.JoinHorizontal (:393), thresholded at helpTwoColumnWidth = 60 (:80), explicitly with no painted background (:371-373)"
+    - path: "internal/tui/recap_test.go"
+      issue: "gates: TestRecapMeasuredPosition :2010 — its order subtest :2119-2138 asserts the Measured heading sits BELOW the parse-problems row (direct contradiction with KPI-first); :2039 pins len(rows)==3 and loc-before-git; TestGoldenRecapMeasured :692 (80x24 + scrolled 45x24), TestProvenanceMarkers :2773 (Count 'counted' == 2), TestMeasuredLineShape :2217 (exact string), TestRecapKPILevels :1961-1989 (digest table of frames this plan must not move), TestRecapRootReachability :826, assertKPIFrameFits :2935-2944 (80x24, 45x24, 30x10)"
+    - path: "internal/tui/testdata"
+      issue: "seven goldens contain the band (measured-80x24 :18-21, measured-45x24, measured-build-80x24, root-80x24, stale, updating, kpi-clear); the four band-free recap goldens are blast-radius canaries that must stay byte-identical"
+  missing:
+    - "Lead the root with the Measured band beside Position — recapRootRows :1025-1049 is the one composition site to change"
+    - "Give the KPI figures a visual treatment (colour, borders, background, large figures) via new gated monochrome-strip-safe primitives beside render.Style"
+    - "Two-column root layout that wraps each column to its own width before joining and stacks to one column below a width threshold (the help overlay's >=60 pattern); 30x10 forecloses two columns"
+    - "Rewrite TestRecapMeasuredPosition's band-after-Attention assertion as the new order's assertion; regenerate the seven band-bearing goldens deliberately; keep the four canaries byte-identical; keep TestRecapRootReachability and the 45x24 frozen frame passing"
+  debug_session: .planning/debug/measured-band-kpi-surface.md
