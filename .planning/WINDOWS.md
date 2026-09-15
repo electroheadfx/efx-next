@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 34
+open_count: 33
 waived_count: 1
-fixed_count: 1
+fixed_count: 2
 total_count: 36
-last_updated: 2026-09-15T13:13:37.177Z
+last_updated: 2026-09-15T17:17:24.614Z
 ---
 
 # Broken Windows Ledger
@@ -50,7 +50,7 @@ last_updated: 2026-09-15T13:13:37.177Z
 | 33 | 04 | deviation | internal/tui/testdata/golden-recap-stale-80x24.golden |  | Rule 3: the stale and updating goldens were regenerated in Task 1 rather than Task 3 — Task 1's verify regex covered them and their single-line diffs (the root progress line gaining the two annotations) were read there; Task 3 re-asserts stability | open |  | 2026-09-14T18:01:18.207Z |  |
 | 34 | 04 | deviation | internal/tui/testdata/golden-recap-plan-80x24.golden |  | Planned regeneration turned out to be a no-op: the plan page's added coverage line sits in the summary block below the 80x24 band, so the frozen frame is byte-identical; asserted by the frozen-head check in TestRecapPlanPage and by the digest table in TestRecapKPIRules | open |  | 2026-09-14T18:01:18.307Z |  |
 | 35 | 05 | deviation | internal/tui/testdata/golden-recap-kpi-clear-80x24.golden |  | 05-01 regenerated three further root-level goldens (kpi-clear, stale, updating) beyond the recap root the plan named: the Measured band renders in recapRootRows(), so every root-level frame carries it. | open |  | 2026-09-15T10:55:30.065Z |  |
-| 36 | 05 | deviation | internal/tui/recap.go |  | THE GIT ROW IS UNREACHABLE AT 45x24: the recap report wraps past the body band at 45 cells and the measured rows are not selectable, so no root-level key scrolls them into view. Verified by driving the cursor to the last row and pressing page-down: the viewport offset stays 0 and the git row never enters the frame. TestGoldenRecapMeasured freezes the 45x24 frame as it renders rather than scrolling it into an unreachable shape. Phase 5 UAT call. | open |  | 2026-09-15T13:13:37.177Z |  |
+| 36 | 05 | deviation | internal/tui/recap.go |  | THE GIT ROW IS UNREACHABLE AT 45x24: the recap report wraps past the body band at 45 cells and the measured rows are not selectable, so no root-level key scrolls them into view. Verified by driving the cursor to the last row and pressing page-down: the viewport offset stays 0 and the git row never enters the frame. TestGoldenRecapMeasured freezes the 45x24 frame as it renders rather than scrolling it into an unreachable shape. Phase 5 UAT call. | fixed |  | 2026-09-15T13:13:37.177Z | 2026-09-15T17:17:24.614Z |
 
 ````json
 [
@@ -505,10 +505,10 @@ last_updated: 2026-09-15T13:13:37.177Z
     "file": "internal/tui/recap.go",
     "line": null,
     "description": "THE GIT ROW IS UNREACHABLE AT 45x24: the recap report wraps past the body band at 45 cells and the measured rows are not selectable, so no root-level key scrolls them into view. Verified by driving the cursor to the last row and pressing page-down: the viewport offset stays 0 and the git row never enters the frame. TestGoldenRecapMeasured freezes the 45x24 frame as it renders rather than scrolling it into an unreachable shape. Phase 5 UAT call.",
-    "status": "open",
+    "status": "fixed",
     "reason": "",
     "recorded_at": "2026-09-15T13:13:37.177Z",
-    "resolved_at": null,
+    "resolved_at": "2026-09-15T17:17:24.614Z",
     "milestone": "v2.0.5"
   }
 ]
