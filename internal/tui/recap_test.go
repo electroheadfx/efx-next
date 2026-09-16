@@ -5100,6 +5100,95 @@ func TestRecapBandLayoutsClamp(t *testing.T) {
 	}
 }
 
+// TestRecapAllocateMin pins the allocator's general rule directly — every
+// element floored at its OWN minimum, the minimums seated before the shares are
+// split, and the repair moving a row only off an element that is above its own
+// floor — at the cases the plan page cannot reach but the rule owns. Every case
+// asserts the sum equals the band, because an allocation that stopped summing to
+// its band would draw a page one row short.
+func TestRecapAllocateMin(t *testing.T) {
+	cases := []struct {
+		name    string
+		weights []int
+		mins    []int
+		band    int
+		want    []int
+	}{
+		{
+			// Nothing needs repair: the split's own shares already clear every floor,
+			// so the general rule answers exactly what recapAllocate would.
+			name:    "every element above its minimum is the weight split's own output",
+			weights: []int{2, 3},
+			mins:    []int{3, 3},
+			band:    20,
+			want:    []int{8, 12},
+		},
+		{
+			// The plan page's own case at 112x18: the split leaves band 0 at
+			// floor(14*2/5) = 5, one short of its minimum of 6, and the floor seats it
+			// out of the remainder band 1 would have taken.
+			name:    "a band below its minimum is raised off the band that can spare",
+			weights: []int{2, 3},
+			mins:    []int{6, 6},
+			band:    14,
+			want:    []int{6, 8},
+		},
+		{
+			// The remainder lands below ITS OWN minimum, so the repair walks rows off
+			// the larger element until the last is seated: 11 and 9 become 5 and 9, and
+			// no row is ever taken off an element that is at its own floor.
+			name:    "the last element's remainder below its own minimum is repaired",
+			weights: []int{5, 1},
+			mins:    []int{3, 9},
+			band:    14,
+			want:    []int{5, 9},
+		},
+		{
+			// Zero weights state no preference, so the branch the column level has
+			// always run — an equal share, parameterized to each element's own floor —
+			// decides: both elements are raised to 10, and the last takes the band's
+			// remainder over the first's share.
+			name:    "zero weights share equally, each raised to its own minimum",
+			weights: []int{0, 0},
+			mins:    []int{3, 3},
+			band:    20,
+			want:    []int{10, 10},
+		},
+		{
+			// A floor that bites at the zero-weight branch: the equal share of 10 is
+			// below the first element's minimum of 12, so it is seated there and the
+			// last takes what the band has left.
+			name:    "a zero-weight element's own minimum floors its equal share",
+			weights: []int{0, 0},
+			mins:    []int{12, 4},
+			band:    20,
+			want:    []int{12, 8},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := recapAllocateMin(tc.weights, tc.mins, tc.band)
+			if len(got) != len(tc.want) {
+				t.Fatalf("recapAllocateMin(%v, %v, %d) = %v, want %v", tc.weights, tc.mins, tc.band, got, tc.want)
+			}
+			sum := 0
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Errorf("recapAllocateMin(%v, %v, %d) = %v, want %v", tc.weights, tc.mins, tc.band, got, tc.want)
+					break
+				}
+				if got[i] < tc.mins[i] {
+					t.Errorf("element %d is seated at %d, below its own minimum of %d: %v", i, got[i], tc.mins[i], got)
+				}
+				sum += got[i]
+			}
+			if sum != tc.band {
+				t.Errorf("the allocation sums to %d, want the band's %d: %v — a short sum draws the page one row short", sum, tc.band, got)
+			}
+		})
+	}
+}
+
 // TestRecapPhaseBody is D-01 and D-02's in-process proof at the second level:
 // Enter on a phase row opens that phase's own full-body page — the mirror's phase
 // row, then its plans grouped under the wave headers their own frontmatter
@@ -5851,6 +5940,96 @@ func TestRecapPlanPage(t *testing.T) {
 			t.Errorf("the plan page joined %d columns at 80 cells, want the three its blocks' two ratios declare", got)
 		}
 		assertRecapFits(t, m)
+	})
+
+	t.Run("a short pane draws the whole plan page", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		enterFixturePlan(t, m, "2", "02-01")
+
+		// The pane the pre-fix allocation collapsed: 18 rows leave the page 14 below
+		// its two-row head, and the weight split alone gives band 0 floor(14*2/5) = 5
+		// against the six its two blocks need. The row comes off band 1, which the
+		// same split left at nine, so the bands seat at 6 and 8 and the page draws
+		// whole rather than trading four blocks for one.
+		got := renderRecapFrame(t, m, 112, 18)
+
+		// The page's four blocks, in reading order. The count is the regression's own
+		// statement: the allocation that withheld band 0's sixth row drew the focused
+		// block alone.
+		wantIDs := []string{recapBlockExecution, recapBlockStatus, recapBlockMustHaves, recapBlockSummary}
+		ids := placedIDs(m.recap.placement)
+		if len(ids) != len(wantIDs) {
+			t.Fatalf("the 112x18 pane places %v, want the page's four blocks %v", ids, wantIDs)
+		}
+		for i := range wantIDs {
+			if ids[i] != wantIDs[i] {
+				t.Errorf("the 112x18 pane places %v, want %v", ids, wantIDs)
+				break
+			}
+		}
+		// Each band is seated at or above its own minimum — the two blocks it holds at
+		// recapBlockMinRows each — and the split is the weight's own: 14 leftover rows
+		// over weights 2 and 3 gives 5 and 9, and band 0's minimum of 6 pulls one row
+		// off band 1.
+		bands := m.recap.placement.bands
+		if len(bands) != 2 {
+			t.Fatalf("the 112x18 pane seats %d bands, want the page's two", len(bands))
+		}
+		for i, h := range bands {
+			if h < 2*recapBlockMinRows {
+				t.Errorf("the 112x18 band %d holds %d rows, below its own minimum of %d", i, h, 2*recapBlockMinRows)
+			}
+		}
+		if bands[0] != 6 || bands[1] != 8 {
+			t.Errorf("the 112x18 pane seats bands %v, want [6 8]: the weight split alone gives 5 and 9, and band 0's minimum of 6 takes the sixth row off band 1",
+				bands)
+		}
+		// The two bands split at different ratios, so the page's drawn blocks start at
+		// three distinct cells — the same shape the 80-cell leg pins.
+		if got := placedColumnCount(m.recap.placement); got != 3 {
+			t.Errorf("the 112x18 page joined %d columns, want the three its blocks' two ratios declare", got)
+		}
+		for _, want := range []string{recapExecutionHeading, recapStatusHeading, recapMustHavesHeading, recapSummaryHeading} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the 112x18 frame lacks the %q block:\n%s", want, got)
+			}
+		}
+
+		// The boundary pair, which is the degrade law's own proof. 112x16 leaves 12
+		// rows below the head — exactly the minimums' sum of 2*3 + 2*3 — so the page
+		// still draws whole, seated at its minimums; 112x15 leaves 11, one row short
+		// of them, so the page degrades to the focused block alone. Both sizes
+		// collapsed before the fix, which is why 16 is the law's exact fit rather than
+		// a leftover of the repair.
+		renderRecapFrame(t, m, 112, 16)
+		if ids := placedIDs(m.recap.placement); len(ids) != 4 {
+			t.Fatalf("the 112x16 pane places %v, want the whole page: 12 leftover rows are exactly the four blocks' minimums", ids)
+		}
+		if bands := m.recap.placement.bands; bands[0] != 6 || bands[1] != 6 {
+			t.Errorf("the 112x16 pane seats bands %v, want [6 6]: the minimums' sum is the whole leftover", bands)
+		}
+
+		renderRecapFrame(t, m, 112, 15)
+		blocks := m.recap.placement.blocks
+		if len(blocks) != 1 {
+			t.Fatalf("the 112x15 pane places %v, want the focused block alone: 11 leftover rows are one short of the minimums' 12",
+				placedIDs(m.recap.placement))
+		}
+		if blocks[0].spec.id != m.recap.placement.focus {
+			t.Errorf("the 112x15 pane draws %q, want the focused %q", blocks[0].spec.id, m.recap.placement.focus)
+		}
+
+		// The size the acceptance names as unchanged: at 112x19 the leftover is 15 and
+		// the weight split's own 6 and 9 already clear every minimum, so the repair
+		// moves nothing. The digest tables carry the byte-level half of that claim for
+		// the frozen tiers.
+		renderRecapFrame(t, m, 112, 19)
+		if bands := m.recap.placement.bands; bands[0] != 6 || bands[1] != 9 {
+			t.Errorf("the 112x19 pane seats bands %v, want the weight split's own [6 9]", bands)
+		}
+		if ids := placedIDs(m.recap.placement); len(ids) != 4 {
+			t.Errorf("the 112x19 pane places %v, want the whole page", ids)
+		}
 	})
 
 	t.Run("the execution facts lay two across the box", func(t *testing.T) {

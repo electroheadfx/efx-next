@@ -88,8 +88,9 @@ const (
 
 // The layout's numbers, from the design's rules 1 and 6. recapBlockMinRows is
 // the shortest a boxed block may be (a top rule, one content row, a bottom
-// rule); a band that cannot hold every block at that height degrades to
-// single-block mode rather than drawing a degenerate rectangle.
+// rule); each page band must hold its own blocks at that height, and when the
+// bands' minimums cannot fit together at all — their sum is the test — the page
+// degrades to single-block mode rather than drawing a degenerate rectangle.
 const (
 	recapBlockMinRows = 3
 	// recapCardBandWidth is the width at which a three-card KPI band goes
@@ -479,15 +480,24 @@ func recapColumns(specs []recapBlockSpec, width, num, den int) (columns [][]int,
 	return columns, widths, xs
 }
 
-// recapAllocate divides a band of rows over one column's blocks by weight: every
-// block's share floored at the minimum, the last block taking what the others
-// left, and a repair pass that raises any block still under the minimum by
-// moving a row at a time off the currently largest (ties to the earliest).
+// recapAllocateMin divides a band of rows over elements by weight, each element
+// floored at its OWN minimum: the minimums are seated before the shares are
+// split, so a minimum is a requirement while a weight is a preference. Every
+// share is floored at its element's minimum, the last element takes what the
+// others left, and a repair pass raises any element still under its minimum by
+// moving a row at a time off the currently largest element that is above its own
+// minimum (ties to the earliest) — a donor is only ever an element that can spare
+// the row.
 //
-// The last-taking-the-remainder rule is what makes the column spend the band
+// The last-taking-the-remainder rule is what makes the call spend the band
 // exactly: a weighted share rounded down leaves rows nobody owns, and the last
-// block is where they land without a second rounding pass.
-func recapAllocate(weights []int, band int) []int {
+// element is where they land without a second rounding pass.
+//
+// mins is one minimum per weight, and the minimums must fit within the band —
+// their sum must not exceed it. A caller that violates that gets a short or
+// negative last element, the same contract the column level's allocation has
+// always carried; the one guard is the page's own gate, not a second clamp here.
+func recapAllocateMin(weights, mins []int, band int) []int {
 	out := make([]int, len(weights))
 	if len(weights) == 0 {
 		return out
@@ -498,10 +508,10 @@ func recapAllocate(weights []int, band int) []int {
 	}
 	for i := range out {
 		if total <= 0 {
-			out[i] = max(recapBlockMinRows, band/len(weights))
+			out[i] = max(mins[i], band/len(weights))
 			continue
 		}
-		out[i] = max(recapBlockMinRows, band*max(0, weights[i])/total)
+		out[i] = max(mins[i], band*max(0, weights[i])/total)
 	}
 	sum := 0
 	for i := 0; i < len(out)-1; i++ {
@@ -510,10 +520,10 @@ func recapAllocate(weights []int, band int) []int {
 	out[len(out)-1] = band - sum
 
 	for i := range out {
-		for out[i] < recapBlockMinRows {
+		for out[i] < mins[i] {
 			donor := -1
 			for j := range out {
-				if out[j] <= recapBlockMinRows {
+				if out[j] <= mins[j] {
 					continue
 				}
 				if donor < 0 || out[j] > out[donor] {
@@ -530,6 +540,19 @@ func recapAllocate(weights []int, band int) []int {
 	return out
 }
 
+// recapAllocate is the column level's entry into the rule above: every block's
+// floor is recapBlockMinRows, so the minimums it hands the core are that one
+// constant at every element. The column level's bytes are therefore identical by
+// construction rather than by a second implementation kept in step — the two
+// call sites cannot drift from the rule because there is only one rule.
+func recapAllocate(weights []int, band int) []int {
+	mins := make([]int, len(weights))
+	for i := range mins {
+		mins[i] = recapBlockMinRows
+	}
+	return recapAllocateMin(weights, mins, band)
+}
+
 // recapPlacePage places a page in a pane: it wraps the head at the pane's width,
 // composes the card band, divides the rows left over between the page's bands,
 // and lays each band's blocks into its columns, building one viewport per drawn
@@ -537,13 +560,17 @@ func recapAllocate(weights []int, band int) []int {
 // profile and the focus — so the same page at the same size places identically
 // however it was reached.
 //
-// The layout ladder, in order: the head and the card band are spent first; the
-// leftover rows are divided between the page's bands by weight, the last band
-// taking the remainder; a band that cannot hold its own blocks at the minimum
-// height degrades the page to single-block mode, where only the focused block is
-// drawn and it fills the whole leftover; otherwise each band's blocks take their
-// column's rows by weight, band after band, top to bottom. Nothing is written to
-// the model: the caller publishes what this returns.
+// The layout ladder, in order: the head and the card band are spent first; each
+// band's minimum is its block count at recapBlockMinRows, and those minimums are
+// seated BEFORE the weight split — a band short of its minimum is raised a row at
+// a time off the largest band that can spare one (ties to the earliest, the same
+// repair the allocator runs per column), so a band's weight is a preference and
+// its minimum a requirement; the page degrades to single-block mode only when the
+// minimums cannot fit together at all — their sum exceeds the leftover — where
+// only the focused block is drawn at the pane's full width over the whole
+// leftover; otherwise the weight split decides the surplus and each band's blocks
+// take their column's rows by weight, band after band, top to bottom. Nothing is
+// written to the model: the caller publishes what this returns.
 func recapPlacePage(page recapPage, width, height int, profile render.Profile, focused string) recapPlacement {
 	if width <= 0 || height <= 0 {
 		return recapPlacement{}
@@ -586,19 +613,29 @@ func recapPlacePage(page recapPage, width, height int, profile render.Profile, f
 	for i := range bands {
 		weights[i] = bands[i].weight
 	}
-	pl.bands = recapAllocate(weights, leftover)
-
-	for i, layout := range layouts {
-		if pl.bands[i] >= len(layout.specs)*recapBlockMinRows {
-			continue
-		}
-		// Single-block mode: the pane cannot hold a band's blocks at the minimum
-		// height, so only the focused one is drawn — at the pane's full width and
-		// over the whole leftover, because the pane that is short of rows is not
-		// short of cells, and a band that cannot seat its blocks must not be
-		// handed a zero-height one. There is one run to find the block in, so its
-		// spec is copied with band 0 and the placement records that one run. The
-		// focus order above stays whole, so the cycle still walks the page.
+	// Each band's minimum is what the layout it actually holds needs: its block
+	// count at recapBlockMinRows. Deriving it from the layouts — rather than from
+	// the page's block list — is what keeps this gate and the allocation from
+	// disagreeing about what a band must have.
+	mins := make([]int, len(layouts))
+	needed := 0
+	for i := range layouts {
+		mins[i] = len(layouts[i].specs) * recapBlockMinRows
+		needed += mins[i]
+	}
+	if needed > leftover {
+		// Single-block mode: the minimums cannot fit together, so only the focused
+		// block is drawn — at the pane's full width and over the whole leftover,
+		// because the pane that is short of rows is not short of cells, and a band
+		// that cannot seat its blocks must not be handed a zero-height one. There
+		// is one run to find the block in, so its spec is copied with band 0 and
+		// the placement records that one run. The focus order above stays whole,
+		// so the cycle still walks the page.
+		//
+		// The test is the minimums' sum and not a per-band check, because the two
+		// are one condition once the allocation seats the minimums: a band left
+		// under its minimum after recapAllocateMin is impossible unless they did
+		// not fit at all, which is exactly this test.
 		at := 0
 		for j := range specs {
 			if specs[j].id == pl.focus {
@@ -612,6 +649,7 @@ func recapPlacePage(page recapPage, width, height int, profile render.Profile, f
 		pl.blocks = []recapPlacedBlock{recapPlaceBlock(spec, 0, 0, width, leftover)}
 		return pl
 	}
+	pl.bands = recapAllocateMin(weights, mins, leftover)
 
 	y := 0
 	for i, layout := range layouts {
