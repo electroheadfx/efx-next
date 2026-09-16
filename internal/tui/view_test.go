@@ -116,8 +116,10 @@ func TestFooterZones(t *testing.T) {
 // `j/k move` is the first group to go, `y copy` next and `/ search` after it,
 // while `? help` and the counter survive at the 24-cell floor (LOG-07,
 // Copywriting Contract's Footer hints row, T-02-19). It then pins D-08's
-// per-view ladders: each names the view its own tab goes to and keeps `? help`
-// last, so the never-dropped rung is the one that always names the way out.
+// per-view ladders — each keeps `? help` last, so the never-dropped rung is the
+// one that always names the way out — with the recap's re-aimed for the focus
+// model: its switch walks the blocks rather than leaving the view, and Esc is
+// the key its tail names as the leaving one.
 func TestHintLadder(t *testing.T) {
 	km := defaultKeyMap()
 	h := newTestModel(render.Profile{}).help
@@ -161,20 +163,23 @@ func TestHintLadder(t *testing.T) {
 	}
 
 	t.Run("each ladder names its own switch and keeps help last", func(t *testing.T) {
-		// D-08: the log's ladder says `tab recap`, the recap's says `tab log`,
+		// D-08, re-aimed for the focus model: the log's ladder says `tab recap`
 		// and `? help` ends every rung of both, so the rung the width ladder
-		// keeps is the one that still names its view's way out.
+		// keeps is the one that still names its view's way out. The recap's
+		// switch no longer leaves — Tab walks the block focus — so what its
+		// ladder must name is the focus cycle and the key that does leave, Esc
+		// worded `back`.
 		ladders := []struct {
 			name   string
 			ladder [][]key.Binding
-			dest   string
+			want   [][2]string // key/description pairs the ladder must carry
 		}{
-			{"log", km.hintLadder(viewLog), "recap"},
-			{"recap", km.hintLadder(viewRecap), "log"},
+			{"log", km.hintLadder(viewLog), [][2]string{{"tab", "recap"}}},
+			{"recap", km.hintLadder(viewRecap), [][2]string{{"tab", "next block"}, {"esc", "back"}}},
 		}
 		for _, tc := range ladders {
 			t.Run(tc.name, func(t *testing.T) {
-				present := false
+				present := make([]bool, len(tc.want))
 				for _, entry := range tc.ladder {
 					if len(entry) == 0 {
 						t.Fatal("the ladder carries an empty rung")
@@ -183,21 +188,41 @@ func TestHintLadder(t *testing.T) {
 						t.Fatalf("a rung does not end in `? help`: %+v", last)
 					}
 					for _, b := range entry {
-						if help := b.Help(); help.Key == "tab" && help.Desc == tc.dest {
-							present = true
+						help := b.Help()
+						for i, want := range tc.want {
+							if help.Key == want[0] && help.Desc == want[1] {
+								present[i] = true
+							}
 						}
 					}
 				}
-				if !present {
-					t.Fatalf("the %s ladder never names `tab %s`", tc.name, tc.dest)
+				for i, ok := range present {
+					if !ok {
+						t.Fatalf("the %s ladder never names `%s %s`", tc.name, tc.want[i][0], tc.want[i][1])
+					}
 				}
 			})
 		}
 		// The recap's 24-cell footer has no counter, so its narrowest rung is
-		// the whole tail: the return switch and help both survive there.
+		// the whole tail: the focus cycle and Esc both overflow 24 cells, so
+		// what survives there is the `? help` that points at the overlay — and
+		// the overlay is where the two keys must therefore be documented, or
+		// neither is reachable at the narrowest tier.
 		got := footerZones(24, "", "", km.hintLadder(viewRecap), h)
-		if !strings.Contains(got, "? help") || !strings.Contains(got, "tab log") {
-			t.Fatalf("the recap's 24-cell footer lost its way back: %q", got)
+		if !strings.Contains(got, "? help") {
+			t.Fatalf("the recap's 24-cell footer lost the way to the overlay: %q", got)
+		}
+		named := map[string]bool{}
+		for _, group := range km.fullHelp(viewRecap) {
+			for _, b := range group {
+				help := b.Help()
+				named[help.Key+" "+help.Desc] = true
+			}
+		}
+		for _, want := range []string{"tab next block", "esc back"} {
+			if !named[want] {
+				t.Fatalf("the recap's 24-cell footer points at `? help`, but the overlay never names `%s`", want)
+			}
 		}
 	})
 }

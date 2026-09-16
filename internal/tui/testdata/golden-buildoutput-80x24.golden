@@ -21,4 +21,4 @@ exit 1 · 3s · 3 errors · generic
                                                                                 
                                                                                 
                                                                                 
-j/k move  B run build  T run tests  tab log  ? help
+j/k move  B run build  T run tests  tab next block  esc back  ? help

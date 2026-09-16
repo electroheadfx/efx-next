@@ -21,4 +21,4 @@ e failure attaches to the phase, which is the only unit the model counts it in.
   prohibitions:                                                                 
     - The fixture's failed verification is never re-attached to a plan: the mode
 l has nowhere to put one.                                                       
-j/k move  tab log  ? help
+j/k move  tab next block  esc back  ? help

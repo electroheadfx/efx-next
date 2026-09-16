@@ -110,6 +110,12 @@ func newTestModelLimit(profile render.Profile, limit int) (*model, *loadSpy) {
 // keyMsg builds the message a terminal sends for one rune key.
 func keyMsg(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Text: string(r)} }
 
+// shiftTabMsg builds the one keystroke the focus cycle adds that has no rune
+// form: Shift+Tab is the tab code carrying the shift modifier, whose keystroke
+// string is the literal the binding is declared with — so a test presses the
+// key the keymap matches rather than a message assembled beside it.
+func shiftTabMsg() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift} }
+
 // seqWindow is the paging/load fixture: n commits whose hashes count up from
 // h0000 (the newest) and whose identities are unmistakable in an assertion.
 // Each commit carries `raccords` graph-continuation lines.

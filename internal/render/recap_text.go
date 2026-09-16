@@ -26,17 +26,28 @@ const (
 // for the same reason as the glyphs: the recap's root level IS this sectioned
 // report, made interactive (D-10).
 const (
-	RecapHeadingPosition  = "Position"
-	RecapHeadingPhases    = "Phases"
-	RecapHeadingAttention = "Attention"
+	RecapHeadingPosition = "Position"
+	RecapHeadingPhases   = "Phases"
+	// RecapHeadingWarming names the third section. The word is the user's own
+	// and is deliberate: it is not a misspelling of "Warning", and the section
+	// it titles carries the project's standing observations rather than an
+	// alarm. It is the same constant on both surfaces (D-10).
+	RecapHeadingWarming = "Warming"
 )
 
 // RecapIndent is the one indentation level of every body line, from the mockup.
 const RecapIndent = "  "
 
+// RecapBullet opens every Warming entry: the blocker lines and the three
+// roll-ups alike. It replaces the dash the section used to carry — a list
+// marker rather than punctuation — and it is a plain rune, so an entry is the
+// same string on a colour terminal and in a pipe. Exported beside the headings
+// because the two surfaces spell one grammar (D-10).
+const RecapBullet = "•"
+
 // WriteRecapText writes the sectioned text mirror of a parsed model: a header
 // naming the tool (and the milestone, when the model carries one), then the
-// Position, Phases and Attention sections in that order, each a bare heading
+// Position, Phases and Warming sections in that order, each a bare heading
 // line with its body lines indented beneath it.
 //
 // The mirror renders what the model derived and derives nothing itself (D-01,
@@ -65,8 +76,8 @@ func WriteRecapText(w io.Writer, m gsd.Model, p Profile) error {
 		lines = append(lines, RecapPhaseLine(m, &m.Phases[i], countColumn, p))
 	}
 	lines = append(lines, "")
-	lines = append(lines, Style(RecapHeadingAttention, SGRBoldYellow, p.Enabled))
-	lines = append(lines, RecapAttentionLines(m)...)
+	lines = append(lines, Style(RecapHeadingWarming, SGRBoldYellow, p.Enabled))
+	lines = append(lines, RecapWarmingLines(m)...)
 
 	return writeRecapLines(w, lines)
 }
@@ -84,24 +95,39 @@ func RecapPositionLines(m gsd.Model) []string {
 	}
 }
 
-// RecapAttentionLines is the Attention section's body: one line per blocker in
-// model order, then the verification line, the blocked-UAT line and the
-// parse-problems line — the last one always rendered, `none` included, so the
+// RecapWarmingLines is the Warming section's body: one entry per blocker in
+// model order, then the verification entry, the blocked-UAT entry and the
+// parse-problems entry — the last one always rendered, `none` included, so the
 // section can never be mistaken for an absent one (D-11). Exported for the same
 // reason as the Position lines: one body, two surfaces.
 //
 // The three KPI-03 figures render in their fixed order — verification failures,
 // human checkpoints, blocked UAT — and a zero figure is printed rather than
 // omitted, so the section's shape is the same on every refresh.
-func RecapAttentionLines(m gsd.Model) []string {
-	lines := make([]string, 0, len(m.State.Blockers)+3)
+//
+// Each entry leads with the bullet marker in place of the old dash, and
+// consecutive entries are separated by exactly one blank line: the section is a
+// list of independent observations, and a wall of adjacent lines reads as one
+// paragraph. The blank line is inserted between entries and never after the
+// last one, so the last entry ends where the section does rather than leaving a
+// row the reader cannot attribute.
+func RecapWarmingLines(m gsd.Model) []string {
+	entries := make([]string, 0, len(m.State.Blockers)+3)
 	for _, blocker := range m.State.Blockers {
-		lines = append(lines, RecapIndent+"- blocker: "+blocker)
+		entries = append(entries, RecapIndent+RecapBullet+" blocker: "+blocker)
 	}
-	lines = append(lines, fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints",
-		RecapIndent, m.Totals.Flags.VerificationFailures, m.Totals.Flags.HumanCheckpoints))
-	lines = append(lines, fmt.Sprintf("%s- blocked UAT: %d", RecapIndent, m.Totals.Flags.BlockedUAT))
-	lines = append(lines, RecapIndent+"- parse problems: "+recapProblemsLine(m))
+	entries = append(entries, fmt.Sprintf("%s%s verification: %d gaps, %d human checkpoints",
+		RecapIndent, RecapBullet, m.Totals.Flags.VerificationFailures, m.Totals.Flags.HumanCheckpoints))
+	entries = append(entries, fmt.Sprintf("%s%s blocked UAT: %d", RecapIndent, RecapBullet, m.Totals.Flags.BlockedUAT))
+	entries = append(entries, RecapIndent+RecapBullet+" parse problems: "+recapProblemsLine(m))
+
+	lines := make([]string, 0, len(entries)*2)
+	for i, entry := range entries {
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, entry)
+	}
 	return lines
 }
 

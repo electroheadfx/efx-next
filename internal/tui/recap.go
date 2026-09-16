@@ -16,16 +16,23 @@ package tui
 // the wave their own frontmatter declares (D-02) — is a row layout, never a
 // second derivation of a fact.
 //
-// The body wraps rather than cuts (D-04): the viewport is created with soft
-// wrap on, under which the component wraps a long line and SetXOffset is a
-// documented no-op, so a narrow pane costs no content and the recap has nothing
-// to pan.
+// The body is a page of blocks (recap_layout.go): every block is a bordered
+// rectangle whose title sits in its top rule, every block carries its own
+// viewport, and the page is composed — once per event, never per frame — into
+// m.recap.frame, which body() slices. The composed frame measures exactly the
+// pane, so the page never scrolls as a unit: a block that outgrows its rows
+// scrolls inside them, and soft wrap is off inside a block, which is what gives
+// the focused block's pan keys something to move.
+//
+// The phase, plan and build levels still ride the shipping single-viewport path
+// in this task (recapLegacyLevel); tasks 2 and 3 move them onto the same page
+// mechanism and delete that path, viewport included.
 //
 // The cursor is an identity, never an offset — the anchor Phase 2 D-10
 // established. Every level's selection is the entity's own key, so a level
 // switch can restore it and a refresh can find the row again, and every level
-// stores its own scroll offset, so ascending restores the level above rather
-// than recomputing it (D-06).
+// stores its own place — per block, the focus included — so ascending restores
+// the level above rather than recomputing it (D-06).
 
 import (
 	"fmt"
@@ -187,18 +194,30 @@ func recapTextRows(lines ...string) []recapRow {
 // sat on and the offset its viewport was scrolled to, in the viewport's own
 // wrapped-line unit. Storing the pair per level is what makes ascending restore
 // the level above rather than recomputing it (D-06).
+//
+// A level drawn as a page of blocks stores its state through the other two
+// fields instead, one recapBlockPlace per block. The legacy pair above belongs
+// to the levels still riding the single viewport and is read by them alone; the
+// pair is written into the same entry rather than beside it, so an excursion
+// through a state page — which rides the frame path at every level — cannot
+// clear a place the reader left.
 type recapOffset struct {
 	cursor string
 	offset int
+	// focus is the block the keyboard was in when the level was left, so a
+	// return does not silently fall back to the page's primary block (D-06).
+	focus string
+	// places is one entry per block of the level's page — the cursor identity,
+	// the scroll offset and the pan each block was left at. A block the page
+	// does not draw at the moment (single-block mode) keeps its entry, so the
+	// excursion costs no place.
+	places map[string]recapBlockPlace
 }
 
 // recapState is the recap view's own state: the parsed model it renders, the
 // load state around that parse, the level the user has walked to and the
-// view's own viewport. It lives on the model rather than being rebuilt on
-// entry, which is what makes the Tab cycle lossless (D-06). The viewport is
-// deliberately separate from the log's — two viewports, one owner each
-// (Pitfall 8): no recap code path writes m.vp, and no log code path writes this
-// one.
+// drawing path's own state. It lives on the model rather than being rebuilt on
+// entry, which is what makes the Tab cycle lossless (D-06).
 type recapState struct {
 	// model is the parsed project, rendered as-is: every figure the recap shows
 	// is read from it and nothing is recomputed here (D-12).
@@ -211,12 +230,26 @@ type recapState struct {
 	// re-parse never discards a model already on screen — a refresh keeps the
 	// last good read (D-05's keep-last-good discipline).
 	failed bool
-	// vp is the body band's window. Soft wrap is on for the viewport's whole
-	// life: under it a long line wraps instead of being cut and SetXOffset is a
-	// no-op, which is the whole of D-04's wrap-not-pan rule. The scroll
-	// position is a wrapped-line offset, the component's own unit under soft
-	// wrap.
+	// vp is the legacy levels' body band, and it is deliberately separate from
+	// the log's — two viewports, one owner each (Pitfall 8). Soft wrap is on for
+	// its whole life: under it a long line wraps instead of being cut, which is
+	// the shipping D-04 behaviour the phase, plan and build levels keep until
+	// tasks 2 and 3 move them onto the block path, after which this field and
+	// its readers are deleted.
 	vp viewport.Model
+	// focus is the id of the block the keyboard is in. Tab walks the placement's
+	// focus order and every movement key acts on this block alone (Pitfall 8's
+	// one owner, read as one block rather than one view).
+	focus string
+	// placement is the last placed page: the drawn blocks, the page's whole
+	// focus order and the band's dimensions. The key table reads it to find the
+	// focused block's rows, its height and its viewport.
+	placement recapPlacement
+	// frame is the last composed frame — exactly the body band, exactly the
+	// pane's width. body() returns it for the levels drawn as pages, so View()
+	// slices a cache and composes nothing (the zero-idle-CPU promise,
+	// T-260916bej-03).
+	frame []string
 
 	// level is the drill-down level on screen. It is state rather than a render
 	// parameter, so the Tab cycle leaves the recap where the user left it
@@ -257,7 +290,13 @@ type recapState struct {
 	vanished bool
 }
 
-// newRecapState builds the recap's zero state and its viewport.
+// newRecapState builds the recap's zero state and the legacy viewport.
+//
+// Soft wrap is set here and belongs to the levels that still ride that
+// viewport. The block viewports are not built here at all: the placement
+// constructs them (recapPlaceBlock), each with soft wrap off, because their
+// geometry is a function of the pane the page was placed in — a viewport built
+// before the page is known would be a second, disagreeing answer.
 func newRecapState() recapState {
 	vp := viewport.New()
 	vp.SoftWrap = true
@@ -280,13 +319,14 @@ func (m *model) enterRecap() tea.Cmd {
 
 // recapKey is the recap view's key table. It runs after the mode ladder and
 // after the shared switch binding, so the prompt and the help overlay already
-// own their keys by the time this is reached. The horizontal movement keys are
-// deliberately absent, because D-04 leaves the recap nothing to pan — and no
-// movement key reaches the viewport while a level's cursor can move: the cursor
-// owns the motion (Pitfall 8) and the follow below derives the offset from it —
-// a movement key falls through to the band only when the cursor has no move left
-// in that direction, so the rows below the last selectable row are reachable by
-// keyboard (B-1, WINDOWS #36).
+// own their keys by the time this is reached. No movement key reaches a
+// viewport while a level's cursor can move: the cursor owns the motion
+// (Pitfall 8) and the follow below derives the offset from it — a movement key
+// falls through to the band only when the cursor has no move left in that
+// direction, so the rows below the last selectable row are reachable by
+// keyboard (B-1, WINDOWS #36). The horizontal keys pan the focused block (D-04
+// is superseded by the block model, whose own content clamps the pan), and
+// `g`/`G` jump inside it rather than to the ends of a whole level.
 func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case keyMatches(msg, m.keys.Help):
@@ -294,9 +334,18 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 	case keyMatches(msg, m.keys.Quit):
 		return tea.Quit
 	case keyMatches(msg, m.keys.Esc):
-		// Esc ascends one level and never leaves the program: at the root it is
-		// a no-op, because `q` and ctrl+c keep the only quit jobs (RECAP-02's
-		// resolved edge).
+		// Esc has two jobs and the level decides which: below the root it
+		// ascends one level (D-01), and at the root it leaves the recap for the
+		// log — the way out Tab used to be, now that Tab belongs to the focus
+		// cycle. It is still never a quit: `q` and ctrl+c keep those jobs
+		// (RECAP-02's resolved edge).
+		//
+		// The leave runs cycleView's own teardown rather than a bare setView, so
+		// the planning source is retired with the view: a watch must not outlive
+		// the only surface that shows what it watches (D-14).
+		if m.recap.level == recapLevelRoot {
+			return m.cycleView()
+		}
 		m.ascend()
 	case keyMatches(msg, m.keys.Enter):
 		// Enter acts on the selected row: it descends into a phase or a plan and
@@ -339,12 +388,10 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 			// Enter is a no-op — so movement scrolls it, exactly as the help
 			// overlay's own viewport is scrolled. Nothing is bypassed: the
 			// one-owner rule is about a cursor's rows, and this level has none.
-			var cmd tea.Cmd
-			m.recap.vp, cmd = m.recap.vp.Update(msg)
+			//
 			// The reader's place is stored too, so a resize or a refresh
 			// re-publishes the page at the offset it was left at (D-06).
-			m.recapStore()
-			return cmd
+			return m.recapViewportKey(msg)
 		}
 		// The cursor owns the motion while it can move (Pitfall 8): a press it
 		// consumed returns here, the move's own publish having followed the
@@ -352,19 +399,90 @@ func (m *model) recapKey(msg tea.KeyPressMsg) tea.Cmd {
 		if delta := m.recapMoveDelta(msg); delta != 0 && m.recapMove(delta) {
 			return nil
 		}
-		// The one press the cursor cannot consume falls through to the band,
-		// through the reader branch's own two calls: the offset the level is
-		// left scrolled to is stored under its own slot, so a resize or a
-		// refresh re-publishes the band where the reader left it (D-06). The
-		// rows below the last selectable row — the Measured section's figures,
-		// and a command row only while a result stands behind it — are reachable
-		// by keyboard because of it (B-1, WINDOWS #36).
-		var cmd tea.Cmd
-		m.recap.vp, cmd = m.recap.vp.Update(msg)
-		m.recapStore()
-		return cmd
+		// The one press the cursor cannot consume falls through to the focused
+		// block, through the reader branch's own calls: the offset the block is
+		// left scrolled to is stored under its own place, so a resize or a
+		// refresh re-publishes the page where the reader left it (D-06). The
+		// rows below the last selectable row — the KPI block's figures, and a
+		// command row only while a result stands behind it — are reachable by
+		// keyboard because of it (B-1, WINDOWS #36).
+		return m.recapViewportKey(msg)
+	case keyMatches(msg, m.keys.Top, m.keys.Bottom):
+		// g/G jump inside the focused block: the cursor to its first or last
+		// selectable row, and to the block's own top or bottom when it has
+		// neither a row to land on nor a cursor at all.
+		m.recapJump(keyMatches(msg, m.keys.Top))
+	case keyMatches(msg, m.keys.Left, m.keys.Right):
+		// h/l pan the focused block. The press goes to the block's own viewport
+		// so the component's keymap applies the step the placement configured
+		// (panStep), which is what makes the frame's behaviour and the
+		// help overlay's claim about these keys one claim (T-260916bej-02).
+		return m.recapViewportKey(msg)
+	case keyMatches(msg, m.keys.Zero):
+		// 0 resets the focused block's pan — the log's own meaning of the key,
+		// read inside a block instead of inside the log's body.
+		if vp := m.recapFocusedVP(); vp != nil {
+			vp.SetXOffset(0)
+			m.recapRepaint()
+			m.recapStore()
+		}
 	}
 	return nil
+}
+
+// recapViewportKey routes one press to the viewport it belongs to: the focused
+// block's while the level is drawn as a page, and the legacy viewport alone at
+// the levels that still ride it. It is the single place a key reaches a
+// viewport, and it is where the offset the reader was left at is stored — so
+// every path that scrolls or pans has the same two effects in the same order.
+//
+// A page that draws no block (a pre-page state, rule 11) has no viewport for
+// any key to reach, and the press is inert: the frame is already exactly the
+// pane and there is nothing inside it to move.
+func (m *model) recapViewportKey(msg tea.KeyPressMsg) tea.Cmd {
+	vp := m.recapFocusedVP()
+	if vp == nil {
+		if m.recapFramed() {
+			return nil
+		}
+		vp = &m.recap.vp
+	}
+	var cmd tea.Cmd
+	*vp, cmd = vp.Update(msg)
+	m.recapRepaint()
+	m.recapStore()
+	return cmd
+}
+
+// recapJump is g/G over the focused block: the cursor moves to the block's first
+// or last selectable row, and a block with no selectable row — the legacy
+// reader levels, and a block whose only content is prose — scrolls to its own
+// top or bottom instead. Publishing is the move's own follow, so a jump lands
+// the row in view rather than only moving the selection.
+func (m *model) recapJump(toTop bool) {
+	if ids := m.recapSelectableIDs(m.recapCursorRows()); len(ids) > 0 {
+		want := ids[0]
+		if !toTop {
+			want = ids[len(ids)-1]
+		}
+		m.recap.selectedID = want
+		m.recapPublish()
+		return
+	}
+	vp := m.recapFocusedVP()
+	if vp == nil {
+		if m.recapFramed() {
+			return
+		}
+		vp = &m.recap.vp
+	}
+	if toTop {
+		vp.GotoTop()
+	} else {
+		vp.GotoBottom()
+	}
+	m.recapRepaint()
+	m.recapStore()
 }
 
 // recapScrollsViewport reports whether movement scrolls the recap's viewport
@@ -407,14 +525,27 @@ func (m *model) recapMoveDelta(msg tea.KeyPressMsg) int {
 	return 0
 }
 
-// recapPageDelta is one page step in rows: the visible band, or half of it for
-// a half-page key, never below one row.
+// recapPageDelta is one page step in rows: the focused block's visible band, or
+// half of it for a half-page key, never below one row. The band is the block's
+// rather than a pane-wide viewport's, because the block is the scroll unit now:
+// a page key inside a short block must not step a tall neighbour's height.
 func (m *model) recapPageDelta(half bool) int {
-	delta := max(1, m.recap.vp.Height())
+	delta := max(1, m.recapBandHeight())
 	if half {
 		delta = max(1, delta/2)
 	}
 	return delta
+}
+
+// recapBandHeight is the height of the band the cursor's page step reads: the
+// focused block's content rows while the level is drawn as a page, and the
+// legacy viewport's otherwise. Both are the rows the reader can see at once,
+// which is the only thing the step is a function of.
+func (m *model) recapBandHeight() int {
+	if vp := m.recapFocusedVP(); vp != nil {
+		return vp.Height()
+	}
+	return m.recap.vp.Height()
 }
 
 // descend acts on the selected row: Enter on a phase row opens that phase's
@@ -478,10 +609,12 @@ func (m *model) recapEnterRun(kind measuredRunKind) {
 func (m *model) adoptLevel(level recapLevel, phaseID, planID string, run measuredRunKind) {
 	m.recapStore()
 	m.recap.level, m.recap.phaseID, m.recap.planID, m.recap.run = level, phaseID, planID, run
-	// The cursor identity belongs to the level that owned it: the level being
-	// entered resolves its own from its own store, and its default when it has
-	// none.
-	m.recap.selectedID = m.recap.cursors[m.recapSlot()].cursor
+	// The place belongs to the level that owned it: the level being entered
+	// restores its own cursor — and, on a page, the block the keyboard was in —
+	// from its own store, and its defaults when it has neither (the page's
+	// primary block, then the level's first selectable row).
+	entry := m.recap.cursors[m.recapSlot()]
+	m.recap.selectedID, m.recap.focus = entry.cursor, entry.focus
 	m.recapPublish()
 }
 
@@ -512,16 +645,55 @@ func (m *model) recapSlot() string {
 	return "root"
 }
 
-// recapStore records the current level's state under its own slot.
+// recapStore records the current level's state under its own slot: the pair the
+// legacy levels read, the focus and the per-block places a page reads, or — at
+// a pre-page state, which is drawn as a page at every level — the focus and
+// whatever places the level already carried.
+//
+// The two halves are merged into the entry rather than one replacing the other,
+// and that is what makes an excursion through a state page lossless: a level
+// that shows a state while its model is loading writes the page half, and the
+// level it becomes when the model lands still finds the pair it left.
 func (m *model) recapStore() {
 	if m.recap.cursors == nil {
 		m.recap.cursors = map[string]recapOffset{}
 	}
-	m.recap.cursors[m.recapSlot()] = recapOffset{cursor: m.recap.selectedID, offset: m.recap.vp.YOffset()}
+	entry := m.recap.cursors[m.recapSlot()]
+	entry.cursor = m.recap.selectedID
+	if m.recapFramed() {
+		entry.focus = m.recap.focus
+		entry.places = m.recapFramePlaces(entry.places)
+	} else {
+		entry.offset = m.recap.vp.YOffset()
+	}
+	m.recap.cursors[m.recapSlot()] = entry
+}
+
+// recapFramePlaces is the level's per-block store, updated from the frame's
+// drawn blocks: every block the page drew contributes the scroll and pan it is
+// at — and its cursor, while the keyboard is in it — and every block the page
+// did not draw keeps the entry it had, which is what makes the single-block
+// degrade cost no place.
+func (m *model) recapFramePlaces(prev map[string]recapBlockPlace) map[string]recapBlockPlace {
+	out := make(map[string]recapBlockPlace, len(prev)+len(m.recap.placement.blocks))
+	for id, place := range prev {
+		out[id] = place
+	}
+	for i := range m.recap.placement.blocks {
+		block := &m.recap.placement.blocks[i]
+		place := out[block.spec.id]
+		place.offset, place.pan = block.vp.YOffset(), block.vp.XOffset()
+		if block.spec.id == m.recap.focus {
+			place.cursor = m.recap.selectedID
+		}
+		out[block.spec.id] = place
+	}
+	return out
 }
 
 // recapStored is the offset the current level was left at, zero when it has
-// never been left.
+// never been left. It is the legacy levels' reader; a level drawn as a page
+// restores through its focused block's own place instead.
 func (m *model) recapStored() int { return m.recap.cursors[m.recapSlot()].offset }
 
 // recapSelectable reports whether a row of this kind is selectable at the
@@ -558,11 +730,16 @@ func (m *model) recapSelectableIDs(rows []recapRow) []string {
 }
 
 // recapResolved is the identity the cursor is on: the stored selection while it
-// still names a selectable row, and otherwise the level's default — the current
-// phase at the root when the model has one, and the first selectable row
-// everywhere else. Resolving against the rows on every publish is what turns a
-// selection whose entity left the model into a fallback rather than a cursor
-// pointing at whatever row inherited its index.
+// still names a selectable row of the rows it is asked about, and otherwise the
+// rows' default — the current phase, while the root's Phases block owns the
+// keyboard and the model has one, and the first selectable row everywhere else.
+// Resolving against the rows on every publish is what turns a selection whose
+// entity left the model into a fallback rather than a cursor pointing at
+// whatever row inherited its index.
+//
+// The rows are the focused block's: the cursor lives in one block at a time, so
+// a stored selection that names a row of another block is not a selection this
+// block can keep and resolves to this block's default (D-06's per-block place).
 func (m *model) recapResolved(rows []recapRow) string {
 	ids := m.recapSelectableIDs(rows)
 	if len(ids) == 0 {
@@ -575,7 +752,7 @@ func (m *model) recapResolved(rows []recapRow) string {
 			}
 		}
 	}
-	if m.recap.level == recapLevelRoot {
+	if m.recap.level == recapLevelRoot && m.recap.focus == recapBlockPhases {
 		if current := m.recap.model.Project.Current; current != nil {
 			for _, id := range ids {
 				if id == current.ID {
@@ -587,10 +764,10 @@ func (m *model) recapResolved(rows []recapRow) string {
 	return ids[0]
 }
 
-// recapSelectedRow is the row the cursor is on, resolved against the body's
-// rows so the answer is the one the frame was drawn from.
+// recapSelectedRow is the row the cursor is on, resolved against the rows the
+// cursor walks so the answer is the one the frame was drawn from.
 func (m *model) recapSelectedRow() (recapRow, bool) {
-	rows := m.recapBody()
+	rows := m.recapCursorRows()
 	if selected := m.recapResolved(rows); selected != "" {
 		m.recap.selectedID = selected
 		if i := recapRowIndex(rows, selected); i >= 0 {
@@ -598,6 +775,26 @@ func (m *model) recapSelectedRow() (recapRow, bool) {
 		}
 	}
 	return recapRow{}, false
+}
+
+// recapCursorRows is the row list the cursor walks at the current level: the
+// focused block's own rows while the level is drawn as a page, and the whole
+// body at the levels that still ride the legacy viewport.
+//
+// The rows come off the standing placement, which is the frame on screen — the
+// same rows the composer drew and the follow measured — rather than from a
+// second build of the page. A pre-page state draws no block, so the page path
+// answers with nothing and every cursor key is inert there (rule 11).
+func (m *model) recapCursorRows() []recapRow {
+	if !m.recapFramed() {
+		return m.recapBody()
+	}
+	for i := range m.recap.placement.blocks {
+		if m.recap.placement.blocks[i].spec.id == m.recap.focus {
+			return m.recap.placement.blocks[i].spec.rows
+		}
+	}
+	return nil
 }
 
 // recapMove moves the level's cursor by delta selectable rows and reports
@@ -615,7 +812,7 @@ func (m *model) recapMove(delta int) bool {
 	if delta == 0 {
 		return false
 	}
-	rows := m.recapBody()
+	rows := m.recapCursorRows()
 	m.recap.selectedID = m.recapResolved(rows)
 	ids := m.recapSelectableIDs(rows)
 	if len(ids) == 0 {
@@ -637,17 +834,30 @@ func (m *model) recapMove(delta int) bool {
 	return true
 }
 
-// recapPublish is the recap body's single write path: it builds the body, which
-// is the current level's page or one of the view's before-a-model states,
-// resolves the cursor against those very rows, publishes the marked text to the
-// viewport, re-applies the level's stored scroll and re-follows the cursor. The
-// follow corrects the offset only when the selected row is outside the band, so
-// a level the user left scrolled stays where it was (D-06).
+// recapPublish is the recap body's single write path. Which of its two paths a
+// level takes is recapFramed's answer and nothing else's: a page is built,
+// placed and composed, and a level still riding the shared viewport builds the
+// body's rows and publishes those.
+func (m *model) recapPublish() {
+	if m.recapFramed() {
+		m.recapPublishFrame()
+		return
+	}
+	m.recapPublishLegacy()
+}
+
+// recapPublishLegacy publishes a level's rows through the shared viewport: the
+// body, the cursor resolved against those very rows, the level's stored scroll,
+// and the follow. The follow corrects the offset only when the selected row is
+// outside the band, so a level the user left scrolled stays where it was
+// (D-06).
 //
 // The body and not the level's rows: the cursor is resolved against exactly the
 // lines the viewport received, which is what keeps a selection from pointing at
-// a row that is not on screen.
-func (m *model) recapPublish() {
+// a row that is not on screen. It is the shipping path, kept for the phase,
+// plan and build levels until tasks 2 and 3 move them onto the page mechanism
+// and delete it — this viewport included.
+func (m *model) recapPublishLegacy() {
 	rows := m.recapBody()
 	m.recap.selectedID = m.recapResolved(rows)
 	lines := m.recapLines(rows, m.recap.selectedID)
@@ -655,6 +865,169 @@ func (m *model) recapPublish() {
 	m.recap.vp.SetYOffset(m.recapStored())
 	m.recapFollowCursor(rows, lines)
 	m.recapStore()
+}
+
+// recapPublishFrame publishes a page: the page is built once, the focus and the
+// selection are resolved against it, the page is placed, every drawn block is
+// restored to the place it was left at, the focused block's follow lands its
+// selected row in view, the frame is composed with the cursor's marker, and
+// every block's place is written back.
+//
+// The blocks are the scroll unit, so the place a block returns to is the
+// block's own: a refresh or a resize re-places the page and hands each block the
+// offset and the pan it had, which is what keeps the reader's eye where it was
+// (D-06). The store is written last, from the very viewports the composer read,
+// so the model's blocks and the store cannot disagree about where a block is.
+func (m *model) recapPublishFrame() {
+	page := m.recapPage()
+	m.recap.focus = recapResolvedFocus(page.blocks, m.recap.focus)
+	m.recap.selectedID = m.recapResolved(recapBlockRows(page.blocks, m.recap.focus))
+	m.recap.placement = recapPlacePage(page, m.recapPaneWidth(), m.recapBodyRows(), m.profile, m.recap.focus)
+	places := m.recap.cursors[m.recapSlot()].places
+	for i := range m.recap.placement.blocks {
+		block := &m.recap.placement.blocks[i]
+		place := places[block.spec.id]
+		block.vp.SetYOffset(place.offset)
+		block.vp.SetXOffset(place.pan)
+	}
+	m.recapFollowFocused()
+	m.recap.frame = recapCompose(m.recap.placement, m.profile, m.recapMarkFor())
+	m.recapStore()
+}
+
+// recapFramed reports whether the current body is drawn through the frame path:
+// true at the root, and true at every pre-page state however it was reached — a
+// level that has no model to show is drawn as a page whose head is its whole
+// body (rule 11), because the state is the view's and not the level's, and the
+// state arm has to land once for all four levels. Every other level rides the
+// legacy viewport until tasks 2 and 3 migrate it.
+func (m *model) recapFramed() bool {
+	return m.recap.level == recapLevelRoot || m.recapPrePage()
+}
+
+// recapPrePage reports whether the body is one of the view's before-a-model
+// states: no parse has landed, or the parse found no GSD project.
+func (m *model) recapPrePage() bool {
+	return !m.recap.valid || !m.recap.model.Project.HasPlanning
+}
+
+// recapFocusedBlock is the drawn block the keyboard is in, or false while no
+// block is drawn: the legacy levels, and a pre-page state. The block is read
+// from the standing placement — the thing the frame was drawn from — and its
+// viewport is a pointer, so the caller mutates the block on screen.
+func (m *model) recapFocusedBlock() (recapPlacedBlock, bool) {
+	for i := range m.recap.placement.blocks {
+		if m.recap.placement.blocks[i].spec.id == m.recap.focus {
+			return m.recap.placement.blocks[i], true
+		}
+	}
+	return recapPlacedBlock{}, false
+}
+
+// recapFocusedVP is the focused block's viewport, or nil when the page drew no
+// block for the keyboard to be in — the legacy levels and a pre-page state,
+// where every key that would act on the focused block is inert.
+func (m *model) recapFocusedVP() *viewport.Model {
+	if block, ok := m.recapFocusedBlock(); ok {
+		return block.vp
+	}
+	return nil
+}
+
+// recapFollowFocused scrolls the focused block so the selected row is inside its
+// window. Every row was wrapped to the block's interior before the box drew it
+// and the block's viewport has soft wrap off, so a row's top and bottom are two
+// lookups in the block's own line table (recapPlacedBlock.starts): there is no
+// cell measurement in the follow at all, and no way for the table and the
+// component to disagree by a line.
+//
+// It moves the offset only when the row is outside the window, so a block the
+// reader scrolled stays where it was through every publish that does not move
+// the cursor. A row taller than the window aligns its tail — the selection ends
+// where the row does — which is also what makes the offset advance within one
+// row on a very long line.
+func (m *model) recapFollowFocused() {
+	block, ok := m.recapFocusedBlock()
+	if !ok || m.recap.selectedID == "" {
+		return
+	}
+	index := recapRowIndex(block.spec.rows, m.recap.selectedID)
+	height := block.vp.Height()
+	if index < 0 || index+1 >= len(block.starts) || height <= 0 {
+		return
+	}
+	top, bottom := block.starts[index], block.starts[index+1]-1
+	offset := block.vp.YOffset()
+	switch {
+	case top < offset:
+		offset = top
+	case bottom >= offset+height:
+		offset = bottom - height + 1
+	}
+	block.vp.SetYOffset(offset)
+}
+
+// recapMarkFor is the composed line the cursor's marker belongs to: the focused
+// block's id and the line index inside that block's content where the selected
+// row starts. The zero value — a block id no block carries — is a page with no
+// marked line, which is what no focused row and a pre-page state both produce.
+//
+// A row outside its block's window is marked nowhere: recapBlockLines applies
+// the marker only to a line the block actually draws, because a marker for a row
+// the reader cannot see would be a signal about nothing.
+func (m *model) recapMarkFor() recapMarkedLine {
+	block, ok := m.recapFocusedBlock()
+	if !ok || m.recap.selectedID == "" {
+		return recapMarkedLine{}
+	}
+	if index := recapRowIndex(block.spec.rows, m.recap.selectedID); index >= 0 && index < len(block.starts) {
+		return recapMarkedLine{block: block.spec.id, line: block.starts[index]}
+	}
+	return recapMarkedLine{}
+}
+
+// recapRepaint re-composes the standing placement into the frame without
+// placing anything again. It follows every viewport mutation — a pan, a jump, a
+// movement key the cursor could not consume — because the frame is a cache of
+// what the blocks hold: the viewports are the truth, and the composed lines are
+// read back out of them.
+func (m *model) recapRepaint() {
+	if !m.recapFramed() {
+		return
+	}
+	m.recap.frame = recapCompose(m.recap.placement, m.profile, m.recapMarkFor())
+}
+
+// recapFocus moves the keyboard to the next block of the page's reading order,
+// or to the previous one, wrapping at either end: Tab walks the blocks and the
+// cycle has no first or last, so a reader who overshoots the block they wanted
+// presses the key once more rather than finding the walk stopped.
+//
+// The block being entered restores the cursor it was left with, and the block
+// being left keeps the place its viewport holds — the publish re-places the page
+// and hands every block its own offset back, which is what makes a walk through
+// the page as lossless as a walk through the levels (D-06). A page that draws
+// no block has no order to walk and no place to store, so the key is inert there
+// (rule 11).
+func (m *model) recapFocus(delta int) {
+	order := m.recap.placement.order
+	if delta == 0 || len(order) == 0 {
+		return
+	}
+	at := 0
+	for i, id := range order {
+		if id == m.recap.focus {
+			at = i
+			break
+		}
+	}
+	next := order[((at+delta)%len(order)+len(order))%len(order)]
+	if next == m.recap.focus {
+		return
+	}
+	m.recap.focus = next
+	m.recap.selectedID = m.recap.cursors[m.recapSlot()].places[next].cursor
+	m.recapPublish()
 }
 
 // recapLines renders the rows with the cursor's marker applied. The marker is
@@ -771,54 +1144,112 @@ func recapRowIndex(rows []recapRow, id string) int {
 // footer).
 func (m *model) recapBodyRows() int { return max(1, m.paneBodyRows()-1) }
 
-// recapBody is the recap's body, whole: the two states the view has before a
-// model lands, and otherwise the current level's page — with the refused
-// configuration's statement above whichever of them it is. The band is never
-// blank — a view with nothing to say says which state it is in.
+// recapBody is the legacy path's body: the current level's rows with the refused
+// configuration's statement above them. It is reached only at the levels that
+// still ride the shared viewport — the root and every pre-page state take the
+// page path — so the statement can never double with the page path's own copy
+// of it.
 //
-// The statement is prepended rather than substituted, and it rides above every
-// state `!valid` included: a configuration the loader refused is a fact about
+// A state the reader can be in before any model lands — a failed registration,
+// a parse still running, a directory that is not a GSD project — is the view's
+// state and not a level's, so it is answered here exactly as recapPage answers
+// it (rule 11): the body of a level that rides the shared viewport is the same
+// page the framed levels draw. Without that arm the legacy levels would render
+// a report out of a model that never landed, which is the one thing the state
+// page exists to prevent.
+//
+// The statement is prepended rather than substituted, and it rides above the rows
+// rather than replacing them: a configuration the loader refused is a fact about
 // the project, not about the page the reader happens to be on, and it disables
 // the feature rather than the dashboard — blanking a working report would trade
 // one silence for another. The reader whose file was refused before any model
 // landed is exactly the reader who needs the sentence, which is why it cannot
 // live in a branch that only decorates a loaded report (A-05-18, T-05-43).
 func (m *model) recapBody() []recapRow {
-	rows := m.recapStateRows()
+	var rows []recapRow
+	if m.recapPrePage() {
+		rows = m.recapPrePageRows()
+	} else {
+		rows = m.recapRows()
+	}
 	if m.measured.configErr != nil {
-		statement := recapTextRows(render.Style(recapConfigError, render.SGRDim, m.profile.Enabled))
-		rows = append(statement, rows...)
+		rows = append(m.recapStatementRows(), rows...)
 	}
 	return rows
 }
 
-// recapStateRows is the recap's body before any project-wide statement: the two
-// states the view has before a model lands, and otherwise the current level's
-// page. It is split out of recapBody so the statement above it is composed in
-// one place for every state rather than once per branch.
-func (m *model) recapStateRows() []recapRow {
+// recapStatementRows is the refused-configuration statement as rows: one fixed
+// literal in the dim register, never the loader's own message (T-05-43). It is
+// composed in one place because the page path and the legacy path both carry it.
+func (m *model) recapStatementRows() []recapRow {
+	return recapTextRows(render.Style(recapConfigError, render.SGRDim, m.profile.Enabled))
+}
+
+// recapPrePageRows is one of the view's before-a-model states as rows: the load
+// failure, the loading label, or the outside-a-project frame, each in the
+// styling it already carries. The states belong to the view and not to a level,
+// which is why the page builder reaches them before any level arm: the state
+// page at the phase level is the same page as the state page at the root.
+func (m *model) recapPrePageRows() []recapRow {
 	switch {
 	case !m.recap.valid && m.recap.failed:
 		return recapTextRows(render.Style(recapLoadError, render.SGRDim, m.profile.Enabled))
 	case !m.recap.valid:
 		return recapTextRows(render.Style(loadingLabel, render.SGRBoldYellow, m.profile.Enabled))
-	case !m.recap.model.Project.HasPlanning:
-		// Outside a GSD project the recap says so deliberately rather than
-		// rendering a zero-phase report that would read as a broken project
-		// (D-07, RECAP-05).
-		return recapTextRows(m.recapEmptyState()...)
 	}
-	return m.recapRows()
+	// Outside a GSD project the recap says so deliberately rather than rendering
+	// a zero-phase report that would read as a broken project (D-07, RECAP-05).
+	return recapTextRows(m.recapEmptyState()...)
 }
 
-// recapRows is the current level's own page. A level whose subject has left the
-// model — a refresh can remove a phase — falls back to the root, so the body
-// and the breadcrumb never name two different pages.
+// recapPage is the current level's page, whole: a pre-page state's head, or the
+// current level's own page, with the refused-configuration statement riding
+// above either as a head row. The statement rides above state and level pages
+// alike — a refused configuration is a fact about the project, not about the
+// page the reader is on — and its wrapped lines come out of the band before any
+// block is placed (rule 1).
+//
+// A level page always carries at least one block, so rule 9's focus order and
+// rule 1's allocation are untouched by the state arm: a state page has nothing
+// to focus and nothing to allocate.
+func (m *model) recapPage() recapPage {
+	page := recapPage{}
+	if m.recapPrePage() {
+		page.head = m.recapPrePageRows()
+	} else {
+		page = m.recapLevelPage()
+	}
+	if m.measured.configErr != nil {
+		page.head = append(m.recapStatementRows(), page.head...)
+	}
+	return page
+}
+
+// recapRows is the current level's rows, flat: the level pages' blocks
+// concatenated in stack order. It is what the levels that still ride the shared
+// viewport draw — the phase, plan and build pages until tasks 2 and 3 move them
+// onto the block path — and it is deliberately the flattening of the very pages
+// those tasks will place, so the level switch has one owner and the two paths
+// cannot name two different pages.
 func (m *model) recapRows() []recapRow {
+	blocks := m.recapLevelPage().blocks
+	rows := make([]recapRow, 0, len(blocks)*4)
+	for i := range blocks {
+		rows = append(rows, blocks[i].rows...)
+	}
+	return rows
+}
+
+// recapLevelPage is the current level's page, without the state arm and without
+// the refused-configuration statement — those belong to recapPage, which wraps
+// this. A level whose subject has left the model — a refresh can remove a phase
+// — falls back to the root, so the body and the breadcrumb never name two
+// different pages.
+func (m *model) recapLevelPage() recapPage {
 	switch m.recap.level {
 	case recapLevelPhase:
 		if i := m.recapPhaseIndex(); i >= 0 {
-			return m.recapPhaseBody(m.recap.model, &m.recap.model.Phases[i], m.recap.collapsed)
+			return m.recapFlatPage(m.recapPhaseBody(m.recap.model, &m.recap.model.Phases[i], m.recap.collapsed))
 		}
 	case recapLevelPlan:
 		// The phase is resolved once and the plan lookup is justified by that
@@ -838,7 +1269,7 @@ func (m *model) recapRows() []recapRow {
 		// (T-05-51).
 		if pi := m.recapPhaseIndex(); pi >= 0 {
 			if i := m.recapPlanIndex(); i >= 0 {
-				return m.recapPlanBody(m.recap.model.Phases[pi].Plans[i])
+				return m.recapFlatPage(m.recapPlanBody(m.recap.model.Phases[pi].Plans[i]))
 			}
 		}
 	case recapLevelBuild:
@@ -846,9 +1277,25 @@ func (m *model) recapRows() []recapRow {
 		// discarded, so there is no refresh that can take this page's subject
 		// away while the reader is on it. The page's own empty state covers the
 		// case where none was ever held.
-		return m.buildPageRows()
+		return m.recapFlatPage(m.buildPageRows())
 	}
-	return m.recapRootRows()
+	return m.recapRootPage()
+}
+
+// recapFlatPage is a level that has not migrated to its designed page yet: its
+// whole body as one untitled block, spanning the band. The page is real — it is
+// what recapRows flattens — but nothing draws it as a block yet: the legacy
+// levels keep drawing through the shared viewport until tasks 2 and 3 place
+// their own blocks. The id is stable so a block place stored under it survives
+// the migration.
+func (m *model) recapFlatPage(rows []recapRow) recapPage {
+	return recapPage{blocks: []recapBlockSpec{{
+		id:      recapFlatBlock,
+		rows:    rows,
+		weight:  1,
+		stack:   0,
+		primary: true,
+	}}}
 }
 
 // recapPhaseIndex is the index of the phase page's subject in the model's own
@@ -1024,130 +1471,195 @@ func (m *model) recapPhaseRow(ph *gsd.Phase, countColumn int) string {
 	return render.RecapPhaseLine(m.recap.model, ph, countColumn, m.profile)
 }
 
-// recapRootRows is the root level: D-10's sectioned report, assembled from the
-// mirror's exported vocabulary — the same heading constants, the same glyphs,
-// the same measured count column and the same body lines the headless mirror
-// writes. Nothing here derives a fact: every glyph, every count and every
-// clause arrives on the parsed model (D-12). The one line the mirror does not
-// carry is the Position section's progress line, and it too is read from the
-// model — from Totals, never from STATE.md's declared counters (D-09).
+// recapRootPage is the root level: D-10's sectioned report as the design's four
+// blocks (rule 7) — KPI and Phases in the first column, Position and Warming in
+// the second, and stacked KPI, Position, Phases, Warming below the fold
+// threshold, the shipped single-column order. The specs are in stack order,
+// which is what gives the stacked layout that order and the wide one its
+// columns; the weights are the design's own, 2:3 in either column.
 //
-// The phase rows are the level's selectable rows, and each carries the phase's
-// own ID as its identity.
-//
-// Above the shared threshold the sections are laid out in two columns
-// (recapRootFold): the KPI block and Phases in the first, Position and Attention
-// in the second. Below it they stack in the shipped single-column order —
-// Measured, Position, Phases, Attention — which is the narrower pane's report and
-// the shape every tier under 60 cells is frozen at.
-func (m *model) recapRootRows() []recapRow {
-	measured, position, phases, attention := m.recapRootSections()
-	if geo, ok := m.recapColumnGeometry(); ok {
-		left, right := recapRootFold(measured, position, phases, attention)
-		return joinColumns(left, right, geo)
-	}
-
-	rows := make([]recapRow, 0, len(measured)+len(position)+len(phases)+len(attention)+4)
-	rows = append(rows, measured...)
-	rows = append(rows, recapTextRows("")...)
-	rows = append(rows, position...)
-	rows = append(rows, recapTextRows("")...)
-	rows = append(rows, phases...)
-	rows = append(rows, recapTextRows("")...)
-	rows = append(rows, attention...)
-	rows = append(rows, recapTextRows("")...)
-	return rows
+// Nothing here derives a fact: every glyph, every count and every clause arrives
+// on the parsed model (D-12), and every body is built by the shared builders the
+// mirror reads, so the two surfaces cannot drift apart. The sections' headings
+// are no longer rows — each is its block's title now, drawn in the top rule.
+func (m *model) recapRootPage() recapPage {
+	mdl := m.recap.model
+	return recapPage{blocks: []recapBlockSpec{
+		{
+			id:     recapBlockKPI,
+			title:  recapMeasuredHeading,
+			rows:   m.recapKPIRows(),
+			weight: 2,
+			column: 0,
+			stack:  0,
+		},
+		{
+			id:     recapBlockPosition,
+			title:  render.RecapHeadingPosition,
+			rows:   m.recapPositionRows(mdl),
+			weight: 2,
+			column: 1,
+			stack:  1,
+		},
+		{
+			id:      recapBlockPhases,
+			title:   render.RecapHeadingPhases,
+			rows:    m.recapPhasesRows(mdl),
+			weight:  3,
+			column:  0,
+			stack:   2,
+			primary: true,
+		},
+		{
+			id:     recapBlockWarming,
+			title:  render.RecapHeadingWarming,
+			rows:   m.recapWarmingRows(mdl),
+			weight: 3,
+			column: 1,
+			stack:  3,
+		},
+	}}
 }
 
-// recapRootSections is the root's four sections, each as its own row list: the
-// Measured block, Position, Phases and Attention. It is split out of
-// recapRootRows so the sections have one owner — the stacked report reads them
-// in its order and the fold distributes exactly these lists across the two
-// columns — and so a gate can read a section back without re-deriving it from a
-// frame (foldRightColumn).
-func (m *model) recapRootSections() (measured, position, phases, attention []recapRow) {
-	mdl := m.recap.model
+// recapPhasesRows is the Phases block's body: one row per phase, the mirror's
+// own row over the model the recap actually rendered, each carrying the phase's
+// ID as its identity. The phase pointer is an element of that model's inventory,
+// so the current-phase glyph resolves by pointer identity against the model's own
+// derived field — the renderer asks the model, it never re-runs the derivation
+// (D-12). The section's heading is the block's title, not a row.
+func (m *model) recapPhasesRows(mdl gsd.Model) []recapRow {
 	countColumn := render.RecapCountColumn(mdl)
-
-	// Measured leads: it is the report's KPI surface, and the reader meets the
-	// counted figures before the planning state they qualify against (G-05-1,
-	// the UAT's supersede of the reserved after-Attention slot).
-	measured = m.recapMeasuredPosition()
-
-	position = recapTextRows(m.recapSectionHeader(render.RecapHeadingPosition))
-	position = append(position, recapTextRows(render.RecapPositionLines(mdl)...)...)
-	position = append(position, recapTextRows(m.recapProgressLine(mdl))...)
-
-	phases = recapTextRows(m.recapSectionHeader(render.RecapHeadingPhases))
+	rows := make([]recapRow, 0, len(mdl.Phases))
 	for i := range mdl.Phases {
-		phases = append(phases, recapRow{
+		rows = append(rows, recapRow{
 			kind: recapRowPhase,
 			id:   mdl.Phases[i].ID,
 			text: m.recapPhaseRow(&mdl.Phases[i], countColumn),
 		})
 	}
-
-	attention = recapTextRows(m.recapSectionHeader(render.RecapHeadingAttention))
-	attention = append(attention, recapTextRows(m.recapAttentionBody(mdl)...)...)
-	return measured, position, phases, attention
+	return rows
 }
 
-// recapRootFold distributes the root's four sections across the two columns: the
-// KPI block and the Phases section take the first column, Position and Attention
-// the second (G-05-1's "the KPIs in the first column, Position on the second row
-// of the other", read as Position opening the second column).
+// recapWarmingRows is the Warming block's body: the mirror's own lines, each
+// entry marked with the bullet and consecutive entries separated by exactly one
+// blank line (rule 2). It is the mirror's function and not a second spelling of
+// it, which is what makes the block and the `efx-next text` mirror one body on
+// two surfaces (D-10).
+func (m *model) recapWarmingRows(mdl gsd.Model) []recapRow {
+	return recapTextRows(m.recapWarmingBody(mdl)...)
+}
+
+// recapPositionRows is the Position block's body (rule 10): the mirror's own
+// three lines followed by the TUI's progress line, presented in the figure form.
+// Every row is built by splitting the line the mirror publishes — never by
+// re-joining the model's fields — so the text is the mirror's and stripping the
+// SGR returns `render.RecapPositionLines` followed by the progress line, byte for
+// byte (the equality the Position block's test asserts).
 //
-// Measured stays with Phases rather than following Position because the two are
-// the project's own state — the counted figures and the planning progress they
-// qualify — while the second column carries the reading of that state: where the
-// project is and what wants attention. Each section is separated from the next by
-// one blank row and each column ends with one, so the fold's last line is blank
-// wherever the taller column ends and the block never abuts a heading.
-func recapRootFold(measured, position, phases, attention []recapRow) (left, right []recapRow) {
-	left = make([]recapRow, 0, len(measured)+len(phases)+2)
-	left = append(left, measured...)
-	left = append(left, recapTextRows("")...)
-	left = append(left, phases...)
-	left = append(left, recapTextRows("")...)
-
-	right = make([]recapRow, 0, len(position)+len(attention)+2)
-	right = append(right, position...)
-	right = append(right, recapTextRows("")...)
-	right = append(right, attention...)
-	right = append(right, recapTextRows("")...)
-	return left, right
+// The split is the one thing this presentation adds: a row's label tokens
+// (`Phase`, `status:`, `stopped at:`, `coverage`, `phases`, `plans`) render in
+// the dim register and the values they introduce take the colour map's tone for
+// their reading, so a figure a reader scans for is a figure and not a sentence.
+func (m *model) recapPositionRows(mdl gsd.Model) []recapRow {
+	return recapTextRows(
+		m.recapPositionRow(mdl),
+		m.recapStatusRow(mdl),
+		m.recapCoverageRow(mdl),
+		m.recapProgressRow(mdl),
+	)
 }
 
-// recapColumnGeometry is the root's two-column layout, or false when the pane is
-// too narrow to fold. The rail is the block primitive's own prefix at this
-// profile, so a boxed row's continuations re-open with exactly the cells the
-// cursor's marker replaces (recapMarkerText).
-func (m *model) recapColumnGeometry() (columnGeometry, bool) {
-	left, right, ok := columnWidths(m.recapPaneWidth(), columnGap)
-	if !ok {
-		return columnGeometry{}, false
+// recapPositionRow is the Position block's phase row: `Phase` dim and the phase
+// it names in the in-progress register — or the whole line in one tone for the
+// two shapes that carry no label, the empty inventory (dim) and the complete one
+// (green, the complete register a pair with nothing outstanding reads in).
+func (m *model) recapPositionRow(mdl gsd.Model) string {
+	line := render.RecapPositionLine(mdl)
+	if mdl.Project.Current == nil {
+		tone := toneOK
+		if len(mdl.Phases) == 0 {
+			tone = toneDim
+		}
+		return render.RecapIndent + render.Style(line, tone, m.profile.Enabled)
 	}
-	return columnGeometry{
-		left:  left,
-		right: right,
-		gap:   columnGap,
-		rail:  render.BoxRailPrefix(m.profile),
-	}, true
+	return render.RecapIndent +
+		render.Style("Phase", toneDim, m.profile.Enabled) + " " +
+		render.Style(strings.TrimPrefix(line, "Phase "), toneWarn, m.profile.Enabled)
 }
 
-// recapPaneWidth is the width the recap's body composes at, with the frame's
-// width as the fallback for a model whose viewport has not been sized yet (the
-// size the model's first View sees). The body and the pane are the same width —
-// the recap's viewport carries no frame and no gutter — so one helper answers
-// for both the fold's threshold and the card's width, and the two cannot measure
-// against different panes.
-func (m *model) recapPaneWidth() int {
-	width := recapBodyWidth(m.recap.vp)
-	if width <= 0 {
-		width = m.width
+// recapStatusRow is the Position block's status row: STATE.md's own status in
+// the register its reading earns, and the derived stopped-at clause — its label
+// dim, the complete phase it names green — appended only when a complete phase
+// exists, exactly where RecapStatusLine appends it.
+func (m *model) recapStatusRow(mdl gsd.Model) string {
+	value, clause, hasClause := strings.Cut(render.RecapStatusLine(mdl), " · stopped at:")
+	row := render.RecapIndent +
+		render.Style("status:", toneDim, m.profile.Enabled) +
+		render.Style(strings.TrimPrefix(value, "status:"), m.recapStatusTone(mdl), m.profile.Enabled)
+	if !hasClause {
+		return row
 	}
-	return width
+	return row +
+		render.Style(" · stopped at:", toneDim, m.profile.Enabled) +
+		render.Style(" Phase", toneDim, m.profile.Enabled) +
+		render.Style(strings.TrimPrefix(clause, " Phase"), toneOK, m.profile.Enabled)
 }
+
+// recapStatusTone is the register the status value reads in: the absent status
+// renders its `unknown` spelling dim — it is the absence of the claim, not a
+// claim — and every present one reads as in progress, green only once no phase
+// is current any more.
+func (m *model) recapStatusTone(mdl gsd.Model) string {
+	if mdl.State.Status == "" {
+		return toneDim
+	}
+	if mdl.Project.Current == nil {
+		return toneOK
+	}
+	return toneWarn
+}
+
+// recapCoverageRow is the Position block's coverage row: the mirror's own line,
+// its label dim and its figure in the one coverage register — 100% green, below
+// it amber — read through the selector the phase page's Coverage card reads too,
+// so one reading cannot be spelled in two tones on two surfaces.
+func (m *model) recapCoverageRow(mdl gsd.Model) string {
+	line := render.RecapCoverageLine(mdl)
+	return render.RecapIndent +
+		render.Style("coverage", toneDim, m.profile.Enabled) + " " +
+		render.Style(strings.TrimPrefix(line, "coverage "), recapCoverageTone(mdl.Totals.Coverage), m.profile.Enabled)
+}
+
+// recapProgressRow is the Position block's derived progress row: the phase and
+// plan counts, read from Totals, each figure in the complete register its own
+// pair earns and each followed by D-09's inline annotation when the model reports
+// a divergence about it. It is the mirror's progress line in the figure form —
+// the same bytes, one token at a time — so stripping the SGR returns the line the
+// block has always carried.
+//
+// STATE.md's own counters are deliberately not an input — the whole point of the
+// row is that a derived figure and a declared one can disagree (D-09), and the
+// derived one is the number the screen shows. The annotations are appended from
+// the model's divergence list, so there is no tolerance test here and a project
+// whose sources agree renders the bare pairs.
+func (m *model) recapProgressRow(mdl gsd.Model) string {
+	on := m.profile.Enabled
+	return render.RecapIndent +
+		render.Style("phases", toneDim, on) + " " +
+		render.Style(fmt.Sprintf("%d/%d", mdl.Totals.CompletePhases, mdl.Totals.Phases),
+			recapCompleteTone(mdl.Totals.CompletePhases, mdl.Totals.Phases), on) +
+		m.recapFigureAnnotations(mdl.Divergences, "phases") +
+		render.Style(" · plans", toneDim, on) + " " +
+		render.Style(fmt.Sprintf("%d/%d", mdl.Totals.Summaries, mdl.Totals.Plans),
+			recapCompleteTone(mdl.Totals.Summaries, mdl.Totals.Plans), on) +
+		m.recapFigureAnnotations(mdl.Divergences, "plans")
+}
+
+// recapPaneWidth is the width the recap's page composes at: the pane's own. The
+// body and the pane are the same width — the recap's body carries no frame and
+// no gutter — so one helper answers for the page's wrap, the columns' fold and
+// every block's width, and none of them can measure against a different pane.
+func (m *model) recapPaneWidth() int { return max(0, m.width) }
 
 // recapPhaseBody is the phase level: the phase's own row — the mirror's, so the
 // page opens on the same line the root showed, followed by its own inline dim
@@ -1481,23 +1993,6 @@ func recapEntries(indent, label string, entries []string) []string {
 	return lines
 }
 
-// recapProgressLine is the Position section's derived progress: the phase and
-// plan counts, read from Totals, each figure followed by D-09's inline
-// annotation when the model reports a divergence about it. STATE.md's own
-// counters are deliberately not an input — the whole point of the line is that
-// a derived figure and a declared one can disagree (D-09), and the derived one
-// is the number the screen shows.
-//
-// The annotation's visibility is structural: it is attached only when the
-// model's divergence list actually holds an entry for the figure's subject, so
-// there is no tolerance test anywhere in this view and a project whose sources
-// agree renders the bare pairs.
-func (m *model) recapProgressLine(mdl gsd.Model) string {
-	return fmt.Sprintf("%sphases %d/%d%s · plans %d/%d%s", render.RecapIndent,
-		mdl.Totals.CompletePhases, mdl.Totals.Phases, m.recapFigureAnnotations(mdl.Divergences, "phases"),
-		mdl.Totals.Summaries, mdl.Totals.Plans, m.recapFigureAnnotations(mdl.Divergences, "plans"))
-}
-
 // recapAnnotations is a divergence list as the inline dim run a row carries:
 // every entry the model published about the row's figure, in the model's own
 // order — the fixed counts-then-completion order phaseDivergences writes. An
@@ -1554,19 +2049,15 @@ func recapDivergenceSource(source string) string {
 	return filepath.Base(source)
 }
 
-// recapAttentionBody is the Attention section's body: one bullet per blocker in
-// model order, the three roll-ups in their fixed order, and the parse-problems
-// line — the same body, over the same model fields, that the headless mirror
-// writes. TestRecapKPIRules asserts the two spellings agree line for line, so
-// the surfaces cannot drift apart (D-10).
-func (m *model) recapAttentionBody(mdl gsd.Model) []string {
-	lines := make([]string, 0, len(mdl.State.Blockers)+3)
-	for _, blocker := range mdl.State.Blockers {
-		lines = append(lines, render.RecapIndent+"- blocker: "+blocker)
-	}
-	lines = append(lines, recapAttentionLine(mdl.Totals.Flags)...)
-	lines = append(lines, render.RecapIndent+"- parse problems: "+recapProblemsLine(mdl))
-	return lines
+// recapWarmingBody is the Warming block's body: the mirror's own function, so
+// the block and the `efx-next text` mirror carry one body — every blocker in
+// model order, the three KPI-03 roll-ups in their fixed order and the
+// parse-problems statement, each entry marked with the bullet and separated from
+// the next by exactly one blank line (rule 2). It delegates rather than
+// re-spelling, which is what keeps the two surfaces from drifting apart (D-10);
+// the one-grammar leg of TestRecapKPIRules asserts the delegation itself.
+func (m *model) recapWarmingBody(mdl gsd.Model) []string {
+	return render.RecapWarmingLines(mdl)
 }
 
 // recapAttentionLine is the three KPI-03 roll-ups in their fixed order —
@@ -1584,18 +2075,6 @@ func recapAttentionLine(flags gsd.Flags) []string {
 	}
 }
 
-// recapProblemsLine is the Attention section's parse-problems statement: the
-// count with the severity ladder's detail, and `none` at zero rather than
-// nothing at all — the clause's presence is a guarantee, and an absent line
-// would be indistinguishable from a computation that never ran (D-11).
-func recapProblemsLine(mdl gsd.Model) string {
-	if len(mdl.Problems) == 0 {
-		return "none"
-	}
-	return fmt.Sprintf("%d (%d high, %d medium, %d low)",
-		mdl.Totals.Problems, mdl.Totals.ProblemsHigh, mdl.Totals.ProblemsMedium, mdl.Totals.ProblemsLow)
-}
-
 // recapCoverageLine is the coverage line the phase level reads: the derived
 // percentage leading, the exact fraction behind it in parentheses, so a reader
 // scanning the left edge meets the figure first (D-11). Both numbers arrive on
@@ -1609,11 +2088,13 @@ func recapCoverageLine(c gsd.Coverage) string {
 	return fmt.Sprintf("coverage %d%% (%d/%d plans)", c.Percent, c.Summaries, c.Plans)
 }
 
-// The Measured section's copy. The heading is a constant of this package rather
-// than of internal/render for D-13's reason: the headless mirror carries no
-// measured value, and a mirrored heading would advertise a section the mirror
-// never renders.
-const recapMeasuredHeading = "Measured"
+// The KPI block's title. It is a constant of this package rather than of
+// internal/render for D-13's reason: the headless mirror carries no measured
+// value, and a mirrored heading would advertise a section the mirror never
+// renders. The word is the design's rename of the Measured section — these are
+// the report's key figures, named as such — and it no longer heads a line of
+// rows: it is the block's title, drawn in its top rule.
+const recapMeasuredHeading = "KPI"
 
 // measuredMarker is D-17's provenance mark, and it is a word rather than a
 // colour or a glyph for the three constraints the mark has to survive. A
@@ -1680,19 +2161,21 @@ const (
 // the mark.
 const measuredStaleAfter = 5 * time.Minute
 
-// recapMeasuredPosition is the report's KPI block: the heading, then one
-// bordered card per measured figure. It leads the root (G-05-1) rather than
-// closing it — the UAT's supersede of D-13's reserved after-Attention slot and
-// of the section shape its neighbours have.
+// recapKPIRows is the report's KPI block: the measured figures in their fixed
+// order, each group's figure line followed by the qualifications beneath it, and
+// consecutive groups separated by one blank row. It leads the root (G-05-1)
+// rather than closing it — the UAT's supersede of D-13's reserved
+// after-Attention slot — and it is the design's replacement for the per-figure
+// bordered cards: inside a titled block one border is the rule, so the figures
+// are plain rows now and the block's own border frames them.
 //
-// The heading is derived text and renders whether or not anything has been
-// measured (A-05-11): the block is a fixed part of the report's shape, and a
-// section that appeared and vanished as measurements landed and expired would
-// make the frame's layout depend on timing. Its figures do not follow it there.
-// Each card is appended only when its value has actually been measured — no
-// placeholder, no zero — because a zero standing where a measurement should be
-// reads as a measurement, and that is T-04-22's intent kept rather than
-// deleted.
+// The title renders whether or not anything has been measured (A-05-11): the
+// block is a fixed part of the report's shape, and a section that appeared and
+// vanished as measurements landed and expired would make the frame's layout
+// depend on timing. Its figures do not follow it there. Each group is appended
+// only when its value has actually been measured — no placeholder, no zero —
+// because a zero standing where a measurement should be reads as a measurement,
+// and that is T-04-22's intent kept rather than deleted.
 //
 // The order inside the block is fixed and asserted (A-05-10): the code figure
 // first, the git state after it, then the configured commands in the order the
@@ -1703,77 +2186,62 @@ const measuredStaleAfter = 5 * time.Minute
 //
 // It is a method because the block is built from values the model holds, never
 // from anything the view could derive: presenters derive nothing (Phase 3 D-01,
-// Phase 4 D-12). The rows it reads are strings composed on the update
-// goroutine, so nothing here formats a number or reads a clock; the only thing
-// this method adds is geometry — the card's border and its wrap at the width
-// the body actually has.
-func (m *model) recapMeasuredPosition() []recapRow {
-	rows := recapTextRows(m.recapSectionHeader(recapMeasuredHeading))
+// Phase 4 D-12). The rows it reads are strings composed on the update goroutine,
+// so nothing here formats a number or reads a clock; the only thing this method
+// adds is the grouping — one blank row between groups — and every value, the
+// provenance mark and the staleness rendering arrive byte-identical.
+func (m *model) recapKPIRows() []recapRow {
+	groups := make([][]recapRow, 0, 4)
 	for _, stored := range [...]string{m.measured.locRow, m.measured.gitRow} {
-		figureRows, _ := m.measuredFigureRows(stored)
-		rows = append(rows, figureRows...)
+		groups = append(groups, m.measuredFigureRows(stored))
 	}
 	for _, kind := range [...]measuredRunKind{runBuild, runTest} {
 		runRows, ok := m.measuredRunLine(kind)
 		if !ok {
 			continue
 		}
-		rows = append(rows, runRows...)
+		groups = append(groups, runRows)
+	}
+	rows := make([]recapRow, 0, len(groups)*3)
+	for _, group := range groups {
+		if len(group) == 0 {
+			continue
+		}
+		if len(rows) > 0 {
+			rows = append(rows, recapTextRows("")...)
+		}
+		rows = append(rows, group...)
 	}
 	return rows
 }
 
-// measuredFigureRows renders one stored measured row into the block. A stored
-// row carrying a line break is a measured figure: its first line is the figure
-// — isolated and emphasised, the card's own answer — and the lines beneath it
-// are its qualifications, from the provenance mark to the age. A stored row
-// with no break is the figure-less statement a failure arm composes: there is
-// no figure to isolate and nothing to qualify, so it renders as the plain
-// indented row it is, with no card, no mark and no age.
+// measuredFigureRows renders one stored measured row into the KPI block's rows.
+// A stored row carrying a line break is a measured figure: its first line is the
+// figure — isolated and emphasised, the block's own answer — and the lines
+// beneath it are its qualifications, from the provenance mark to the age. A
+// stored row with no break is the figure-less statement a failure arm composes:
+// there is no figure to isolate and nothing to qualify, so it renders as the
+// plain indented row it is, with no mark and no age.
 //
 // The split is read off the stored string itself rather than from a flag beside
 // it, because the two shapes are exactly "the whole section's answer for this
 // figure" and "the statement that there is none"; the composition sites in
 // measuredLocRow and measuredGitRow are the one place either is written.
 //
-// The index it returns is the figure's own first row, which is the row a
-// selectable card's identity belongs on: the cursor's marker replaces the
-// leading cells of the row it lands on, so the identity has to sit on the line
-// the figure is read on rather than on the rule above it. Whether a rule is
-// there at all is the primitive's own answer (render.BoxDrawn), read at the same
-// width the card was drawn at, so nothing here counts lines to find the content.
-func (m *model) measuredFigureRows(stored string) ([]recapRow, int) {
+// The figure's own first row is the row a selectable group's identity belongs
+// on: the cursor's marker replaces the leading cells of the row it lands on, so
+// the identity has to sit on the line the figure is read on. It is therefore
+// always the group's first row, which is what the caller marks.
+func (m *model) measuredFigureRows(stored string) []recapRow {
 	if stored == "" {
-		return nil, 0
+		return nil
 	}
 	content := strings.Split(stored, "\n")
 	if len(content) == 1 {
-		return recapTextRows(stored), 0
+		return recapTextRows(stored)
 	}
 	content[0] = render.Style(content[0], render.SGRBoldYellow, m.profile.Enabled)
-	width := m.recapCardWidth()
-	at := 0
-	if render.BoxDrawn(width) {
-		at = 1
-	}
-	return recapTextRows(render.Box(content, width, m.profile)...), at
-}
-
-// recapCardWidth is the width a figure's card is drawn at: the column the card
-// lands in. Below the shared threshold that column is the whole body
-// (recapPaneWidth), so a card line and the pane's soft wrap cannot disagree by a
-// cell; above it the card is the first column's width, because the card is a row
-// of that column and a card drawn at the pane's width would be pushed through
-// the join's wrap.
-//
-// It is one function because the card's drawing and the question of whether the
-// card drew a border at all (measuredFigureRows) must be asked at one width, and
-// because the join's left column must measure what the card spent.
-func (m *model) recapCardWidth() int {
-	if geo, ok := m.recapColumnGeometry(); ok {
-		return geo.left
-	}
-	return m.recapPaneWidth()
+	return recapTextRows(content...)
 }
 
 // measuredRunLine is one command's rows in the section, or false when the
@@ -1781,13 +2249,13 @@ func (m *model) recapCardWidth() int {
 // same reason: a command that has never been run has no count, and a zero
 // standing where a count should be would read as a clean run.
 //
-// The rows are the card's own lines, drawn by the block's one composer
+// The rows are the block's own lines, drawn by the block's one composer
 // (measuredFigureRows) rather than by a second one of its own, so a run's figure
-// is emphasised, bordered and wrapped exactly as the code and git figures are.
-// The identity sits on the card's figure line — the row the composer reports as
-// the figure's own — because that is the line the cursor's marker replaces and
-// the line Enter opens the page from: a reader's selection is the figure, and
-// the qualifications beneath it are read, not stepped onto.
+// is emphasised and qualified exactly as the code and git figures are.
+// The identity sits on the group's figure line — its first row — because that is
+// the line the cursor's marker replaces and the line Enter opens the page from:
+// a reader's selection is the figure, and the qualifications beneath it are
+// read, not stepped onto.
 //
 // The identity is set exactly when a page stands behind it, which is the one
 // thing that makes it reachable: the cursor path is built from rows that carry
@@ -1800,13 +2268,13 @@ func (m *model) measuredRunLine(kind measuredRunKind) ([]recapRow, bool) {
 	if text == "" {
 		return nil, false
 	}
-	rows, at := m.measuredFigureRows(text)
+	rows := m.measuredFigureRows(text)
 	if !m.measuredRun(kind).held {
 		return rows, true
 	}
-	rows[at].kind = recapRowBuild
-	rows[at].run = kind
-	rows[at].id = kind.label()
+	rows[0].kind = recapRowBuild
+	rows[0].run = kind
+	rows[0].id = kind.label()
 	return rows, true
 }
 

@@ -60,14 +60,19 @@ type KeyMap struct {
 	// nothing is never advertised.
 	Build key.Binding
 	Test  key.Binding
-	// Switch is D-05's view cycle: `tab` moves between the log and the recap.
-	// The binding is declared once and both views route it identically; each
-	// view's ladder names the view the key goes *to*, so the two ladders carry
-	// different help text over the same key (see hintLadder).
+	// Switch is D-05's `tab`, and its meaning is the drawing view's: in the log
+	// it cycles to the recap, and while the recap is drawn it walks the block
+	// focus cycle — one key, one binding, and updateKey's Switch branch routes
+	// it. The help text carried here is the log's (`tab recap`); the recap's own
+	// wording is focusHint's, chosen at the render site.
 	Switch key.Binding
-	Help   key.Binding
-	Esc    key.Binding
-	Quit   key.Binding
+	// FocusPrev is the focus cycle's other direction: `shift+tab` walks the
+	// recap's blocks backwards. It is declared once for every view and routed by
+	// the recap alone, the way every other binding the log does not reach is.
+	FocusPrev key.Binding
+	Help      key.Binding
+	Esc       key.Binding
+	Quit      key.Binding
 	// Interrupt is split out of Quit so `ctrl+c` can quit from every mode
 	// while `q` stays mode-scoped (`q` closes the help overlay).
 	Interrupt key.Binding
@@ -100,13 +105,14 @@ func defaultKeyMap() KeyMap {
 		// here with the rest of the reserved keys but belongs to no overlay
 		// group: the `?` overlay documents the log's tables, and the prompt
 		// table is the mode's own contract.
-		Enter:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "run")),
-		Copy:    key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
-		Refresh: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
-		Switch:  key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "recap")),
-		Help:    key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
-		Esc:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),
-		Quit:    key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),
+		Enter:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "run")),
+		Copy:      key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
+		Refresh:   key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
+		Switch:    key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "recap")),
+		FocusPrev: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "prev block")),
+		Help:      key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
+		Esc:       key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),
+		Quit:      key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),
 
 		Interrupt: key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
 	}
@@ -168,19 +174,20 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 	return k.fullHelp(viewLog)
 }
 
-// switchHint returns the Switch binding worded for the view that is rendering
-// it: D-08's `tab recap` in the log, `tab log` in the recap. There is still one
-// binding — D-05's one key cycling both ways — and only the help text differs,
-// chosen here because the ladder and the overlay are what render it.
-func (k KeyMap) switchHint(to string) key.Binding {
+// focusHint returns the Switch binding worded for the recap, where Tab walks the
+// block focus cycle instead of leaving the view: the binding is one, its meaning
+// is the drawing view's, and the help text differs with it. The way out of the
+// recap is Esc's — `back` — so the ladder's tail is where the leaving key is
+// named, and it is never the Switch.
+func (k KeyMap) focusHint() key.Binding {
 	hint := k.Switch
-	hint.SetHelp("tab", to)
+	hint.SetHelp("tab", "next block")
 	return hint
 }
 
 // enterHint returns Enter worded for the recap (D-01's descent). There is one
 // Enter binding — the log's runs the search prompt — and only the help text
-// differs, chosen here for the same reason switchHint chooses the switch's: the
+// differs, chosen here for the same reason focusHint chooses the switch's: the
 // overlay is what renders it, so the wording is picked at the render site.
 func (k KeyMap) enterHint() key.Binding {
 	hint := k.Enter
@@ -201,14 +208,17 @@ func (k KeyMap) escHint() key.Binding {
 // fullHelp returns the `?` overlay's groups for one view. The log's groups are
 // the UI-SPEC's seven in their declared order — Move / Page / Pan / Search /
 // View / Copy / Quit — with the view switch in the View group; the recap
-// documents its own keys only, because the log's search, copy and pan bindings
-// mean nothing in a view with no filter, no commit selection and no horizontal
-// pan (D-04).
+// documents its own keys only, because the log's search and copy bindings mean
+// nothing in a view with no filter and no commit selection. The recap's pan
+// group is no longer excluded: h/l and 0 act on the focused block now, so they
+// mean something here (D-04's no-pan rule is superseded by the block model).
 func (k KeyMap) fullHelp(view viewKind) [][]key.Binding {
 	if view == viewRecap {
 		groups := [][]key.Binding{
 			{k.Up, k.Down},
 			{k.PageDown, k.PageUp, k.HalfDown, k.HalfUp},
+			{k.Top, k.Bottom},
+			{k.Left, k.Right, k.Zero},
 			{k.enterHint(), k.escHint()},
 		}
 		// The run group exists exactly when the project's configuration
@@ -217,7 +227,7 @@ func (k KeyMap) fullHelp(view viewKind) [][]key.Binding {
 		if run := k.runBindings(); len(run) > 0 {
 			groups = append(groups, run)
 		}
-		return append(groups, []key.Binding{k.switchHint("log")}, []key.Binding{k.Help, k.Quit, k.Interrupt})
+		return append(groups, []key.Binding{k.focusHint(), k.FocusPrev}, []key.Binding{k.Help, k.Quit, k.Interrupt})
 	}
 	return [][]key.Binding{
 		{k.Up, k.Down},
@@ -235,15 +245,16 @@ func (k KeyMap) fullHelp(view viewKind) [][]key.Binding {
 // new widest rung: the switch drops before every other group, and every rung
 // the UI-SPEC pinned — and every width it was pinned at — is untouched. `?
 // help`, never dropped, keeps naming the switch through the overlay at every
-// width. The recap's own ladder carries the return switch and the keys the
-// recap actually honours. `? help` is the last binding of every entry of both
-// ladders, so the tail the width ladder keeps is the one that names its own
+// width. The recap's own ladder carries the focus cycle, the way out and the
+// keys the recap actually honours: Tab no longer leaves the view, so Esc is the
+// leaving key its tail names. `? help` is the last binding of every entry of
+// both ladders, so the tail the width ladder keeps is the one that names its own
 // view's way out.
 func (k KeyMap) hintLadder(view viewKind) [][]key.Binding {
 	if view == viewRecap {
 		ladder := [][]key.Binding{
-			{k.Down, k.switchHint("log"), k.Help},
-			{k.switchHint("log"), k.Help},
+			{k.Down, k.focusHint(), k.escHint(), k.Help},
+			{k.focusHint(), k.escHint(), k.Help},
 			{k.Help},
 		}
 		if run := k.runBindings(); len(run) > 0 {
@@ -254,8 +265,8 @@ func (k KeyMap) hintLadder(view viewKind) [][]key.Binding {
 			// stays the lone `? help` that names the way out; the overlay the
 			// ladder points at carries them at every width.
 			wide := append([]key.Binding{k.Down}, run...)
-			ladder[0] = append(wide, k.switchHint("log"), k.Help)
-			ladder[1] = append(append([]key.Binding{}, run...), k.switchHint("log"), k.Help)
+			ladder[0] = append(wide, k.focusHint(), k.escHint(), k.Help)
+			ladder[1] = append(append([]key.Binding{}, run...), k.focusHint(), k.escHint(), k.Help)
 		}
 		return ladder
 	}

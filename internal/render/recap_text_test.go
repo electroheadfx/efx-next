@@ -51,11 +51,11 @@ func renderRecap(t *testing.T, m gsd.Model, p Profile) string {
 // included.
 //
 // Two lines are 04-03's additions — the coverage line in the Position section
-// and the blocked-UAT line in the Attention section — inserted among the lines
-// the mockup already had. The whole-output expectation below has to name them
-// to keep comparing, which is why theirs is the one assertion in this file that
-// changed while every other line here kept its bytes:
-// TestRecapTextGrowsByInsertionOnly holds that property mechanically.
+// and the blocked-UAT line in the Warming section — inserted among the lines
+// the mockup already had. The restyle moved the section's spelling once more
+// (the heading, the • marker, the one-blank-line spacing), so this expectation
+// carries both movements; TestRecapTextGrowsByInsertionOnly holds the
+// insertion property mechanically.
 func TestRecapTextSectionsAndOrder(t *testing.T) {
 	got := renderRecap(t, mockupModel(), Profile{Enabled: false})
 
@@ -74,11 +74,14 @@ func TestRecapTextSectionsAndOrder(t *testing.T) {
 		"  ○ 04 Recap Dashboard        0 plans",
 		"  ○ 05 Measured KPIs          0 plans",
 		"",
-		"Attention",
-		"  - blocker: Phase 5 command config location",
-		"  - verification: 0 gaps, 0 human checkpoints",
-		"  - blocked UAT: 0",
-		"  - parse problems: none",
+		"Warming",
+		"  • blocker: Phase 5 command config location",
+		"",
+		"  • verification: 0 gaps, 0 human checkpoints",
+		"",
+		"  • blocked UAT: 0",
+		"",
+		"  • parse problems: none",
 		"",
 	}, "\n")
 	if got != want {
@@ -88,13 +91,17 @@ func TestRecapTextSectionsAndOrder(t *testing.T) {
 
 // TestRecapTextGrowsByInsertionOnly is T-04-13's mechanical assertion — the one
 // a whole-output expectation cannot make on its own, because admitting the new
-// lines forces it to be rewritten. The report rendered today must be the
-// spelling this package emitted before 04-03 with exactly two lines inserted:
-// removing those two from the rendered text must restore the frozen sequence
-// byte for byte, in order.
+// lines forces it to be rewritten. The report rendered today must be this
+// package's spelling with exactly two lines inserted: removing those two must
+// restore the frozen sequence byte for byte, in order.
+//
+// The restyle moved the section's own bytes (the heading's word, the • marker
+// and the one-blank-line spacing), so the frozen sequence below is the spelling
+// as the restyle left it, with 04-03's two additions taken back out. What the
+// test asserts is unchanged: the additions are insertions, never rewrites.
 func TestRecapTextGrowsByInsertionOnly(t *testing.T) {
-	// The pre-04-03 mockup report, line for line: the frozen shape every
-	// pre-existing assertion in this file was written against.
+	// The restyled mockup report without 04-03's two lines, line for line: the
+	// shape every pre-existing assertion in this file is written against.
 	frozen := strings.Join([]string{
 		"efx-next · milestone v2.0.5",
 		"",
@@ -109,24 +116,29 @@ func TestRecapTextGrowsByInsertionOnly(t *testing.T) {
 		"  ○ 04 Recap Dashboard        0 plans",
 		"  ○ 05 Measured KPIs          0 plans",
 		"",
-		"Attention",
-		"  - blocker: Phase 5 command config location",
-		"  - verification: 0 gaps, 0 human checkpoints",
-		"  - parse problems: none",
+		"Warming",
+		"  • blocker: Phase 5 command config location",
+		"",
+		"  • verification: 0 gaps, 0 human checkpoints",
+		"",
+		"  • parse problems: none",
 		"",
 	}, "\n")
 
+	// The two lines 04-03 inserted, each with the exact bytes its removal takes
+	// with it: the blocked-UAT entry is an entry of the restyled body, so it
+	// carries the one blank line that now separates it from the entry behind it.
 	added := []string{
-		"  coverage 100% (11/11 plans)",
-		"  - blocked UAT: 0",
+		"  coverage 100% (11/11 plans)\n",
+		"  • blocked UAT: 0\n\n",
 	}
 	after := renderRecap(t, mockupModel(), Profile{Enabled: false})
 	kept := after
 	for _, line := range added {
-		if n := strings.Count(after, line+"\n"); n != 1 {
-			t.Errorf("the added line %q appears %d times, want exactly once", line, n)
+		if n := strings.Count(after, line); n != 1 {
+			t.Errorf("the added line %q appears %d times, want exactly once", strings.TrimSuffix(line, "\n"), n)
 		}
-		kept = strings.Replace(kept, line+"\n", "", 1)
+		kept = strings.Replace(kept, line, "", 1)
 	}
 	if kept != frozen {
 		t.Errorf("the report is not the frozen spelling with two lines inserted:\n--- without the additions ---\n%s--- frozen ---\n%s", kept, frozen)
@@ -227,20 +239,22 @@ func TestRecapTextBlockedUATLine(t *testing.T) {
 		m.RecomputeTotals()
 
 		got := renderRecap(t, m, Profile{Enabled: false})
-		want := "  - verification: 0 gaps, 0 human checkpoints\n" +
-			"  - blocked UAT: 2\n" +
-			"  - parse problems: none\n"
+		want := "  • verification: 0 gaps, 0 human checkpoints\n" +
+			"\n" +
+			"  • blocked UAT: 2\n" +
+			"\n" +
+			"  • parse problems: none\n"
 		if !strings.Contains(got, want) {
-			t.Errorf("the Attention body does not read:\n%s--- in ---\n%s", want, got)
+			t.Errorf("the Warming body does not read:\n%s--- in ---\n%s", want, got)
 		}
 	})
 
 	t.Run("a zero figure prints and the problems line keeps its none", func(t *testing.T) {
 		got := renderRecap(t, mockupModel(), Profile{Enabled: false})
-		if want := "  - blocked UAT: 0\n"; !strings.Contains(got, want) {
+		if want := "  • blocked UAT: 0\n"; !strings.Contains(got, want) {
 			t.Errorf("the zero figure is omitted, want %q:\n%s", want, got)
 		}
-		if !strings.Contains(got, "  - parse problems: none\n") {
+		if !strings.Contains(got, "  • parse problems: none\n") {
 			t.Errorf("the zero-problem statement is missing:\n%s", got)
 		}
 	})
@@ -387,8 +401,8 @@ func TestRecapTextPositionCases(t *testing.T) {
 		if !strings.Contains(got, "\nPhases\n\n") {
 			t.Errorf("the empty Phases section is not heading-only:\n%s", got)
 		}
-		// The Attention section is present and complete whatever the inventory.
-		for _, want := range []string{"\nAttention\n", "- verification: 0 gaps, 0 human checkpoints", "- parse problems: none"} {
+		// The Warming section is present and complete whatever the inventory.
+		for _, want := range []string{"\nWarming\n", "• verification: 0 gaps, 0 human checkpoints", "• parse problems: none"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("the empty report lacks %q:\n%s", want, got)
 			}
@@ -431,10 +445,14 @@ func mockupModelWithStatus(status string) gsd.Model {
 	return m
 }
 
-// TestRecapTextAttentionLines is the Attention body: one line per blocker in
-// model order, the two flag counters in the mockup's wording, and the problem
-// line in both its forms — including the severity breakdown read off Totals.
-func TestRecapTextAttentionLines(t *testing.T) {
+// TestRecapTextWarmingLines is the Warming body: one • entry per blocker in
+// model order, then the two flag roll-ups and the problem line, each pair of
+// consecutive entries separated by exactly one blank line and the body ending
+// with no trailing blank. The populated case asserts the whole body — heading
+// included — as one contiguous string, so both halves of the design's spacing
+// rule (the separator present between entries, absent after the last) are
+// pinned at once; the problem line's severity breakdown is read off Totals.
+func TestRecapTextWarmingLines(t *testing.T) {
 	t.Run("populated", func(t *testing.T) {
 		m := mockupModel()
 		m.State.Blockers = []string{"first blocker", "second blocker"}
@@ -445,16 +463,25 @@ func TestRecapTextAttentionLines(t *testing.T) {
 		m.RecomputeTotals()
 
 		got := renderRecap(t, m, Profile{Enabled: false})
-		for _, want := range []string{
-			"  - blocker: first blocker\n  - blocker: second blocker\n",
-			"  - verification: 2 gaps, 3 human checkpoints\n",
-			"  - parse problems: 3 (1 high, 0 medium, 2 low)\n",
-		} {
-			if !strings.Contains(got, want) {
-				t.Errorf("the Attention body lacks %q:\n%s", want, got)
-			}
+		want := "Warming\n" +
+			"  • blocker: first blocker\n" +
+			"\n" +
+			"  • blocker: second blocker\n" +
+			"\n" +
+			"  • verification: 2 gaps, 3 human checkpoints\n" +
+			"\n" +
+			"  • blocked UAT: 0\n" +
+			"\n" +
+			"  • parse problems: 3 (1 high, 0 medium, 2 low)\n"
+		if !strings.Contains(got, want) {
+			t.Errorf("the Warming body does not read:\n%s--- in ---\n%s", want, got)
 		}
-		if strings.Contains(got, "- parse problems: none") {
+		// The body is the report's last section, so the absence of a trailing
+		// blank is read off the whole output's tail.
+		if strings.HasSuffix(got, "\n\n") {
+			t.Errorf("the body ends with a trailing blank line:\n%q", got)
+		}
+		if strings.Contains(got, "• parse problems: none") {
 			t.Errorf("problems are present but the line reads none:\n%s", got)
 		}
 	})
@@ -464,10 +491,10 @@ func TestRecapTextAttentionLines(t *testing.T) {
 		m.State.Blockers = nil
 
 		got := renderRecap(t, m, Profile{Enabled: false})
-		if strings.Contains(got, "- blocker:") {
-			t.Errorf("a blocker line appears with no blockers:\n%s", got)
+		if strings.Contains(got, "• blocker:") {
+			t.Errorf("a blocker entry appears with no blockers:\n%s", got)
 		}
-		if !strings.Contains(got, "  - parse problems: none\n") {
+		if !strings.Contains(got, "  • parse problems: none\n") {
 			t.Errorf("the clean line does not read none:\n%s", got)
 		}
 	})

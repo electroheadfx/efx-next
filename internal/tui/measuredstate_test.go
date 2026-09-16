@@ -11,7 +11,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/lmarques/efx-next/internal/git"
 	"github.com/lmarques/efx-next/internal/log"
@@ -100,27 +99,20 @@ func withMeasuredLoc(m *model) *model {
 // as its one plain line, which is the shape the absences below are asserted on.
 //
 // The rows are matched by substring rather than by prefix because the two forms
-// of a figure's row start differently — the measured form's card opens with the
-// block's border, the failure-only form opens with the row's own indent — and
-// both are the same figure's row.
+// of a figure's row start differently — the measured form's figure opens the
+// KPI block's own group, the failure-only form opens with the row's own indent
+// — and both are the same figure's rows.
+//
+// The rows come off the KPI block — the pages' Measured section, the very rows
+// the placement wraps and the composer draws — so a row written on the model and
+// never reaching the report is still exactly the state this helper catches. They
+// are read from the block and not from recapBody's flattened body, because the
+// body stacks the four root blocks with no separator between them and a
+// figure-less statement would extend into the Position block's rows. A figure's
+// rows are its figure line followed by the clause lines beneath it, which is the
+// expansion measuredCardContent performs.
 func measuredRowMatching(m *model, want string) (string, bool) {
-	// The rows the card is read out of: the frame's own, or — when the root folds
-	// its sections into two columns at the shared threshold — their left column
-	// alone. A card is drawn inside a column, and a joined row carries the
-	// neighbouring section's words beside it; reading the whole row would put
-	// them between the card's own lines.
-	rows := m.recapBody()
-	if geo, ok := m.recapColumnGeometry(); ok {
-		cut := make([]recapRow, 0, len(rows))
-		for _, row := range rows {
-			plain := stripSGR(row.text)
-			if ansi.StringWidth(plain) > geo.left {
-				plain = ansi.Cut(plain, 0, geo.left)
-			}
-			cut = append(cut, recapRow{kind: row.kind, id: row.id, text: strings.TrimRight(plain, " ")})
-		}
-		rows = cut
-	}
+	rows := m.recapKPIRows()
 	for i, row := range rows {
 		if strings.Contains(row.text, want) {
 			return strings.Join(measuredCardContent(rows, i), "\n"), true

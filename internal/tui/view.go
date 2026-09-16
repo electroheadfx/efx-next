@@ -175,12 +175,43 @@ func (m *model) body() []string {
 		return strings.Split(m.helpVp.View(), "\n")
 	}
 	if m.view == viewRecap {
-		// The recap's own viewport, never the log's: one owner per viewport
-		// (Pitfall 8). Its lines are wrapped rather than cut — soft wrap is on
-		// for the viewport's whole life (D-04).
-		return strings.Split(m.recap.vp.View(), "\n")
+		return m.recapBodyLines()
 	}
 	return strings.Split(m.vp.View(), "\n")
+}
+
+// recapBodyLines is the recap's body band: the composed frame for every level
+// drawn as a page — the root, and every pre-page state at any level — and the
+// legacy viewport's lines for the levels that have not migrated yet.
+//
+// The frame is a cache: recapPublish composes it once per event, exactly the
+// pane's width and exactly the band's height, and this function returns it as
+// it stands. Nothing is composed while a frame is being drawn, which is what
+// keeps View() a slice and the idle cost at zero (T-260916bej-03).
+//
+// The legacy arm is the phase, plan and build level pages, which tasks 2 and 3
+// move onto the page mechanism: when the last of them is placed as blocks, this
+// branch and the viewport it reads are deleted together.
+func (m *model) recapBodyLines() []string {
+	if !m.recapFramed() {
+		return strings.Split(m.recap.vp.View(), "\n")
+	}
+	if len(m.recap.frame) == 0 {
+		// A pane narrower than the composition floor (or a frame not yet placed):
+		// the band is the blanks the frame would have been, so the frame around it
+		// keeps measuring exactly the pane.
+		return blankLines(m.recapBodyRows())
+	}
+	return append([]string(nil), m.recap.frame...)
+}
+
+// blankLines is n empty rows, the shape a band nothing has drawn renders as.
+func blankLines(n int) []string {
+	lines := make([]string, 0, max(0, n))
+	for i := 0; i < n; i++ {
+		lines = append(lines, "")
+	}
+	return lines
 }
 
 // footer is exactly one row, always last: the counter zone, the state zone,

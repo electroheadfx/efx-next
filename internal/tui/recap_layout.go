@@ -1,0 +1,682 @@
+package tui
+
+// This file owns the recap's block page: the page and block specs a level hands
+// to the layout, the vertical allocation over the band, the per-block viewports
+// and the composer that draws the frame. It sits beside recap.go because what it
+// composes is the level's own rows (recapRow): a block's rows are the level's
+// rows re-grouped, never a second derivation of them.
+//
+// Three properties are contract rather than decoration, and every one of them is
+// asserted:
+//
+//   - the frame measures exactly the pane. Every drawn line is exactly the
+//     page's width in cells and the composed frame is exactly the band's height
+//     in lines, at every tier — the 80-cell pane, the 45-cell one, the
+//     10-row one — so the frame arithmetic around the body keeps holding
+//     whatever the terminal is.
+//   - the block is the scroll unit. Each drawn block carries its own viewport,
+//     so the place a block was left at is that block's own and a refresh or a
+//     resize restores it rather than resetting the page (D-06).
+//   - the content is wrapped once. Every row is pre-wrapped to its block's
+//     interior before the border is drawn, so the box's own wrap finds nothing
+//     left to break and the row-to-line table the cursor's follow reads is
+//     exact.
+//
+// Nothing here reads a clock, formats a number or touches the model: the layer
+// receives composed rows and returns composed lines. The block page draws what
+// the model derived and derives nothing itself (D-12).
+
+import (
+	"sort"
+	"strings"
+
+	"charm.land/bubbles/v2/viewport"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/lmarques/efx-next/internal/gsd"
+	"github.com/lmarques/efx-next/internal/render"
+)
+
+// The block ids: the stable names of the blocks the pages draw. An id is what
+// keys a block's stored place and what the focus cycle walks, so it must not
+// move between publishes — the page's own layout numbers may, the names may not.
+const (
+	recapBlockKPI      = "kpi"
+	recapBlockPosition = "position"
+	recapBlockPhases   = "phases"
+	recapBlockWarming  = "warming"
+	// recapFlatBlock is the one-block page's id: a level that has not migrated
+	// to its designed page yet renders its whole body through a single untitled
+	// block, and the block still needs a name (its place is stored under it) even
+	// though nothing draws its title.
+	recapFlatBlock = "flat"
+)
+
+// The colour map's registers, spelled once. Each is one of the shipping
+// palette's own constants — the design adds no colour to the terminal, only the
+// meaning of the ones already spent — and every one of them goes through the one
+// gate (render.Style), so colour stays a pure overlay on the logical content.
+const (
+	// toneNeutral is the plain foreground: values that carry no reading.
+	toneNeutral = render.SGRWhite
+	// toneAccent is the block chrome's hue: titles and the focused frame.
+	toneAccent = render.SGRBoldMagenta
+	// toneOK is the green register: complete, zero, 100%.
+	toneOK = render.SGRBoldGreen
+	// toneWarn is the amber register: in progress, below the bound.
+	toneWarn = render.SGRBoldYellow
+	// toneBad is the red register: blocked, conflicting, non-zero errors.
+	toneBad = render.SGRBoldRed
+	// toneDim is the dim register: labels and secondary text.
+	toneDim = render.SGRDim
+)
+
+// The layout's numbers, from the design's rules 1 and 6. recapBlockMinRows is
+// the shortest a boxed block may be (a top rule, one content row, a bottom
+// rule); a band that cannot hold every block at that height degrades to
+// single-block mode rather than drawing a degenerate rectangle.
+const (
+	recapBlockMinRows = 3
+	// recapCardBandWidth is the width at which a three-card KPI band goes
+	// across: three cards of twenty cells with two-cell gaps (3*20 + 2*2).
+	// Below it the band renders one card per line.
+	recapCardBandWidth = 64
+	// recapCardGap is the cells between two cards of an across band.
+	recapCardGap = 2
+	// recapCardMinCells is the narrowest a card may be drawn at; it is what the
+	// band's threshold is derived from and is kept so the two cannot drift.
+	recapCardMinCells = 20
+)
+
+// recapCoverageTone is the one reading of a coverage figure: green at 100%,
+// amber below it — a project or phase whose plans are not all paired with
+// summaries is in progress, and a complete one is not. It is read by every
+// surface that renders a coverage figure (the Position block's coverage row and
+// the phase band's Coverage card), so one reading cannot be spelled in two
+// tones.
+func recapCoverageTone(c gsd.Coverage) string {
+	if c.Percent >= 100 {
+		return toneOK
+	}
+	return toneWarn
+}
+
+// recapCompleteTone reads a done-over-total pair the same way: green once every
+// unit is done, amber while any is outstanding. A zero-total pair reads green —
+// nothing is outstanding — which is the same answer the zero-plan coverage
+// figure gives, for the same reason.
+func recapCompleteTone(done, total int) string {
+	if done >= total {
+		return toneOK
+	}
+	return toneWarn
+}
+
+// recapBlockSpec is one block of a level's page, before placement. id is the
+// block's stable name; rows are the level's own rows in order, with the
+// section's heading left out (the title lives in the border now); weight is the
+// block's share of the band, column and stack are its places in the two
+// layouts, span is how many of a row's columns the block fills — 1 everywhere
+// but a page's lone full-width block — and primary marks the block the page
+// focuses when no stored focus stands.
+type recapBlockSpec struct {
+	id      string
+	title   string
+	rows    []recapRow
+	weight  int
+	column  int
+	stack   int
+	span    int
+	primary bool
+}
+
+// recapCardSpec is one card of a page's KPI band: its label, its figure and the
+// register the figure is drawn in. The tone is selected by the reading's own
+// selector (recapCoverageTone and its neighbours), never by the card.
+type recapCardSpec struct {
+	title  string
+	figure string
+	tone   string
+}
+
+// recapPage is a level's whole body: the head chrome above the band, the KPI
+// band, and the blocks. A page with a head and nothing else is a pre-page state
+// (rule 11) — the composer draws it without a border, a title or a viewport.
+type recapPage struct {
+	head   []recapRow
+	cards  []recapCardSpec
+	blocks []recapBlockSpec
+}
+
+// recapBlockPlace is one block's stored place at one level: the identity its
+// cursor was left on, the line offset its viewport was scrolled to, and the
+// cells it was panned by. Storing the triple per block is what makes a level
+// return to the place it was left at — focus included — rather than to a
+// recomputed default (D-06).
+type recapBlockPlace struct {
+	cursor string
+	offset int
+	pan    int
+}
+
+// recapPlacedBlock is one drawn block: its spec, the frame cell it starts at,
+// its size, its own viewport, and the line index each of its rows starts at
+// (len(rows)+1 entries, the last one the content's line count) — the table the
+// cursor's follow reads, exact because the content was wrapped here.
+type recapPlacedBlock struct {
+	spec   recapBlockSpec
+	x, y   int
+	w, h   int
+	vp     *viewport.Model
+	starts []int
+}
+
+// recapPlacement is a placed page: the composed head and card lines, the drawn
+// blocks, the page's focus order and the band's dimensions. order names every
+// block of the page — drawn or not — because single-block mode draws one block
+// while the focus cycle still walks the whole page's reading order.
+type recapPlacement struct {
+	head   []string
+	cards  []string
+	blocks []recapPlacedBlock
+	order  []string
+	focus  string
+	width  int
+	height int
+}
+
+// recapMarkedLine is the composed line the cursor's marker replaces: the block
+// it lives in and the line's index inside that block's content (not the frame),
+// so the composer can find the drawn line without re-deriving anything.
+type recapMarkedLine struct {
+	block string
+	line  int
+}
+
+// recapResolvedFocus is the block a page keeps focused: the caller's focus while
+// the page still carries it, otherwise the page's primary block, otherwise the
+// first one. Resolving against the page on every publish is what turns a focus
+// whose block left the page into a fallback rather than a focus on nothing.
+func recapResolvedFocus(specs []recapBlockSpec, focused string) string {
+	if focused != "" {
+		for _, spec := range specs {
+			if spec.id == focused {
+				return spec.id
+			}
+		}
+	}
+	for _, spec := range specs {
+		if spec.primary {
+			return spec.id
+		}
+	}
+	if len(specs) == 0 {
+		return ""
+	}
+	return specs[0].id
+}
+
+// recapBlockRows is the rows of one block of a page, or nil when the page does
+// not carry it.
+func recapBlockRows(specs []recapBlockSpec, id string) []recapRow {
+	for i := range specs {
+		if specs[i].id == id {
+			return specs[i].rows
+		}
+	}
+	return nil
+}
+
+// recapSpansFullWidth reports whether a page carries a block that fills every
+// column of its row. Such a page is drawn as one full-width column: the lone
+// spanning block is the only one the product builds, and a third layout for a
+// single case would be a branch nothing else exercises.
+func recapSpansFullWidth(specs []recapBlockSpec) bool {
+	for _, spec := range specs {
+		if spec.span > 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// recapColumns groups a page's blocks into the columns they are drawn in and
+// returns each column's cells: the columns in reading order, then their widths
+// and x offsets. Specs are in stack order, so the blocks inside a column come
+// out in that order and the focus order — columns left to right, blocks top to
+// bottom — is the flattening of the result.
+//
+// The wide layout folds at the shared two-column threshold; below it, on a page
+// whose blocks span a row, and on a page that populates a single column, the
+// page is one full-width column.
+func recapColumns(specs []recapBlockSpec, width int) (columns [][]int, widths, xs []int) {
+	all := make([]int, len(specs))
+	for i := range specs {
+		all[i] = i
+	}
+	if width < twoColumnWidth || recapSpansFullWidth(specs) {
+		return [][]int{all}, []int{width}, []int{0}
+	}
+	left, right, ok := columnWidths(width, columnGap)
+	if !ok {
+		return [][]int{all}, []int{width}, []int{0}
+	}
+	keys := make([]int, 0, 2)
+	byKey := map[int][]int{}
+	for i, spec := range specs {
+		if _, seen := byKey[spec.column]; !seen {
+			keys = append(keys, spec.column)
+		}
+		byKey[spec.column] = append(byKey[spec.column], i)
+	}
+	sort.Ints(keys)
+	columns = make([][]int, 0, len(keys))
+	for _, key := range keys {
+		columns = append(columns, byKey[key])
+	}
+	if len(columns) == 1 {
+		// A page that populates one column — the build page's single block — is
+		// that column, and the split would leave three fifths of the pane empty.
+		return columns, []int{width}, []int{0}
+	}
+	return columns, []int{left, right}, []int{0, left + ansi.StringWidth(columnGap)}
+}
+
+// recapAllocate divides a band of rows over one column's blocks by weight: every
+// block's share floored at the minimum, the last block taking what the others
+// left, and a repair pass that raises any block still under the minimum by
+// moving a row at a time off the currently largest (ties to the earliest).
+//
+// The last-taking-the-remainder rule is what makes the column spend the band
+// exactly: a weighted share rounded down leaves rows nobody owns, and the last
+// block is where they land without a second rounding pass.
+func recapAllocate(weights []int, band int) []int {
+	out := make([]int, len(weights))
+	if len(weights) == 0 {
+		return out
+	}
+	total := 0
+	for _, weight := range weights {
+		total += max(0, weight)
+	}
+	for i := range out {
+		if total <= 0 {
+			out[i] = max(recapBlockMinRows, band/len(weights))
+			continue
+		}
+		out[i] = max(recapBlockMinRows, band*max(0, weights[i])/total)
+	}
+	sum := 0
+	for i := 0; i < len(out)-1; i++ {
+		sum += out[i]
+	}
+	out[len(out)-1] = band - sum
+
+	for i := range out {
+		for out[i] < recapBlockMinRows {
+			donor := -1
+			for j := range out {
+				if out[j] <= recapBlockMinRows {
+					continue
+				}
+				if donor < 0 || out[j] > out[donor] {
+					donor = j
+				}
+			}
+			if donor < 0 {
+				break
+			}
+			out[donor]--
+			out[i]++
+		}
+	}
+	return out
+}
+
+// recapPlacePage places a page in a pane: it wraps the head at the pane's width,
+// composes the card band, divides the band left over between the blocks, and
+// builds one viewport per drawn block. It is a pure function of its arguments —
+// the page, the pane, the profile and the focus — so the same page at the same
+// size places identically however it was reached.
+//
+// The layout ladder, in order: the head and the card band are spent first; a
+// band that cannot hold every block at the minimum height degrades to
+// single-block mode, where only the focused block is drawn and it fills the
+// band; the blocks then take their column's rows by weight. Nothing is written
+// to the model: the caller publishes what this returns.
+func recapPlacePage(page recapPage, width, height int, profile render.Profile, focused string) recapPlacement {
+	if width <= 0 || height <= 0 {
+		return recapPlacement{}
+	}
+	pl := recapPlacement{width: width, height: height}
+	for _, row := range page.head {
+		for _, line := range render.WrapLine(row.text, width) {
+			pl.head = append(pl.head, columnPad(line, width))
+		}
+	}
+	if len(pl.head) > height {
+		pl.head = pl.head[:height]
+	}
+	pl.cards = recapCardLines(page.cards, width, profile)
+	if extra := len(pl.head) + len(pl.cards) - height; extra > 0 {
+		pl.cards = pl.cards[:max(0, len(pl.cards)-extra)]
+	}
+
+	band := height - len(pl.head) - len(pl.cards)
+	specs := page.blocks
+	if band < recapBlockMinRows || len(specs) == 0 {
+		return pl
+	}
+	columns, widths, xs := recapColumns(specs, width)
+	pl.order = make([]string, 0, len(specs))
+	for _, column := range columns {
+		for _, i := range column {
+			pl.order = append(pl.order, specs[i].id)
+		}
+	}
+	pl.focus = recapResolvedFocus(specs, focused)
+
+	if band < len(specs)*recapBlockMinRows {
+		// Single-block mode: the pane cannot hold every block at the minimum
+		// height, so only the focused one is drawn — at the pane's full width
+		// and the whole band, because the pane that is short of rows is not short
+		// of cells. The focus order above stays whole, so the cycle still walks
+		// the page.
+		at := 0
+		for i := range specs {
+			if specs[i].id == pl.focus {
+				at = i
+				break
+			}
+		}
+		pl.blocks = append(pl.blocks, recapPlaceBlock(specs[at], 0, 0, width, band))
+		return pl
+	}
+
+	for ci, column := range columns {
+		weights := make([]int, 0, len(column))
+		for _, i := range column {
+			weights = append(weights, specs[i].weight)
+		}
+		heights := recapAllocate(weights, band)
+		y := 0
+		for k, i := range column {
+			pl.blocks = append(pl.blocks, recapPlaceBlock(specs[i], xs[ci], y, widths[ci], heights[k]))
+			y += heights[k]
+		}
+	}
+	return pl
+}
+
+// recapPlaceBlock builds one drawn block: its rows wrapped to the interior the
+// border leaves, and its own viewport. Soft wrap is off and the horizontal step
+// is the product's pan step, so a line wider than the block pans instead of
+// re-wrapping and the offset is a plain line index — which is what lets the
+// follow read the row-to-line table with no cell measurement at all.
+//
+// A block under the minimum height renders unboxed, so its interior is the whole
+// block width and its viewport loses the title's one row rather than a border's
+// two.
+func recapPlaceBlock(spec recapBlockSpec, x, y, w, h int) recapPlacedBlock {
+	interior := max(1, w-render.BoxInset)
+	rows := max(0, h-2)
+	if h < recapBlockMinRows {
+		interior = max(1, w)
+		rows = max(0, h-1)
+	}
+	lines, starts := recapBlockContent(spec.rows, interior)
+	vp := viewport.New()
+	vp.SoftWrap = false
+	vp.SetWidth(interior)
+	vp.SetHeight(rows)
+	vp.SetHorizontalStep(panStep)
+	vp.SetContentLines(lines)
+	return recapPlacedBlock{spec: spec, x: x, y: y, w: w, h: h, vp: &vp, starts: starts}
+}
+
+// recapBlockContent wraps every row of a block to the block's interior width and
+// returns the content lines with the line index each row starts at. The table is
+// what the cursor's follow reads: with soft wrap off the viewport's offset is a
+// line index, so a row's top and bottom are two table lookups and the follow
+// never measures a cell.
+func recapBlockContent(rows []recapRow, interior int) ([]string, []int) {
+	lines := make([]string, 0, len(rows))
+	starts := make([]int, 0, len(rows)+1)
+	for _, row := range rows {
+		starts = append(starts, len(lines))
+		lines = append(lines, render.WrapLine(row.text, interior)...)
+	}
+	starts = append(starts, len(lines))
+	return lines, starts
+}
+
+// recapCardLines composes a page's KPI band: the cards across at the band's
+// threshold, one card per line below it. An empty band is nil — a page with no
+// cards spends no row on one.
+//
+// The across form draws every card as a bordered block of its own and pads the
+// shorter cards' interiors so the band is a rectangle: a card that stopped early
+// would let the rule under it sit at a different row than its neighbours'.
+func recapCardLines(cards []recapCardSpec, width int, profile render.Profile) []string {
+	if len(cards) == 0 {
+		return nil
+	}
+	if width < recapCardBandWidth || len(cards) < 2 {
+		lines := make([]string, 0, len(cards))
+		for _, card := range cards {
+			lines = append(lines, columnPad(recapCardLine(card, profile), width))
+		}
+		return lines
+	}
+	cardWidth := (width - (len(cards)-1)*recapCardGap) / len(cards)
+	if cardWidth < recapCardMinCells {
+		lines := make([]string, 0, len(cards))
+		for _, card := range cards {
+			lines = append(lines, columnPad(recapCardLine(card, profile), width))
+		}
+		return lines
+	}
+	interior := max(1, cardWidth-render.BoxInset)
+	contents := make([][]string, len(cards))
+	tallest := 0
+	for i, card := range cards {
+		contents[i] = render.WrapLine(render.Style(card.figure, card.tone, profile.Enabled), interior)
+		tallest = max(tallest, len(contents[i]))
+	}
+	drawn := make([][]string, len(cards))
+	for i, card := range cards {
+		drawn[i] = render.BoxTitled(recapFitLines(contents[i], tallest, interior), cardWidth,
+			render.BoxTitle{Text: card.title}, profile)
+	}
+	lines := make([]string, 0, tallest+2)
+	for line := 0; line < tallest+2; line++ {
+		var b strings.Builder
+		for i := range drawn {
+			if i > 0 {
+				b.WriteString(strings.Repeat(" ", recapCardGap))
+			}
+			b.WriteString(drawn[i][line])
+		}
+		lines = append(lines, columnPad(b.String(), width))
+	}
+	return lines
+}
+
+// recapCardLine is one card of the stacked band: its label in the chrome accent
+// and its figure in the register of its reading, on one line.
+func recapCardLine(card recapCardSpec, profile render.Profile) string {
+	return render.Style(card.title, toneAccent, profile.Enabled) + "  " +
+		render.Style(card.figure, card.tone, profile.Enabled)
+}
+
+// recapCompose draws a placed page as the frame's lines: the head, the card
+// band, and the block band — each column composed into its own vertical run and
+// the runs joined side by side — padded to exactly the page's height and width.
+//
+// The marker replaces the two rail cells of the line it lands on, exactly as the
+// single-viewport path's marker replaces a row's leading cells, so a selected
+// row keeps the column it had whether the block is boxed or not. A page with no
+// blocks is the state page: the head alone, top-aligned and padded.
+func recapCompose(pl recapPlacement, profile render.Profile, marked recapMarkedLine) []string {
+	if pl.width <= 0 || pl.height <= 0 {
+		return nil
+	}
+	lines := make([]string, 0, pl.height)
+	lines = append(lines, pl.head...)
+	lines = append(lines, pl.cards...)
+	if band := pl.height - len(lines); band > 0 && len(pl.blocks) > 0 {
+		lines = append(lines, recapBlockBand(pl, band, profile, marked)...)
+	}
+	blank := strings.Repeat(" ", pl.width)
+	for len(lines) < pl.height {
+		lines = append(lines, blank)
+	}
+	if len(lines) > pl.height {
+		lines = lines[:pl.height]
+	}
+	for i, line := range lines {
+		lines[i] = columnPad(line, pl.width)
+	}
+	return lines
+}
+
+// recapBlockBand draws the block band: each column of blocks composed into a run
+// of exactly band lines, the runs joined by the shared gap.
+func recapBlockBand(pl recapPlacement, band int, profile render.Profile, marked recapMarkedLine) []string {
+	columns := recapPlacedColumns(pl.blocks)
+	runs := make([][]string, len(columns))
+	for i, column := range columns {
+		runs[i] = recapColumnRun(column, band, profile, marked, pl.focus)
+	}
+	gap := strings.Repeat(" ", ansi.StringWidth(columnGap))
+	lines := make([]string, 0, band)
+	for line := 0; line < band; line++ {
+		var b strings.Builder
+		for i, run := range runs {
+			if i > 0 {
+				b.WriteString(gap)
+			}
+			b.WriteString(run[line])
+		}
+		lines = append(lines, b.String())
+	}
+	return lines
+}
+
+// recapPlacedColumns groups the drawn blocks by the x they start at: the
+// columns in reading order, each holding its blocks top to bottom. Grouping by
+// the placed cell rather than by the spec's column number is deliberate — what
+// the composer joins is what the placement drew, and the two cannot disagree
+// about which blocks share a row.
+func recapPlacedColumns(blocks []recapPlacedBlock) [][]recapPlacedBlock {
+	keys := make([]int, 0, 2)
+	byKey := map[int][]recapPlacedBlock{}
+	for _, block := range blocks {
+		if _, seen := byKey[block.x]; !seen {
+			keys = append(keys, block.x)
+		}
+		byKey[block.x] = append(byKey[block.x], block)
+	}
+	sort.Ints(keys)
+	columns := make([][]recapPlacedBlock, 0, len(keys))
+	for _, key := range keys {
+		columns = append(columns, byKey[key])
+	}
+	return columns
+}
+
+// recapColumnRun draws one column's blocks into a run of exactly band lines:
+// each block at its own offset, and the space a column's blocks do not spend
+// filled with blanks so the neighbouring column's lines keep their rows.
+func recapColumnRun(column []recapPlacedBlock, band int, profile render.Profile, marked recapMarkedLine, focus string) []string {
+	run := make([]string, 0, band)
+	for _, block := range column {
+		run = append(run, recapBlockLines(block, profile, block.spec.id == focus, marked)...)
+	}
+	for len(run) < band {
+		run = append(run, strings.Repeat(" ", column[0].w))
+	}
+	if len(run) > band {
+		run = run[:band]
+	}
+	return run
+}
+
+// recapBlockLines draws one block: the cursor marker's line when the marker
+// lives here, the wrapped content behind the rail, the title in the top rule.
+//
+// The marker is applied after the border is drawn, replacing the rail cells of
+// the line the cursor's row starts at — or nothing at all when that line is
+// outside the block's window, because a marker for a row the reader cannot see
+// would be a signal about nothing.
+func recapBlockLines(block recapPlacedBlock, profile render.Profile, focused bool, marked recapMarkedLine) []string {
+	content := recapViewportLines(block.vp)
+	if block.h < recapBlockMinRows {
+		lines := []string{recapBlockTitle(block, profile, focused)}
+		return append(lines, recapFitLines(content, max(0, block.h-1), block.w)...)
+	}
+	lines := render.BoxTitled(
+		recapFitLines(content, max(0, block.h-2), max(1, block.w-render.BoxInset)),
+		block.w, render.BoxTitle{Text: block.spec.title, Focused: focused}, profile)
+	if marked.block != block.spec.id {
+		return lines
+	}
+	if at := 1 + marked.line - block.vp.YOffset(); at >= 1 && at < len(lines)-1 {
+		lines[at] = recapReplaceRail(lines[at], profile)
+	}
+	return lines
+}
+
+// recapBlockTitle is an unboxed block's title line: the accent text, behind the
+// focus marker when the block has the keyboard, padded to the block's width so
+// the row keeps the frame's grid.
+func recapBlockTitle(block recapPlacedBlock, profile render.Profile, focused bool) string {
+	text := block.spec.title
+	if focused && text != "" {
+		text = render.BoxFocusMarker + " " + text
+	}
+	return columnPad(render.Style(text, toneAccent, profile.Enabled), block.w)
+}
+
+// recapReplaceRail swaps a drawn line's leading rail cells for the cursor's
+// marker. Both are two cells — the rail's bar and its padding, the marker and
+// its padding — so the replacement never moves the body text: a selected row
+// keeps the column it had. A line that does not open with the rail is returned
+// untouched.
+func recapReplaceRail(line string, profile render.Profile) string {
+	rail := render.BoxRailPrefix(profile)
+	if !strings.HasPrefix(line, rail) {
+		return line
+	}
+	return render.Style(gutterMarker, render.SGRBoldYellow, profile.Enabled) + " " + line[len(rail):]
+}
+
+// recapViewportLines is a viewport's visible window as lines: exactly its height
+// of lines, each padded to its width by the component. An unsized viewport
+// renders nothing, which the callers turn into blanks rather than into a short
+// frame.
+func recapViewportLines(vp *viewport.Model) []string {
+	if vp == nil {
+		return nil
+	}
+	view := vp.View()
+	if view == "" {
+		return nil
+	}
+	return strings.Split(view, "\n")
+}
+
+// recapFitLines returns exactly n lines: the lines it was given padded with
+// blanks, or clipped when there are more of them. Every line is padded to width,
+// so a caller can join lines from different blocks without measuring them.
+func recapFitLines(lines []string, n, width int) []string {
+	out := make([]string, 0, max(0, n))
+	for i := 0; i < n; i++ {
+		line := ""
+		if i < len(lines) {
+			line = lines[i]
+		}
+		out = append(out, columnPad(line, width))
+	}
+	return out
+}

@@ -117,6 +117,105 @@ func Box(content []string, width int, p Profile) []string {
 	return lines
 }
 
+// BoxFocusMarker is the focused block's monochrome signal: one printable cell
+// written before the title inside the top rule, so focus survives a terminal
+// with no colour to spend (the rule Box itself is written under). It is a
+// logical rune rather than a style, and it is replaced in exactly the two cells
+// the block's rail occupies when a selectable row inside it is selected, so
+// neither signal is ever carried by colour alone.
+const BoxFocusMarker = "◆"
+
+// BoxTitle is a block's title band: its text, and whether the block is the
+// focused one. The text is empty for a block that draws an untitled rule.
+type BoxTitle struct {
+	Text    string
+	Focused bool
+}
+
+// boxTitleMinCells is the room a top rule spends before its title: the two
+// corner cells, the one dash the title is set behind, and the two spaces that
+// delimit it. A title that does not fit inside the rule's remaining cells is
+// not drawn at all rather than cut, because a half-drawn title is a word the
+// reader has to guess at.
+const boxTitleMinCells = 5
+
+// BoxTitled draws a bordered block whose title is embedded in its top rule: the
+// rule is `┌─ <title> ───┐`, so the block spends no row of its interior on a
+// heading. It obeys every contract Box obeys — nil at a non-positive width, the
+// content's own wrapped lines when !BoxDrawn(width), and every emitted line
+// measuring exactly width cells — and it adds one of its own: the rule is drawn
+// untitled when the delimited title plus the two corners do not fit the width.
+//
+// Styling goes through the one gate, Style. The title is the chrome accent
+// (SGRBoldMagenta) whether or not the block is focused, because the title names
+// the block rather than its state; the corners and rules take the accent for
+// the focused block and the dim register for every other, which is the focus
+// ring. The rail stays BoxRailPrefix at every profile, because the cursor
+// marker's contract is written against that exact prefix — a rail painted in
+// the accent would be a rail the marker could no longer replace.
+//
+// A focused title leads with BoxFocusMarker, inside the same rule: the marker
+// is part of the title's own bytes, so stripping the SGR returns one logical
+// string per block and a monochrome pane still shows which block has the
+// keyboard.
+func BoxTitled(content []string, width int, title BoxTitle, p Profile) []string {
+	if width <= 0 {
+		return nil
+	}
+	if !BoxDrawn(width) {
+		return wrapColumns(content, width)
+	}
+
+	interior := width - BoxInset
+	rail := BoxRailPrefix(p)
+	frame := SGRDim
+	if title.Focused {
+		frame = SGRBoldMagenta
+	}
+
+	lines := make([]string, 0, len(content)+2)
+	lines = append(lines, boxTopRule(width, title, frame, p))
+	for _, c := range content {
+		for _, line := range wrapCells(c, interior) {
+			lines = append(lines, rail+padCells(line, interior)+" "+Style(BoxVertical, frame, p.Enabled))
+		}
+	}
+	lines = append(lines, Style(BoxBottomLeft, frame, p.Enabled)+
+		Style(strings.Repeat(BoxHorizontal, width-2), frame, p.Enabled)+
+		Style(BoxBottomRight, frame, p.Enabled))
+	return lines
+}
+
+// boxTopRule is the titled top rule: the left corner, one dash, the delimited
+// title, the filler dashes that spend the rest of the width, and the right
+// corner. Its width is exactly width cells by construction, and a title that
+// would leave the rule without its delimiter is not drawn.
+func boxTopRule(width int, title BoxTitle, frame string, p Profile) string {
+	text := title.Text
+	if title.Focused && text != "" {
+		text = BoxFocusMarker + " " + text
+	}
+	if text != "" && width >= ansi.StringWidth(text)+boxTitleMinCells {
+		filler := width - boxTitleMinCells - ansi.StringWidth(text)
+		return Style(BoxTopLeft+BoxHorizontal+" ", frame, p.Enabled) +
+			Style(text, SGRBoldMagenta, p.Enabled) +
+			Style(" "+strings.Repeat(BoxHorizontal, filler)+BoxTopRight, frame, p.Enabled)
+	}
+	return Style(BoxTopLeft, frame, p.Enabled) +
+		Style(strings.Repeat(BoxHorizontal, width-2), frame, p.Enabled) +
+		Style(BoxTopRight, frame, p.Enabled)
+}
+
+// wrapColumns is the primitives' shared degraded path — Box's and BoxTitled's —
+// of wrapping a content block to a width too narrow to enclose.
+func wrapColumns(content []string, width int) []string {
+	lines := make([]string, 0, len(content))
+	for _, c := range content {
+		lines = append(lines, wrapCells(c, width)...)
+	}
+	return lines
+}
+
 // padCells returns s padded on the right to exactly w cells. A line that is
 // already wider is cut rather than allowed through: the box's width guarantee
 // is the reason the pane's fit contract survives the block, so the primitive

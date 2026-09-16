@@ -1135,8 +1135,12 @@ func (m *model) syncBody() {
 	m.syncHelp()
 }
 
-// syncRecap keeps the recap's viewport in step with the frame: the active
-// view's band, and — while the recap is on screen — its content re-rendered.
+// syncRecap keeps the recap's viewports in step with the frame: the legacy
+// viewport's band, and — while the recap is on screen — the body re-placed and
+// re-published. The block viewports are not sized here: the placement builds
+// them from the pane the page is placed in, so a viewport built here would be a
+// second, disagreeing answer to a question the placement owns.
+//
 // The content is deliberately not built while the log is on screen (entering
 // the view syncs it, and every event that can move the band routes through
 // syncBody), so nothing rebuilds the report on a path no one is looking at.
@@ -1145,8 +1149,9 @@ func (m *model) syncRecap() {
 	m.recap.vp.SetHeight(m.recapBodyRows())
 	if m.view == viewRecap {
 		// The recap's body is published through its own single write path, which
-		// re-applies the level's stored cursor and scroll: a resize or a refresh
-		// re-renders the level the user walked to rather than resetting it (D-06).
+		// re-applies each block's stored cursor, scroll and pan: a resize or a
+		// refresh re-renders the level the user walked to rather than resetting
+		// it (D-06).
 		m.recapPublish()
 	}
 }
@@ -1336,11 +1341,25 @@ func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	// The view cycle sits above the per-view tables and below the mode ladder:
-	// Tab works from either view, and the prompt and the help overlay keep
-	// their keys because their branches returned above.
+	// Tab sits above the per-view tables and below the mode ladder: it works
+	// from either view, and the prompt and the help overlay keep their keys
+	// because their branches returned above. Its meaning is the drawing view's —
+	// one binding, routed here — because the two surfaces cycle different
+	// things: the log cycles views (D-05), and the recap cycles the focus over
+	// the blocks its page draws. Shift+Tab is the focus cycle's other direction
+	// and lives in the log nowhere, so it is a no-op there.
 	if keyMatches(msg, m.keys.Switch) {
+		if m.view == viewRecap {
+			m.recapFocus(1)
+			return m, nil
+		}
 		return m, m.cycleView()
+	}
+	if keyMatches(msg, m.keys.FocusPrev) {
+		if m.view == viewRecap {
+			m.recapFocus(-1)
+		}
+		return m, nil
 	}
 	// Everything else dispatches on the active view. A recap key never reaches
 	// the log's table and a log key never reaches the recap's, so neither view

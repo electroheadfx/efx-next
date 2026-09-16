@@ -1,7 +1,7 @@
 recap > efx-next
 no .planning/ found                                                             
-reads .planning/ROADMAP.md, .planning/STATE.md and the phase directories - creat
-e them with the GSD commands (/gsd-new-project, /gsd-plan-phase)                
+reads .planning/ROADMAP.md, .planning/STATE.md and the phase directories -      
+create them with the GSD commands (/gsd-new-project, /gsd-plan-phase)           
                                                                                 
                                                                                 
                                                                                 
@@ -21,4 +21,4 @@ e them with the GSD commands (/gsd-new-project, /gsd-plan-phase)
                                                                                 
                                                                                 
                                                                                 
-j/k move  tab log  ? help
+j/k move  tab next block  esc back  ? help

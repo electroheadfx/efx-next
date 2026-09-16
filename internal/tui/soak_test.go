@@ -543,10 +543,11 @@ func TestSoakLeakFree(t *testing.T) {
 	// lifetime D-14 gave the recap. The pair is the assertion, and the stressor
 	// ends outside the view: a settle taken while the recap is on screen would
 	// measure the descriptors a live plan legitimately sits on, not what the
-	// exits released.
+	// exits released. The way out is the root's Esc now — Tab walks the recap's
+	// block focus — and it is the same teardown either key used to reach.
 	for i := 0; i < soakIterations; i++ {
 		soakPress(t, m, tabMsg()) // into the recap: the entry builds the source
-		soakPress(t, m, tabMsg()) // and back out: the exit is what destroys it
+		soakPress(t, m, escMsg()) // and back out: the exit is what destroys it
 	}
 	soakSettle(t, base, "the view-switch stressor")
 
@@ -563,7 +564,7 @@ func TestSoakLeakFree(t *testing.T) {
 				i, held.held, held.err, held.res.ExitCode)
 		}
 	}
-	soakPress(t, m, tabMsg())
+	soakPress(t, m, escMsg())
 	soakSettle(t, base, "the command-run stressor")
 
 	// The end: the system still works. A stable goroutine count with a dead

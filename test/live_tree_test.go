@@ -219,7 +219,7 @@ func TestRecapCurrentRepository(t *testing.T) {
 		t.Errorf("recap at the repository root wrote to stderr: %q", stderr)
 	}
 	text := string(textOut)
-	for _, heading := range []string{"Position", "Phases", "Attention"} {
+	for _, heading := range []string{"Position", "Phases", "Warming"} {
 		if !strings.Contains(text, "\n"+heading+"\n") {
 			t.Errorf("the report lacks the %s section:\n%s", heading, text)
 		}

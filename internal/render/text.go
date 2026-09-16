@@ -27,6 +27,12 @@ const (
 	SGRBoldYellow = "\x1b[1;33m" // %d, and the TUI's accent
 	// SGRBoldRed is the UI-SPEC's error state: the watcher-death banner row.
 	SGRBoldRed = "\x1b[1;31m"
+	// SGRBoldMagenta is the block chrome's accent: the hue of a titled block's
+	// title and of the frame around the focused one, so the focus ring and the
+	// section it belongs to are the same colour on every surface. It is a member
+	// of the same exported family and goes through the same Style gate, so
+	// colour remains a pure overlay on whatever it wraps.
+	SGRBoldMagenta = "\x1b[1;35m"
 	// SGRDim is the UI-SPEC's plain dim chrome: the footer, the trailing
 	// status row and the raccord rows (SGR 2, no colour).
 	SGRDim = "\x1b[2m"

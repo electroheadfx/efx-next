@@ -411,7 +411,7 @@ func TestCLIContract(t *testing.T) {
 		if len(stderr) != 0 {
 			t.Errorf("recap text mode with no .planning/ wrote to stderr: %q", stderr)
 		}
-		for _, heading := range []string{"Position", "Phases", "Attention"} {
+		for _, heading := range []string{"Position", "Phases", "Warming"} {
 			if !strings.Contains(string(stdout), "\n"+heading+"\n") {
 				t.Errorf("the report lacks the %s section:\n%s", heading, stdout)
 			}
@@ -504,7 +504,7 @@ func TestCLIContract(t *testing.T) {
 		if !containsAnyGlyph(string(neverOut)) {
 			t.Errorf("the colour-never capture carries no phase glyph; the report says nothing without SGR:\n%s", neverOut)
 		}
-		for _, heading := range []string{"Position", "Phases", "Attention"} {
+		for _, heading := range []string{"Position", "Phases", "Warming"} {
 			if !strings.Contains(string(neverOut), "\n"+heading+"\n") {
 				t.Errorf("the colour-never capture lacks the %s section:\n%s", heading, neverOut)
 			}

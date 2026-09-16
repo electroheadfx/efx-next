@@ -220,6 +220,125 @@ func TestBox(t *testing.T) {
 	})
 }
 
+func TestBoxTitled(t *testing.T) {
+	plain := Profile{}
+	on := Profile{Enabled: true}
+
+	t.Run("every line is exactly the requested width", func(t *testing.T) {
+		content := []string{
+			"loc 12,345 code · 678 comment · 90 blank · counted · 2 minutes ago",
+			"a line with a very long unbreakable token abcdefghijklmnopqrstuvwxyz0123456789",
+			"",
+			"short",
+		}
+		for _, w := range boxWidths {
+			for _, title := range []BoxTitle{{Text: "KPI"}, {Text: "Warming", Focused: true}} {
+				lines := BoxTitled(content, w, title, plain)
+				if len(lines) == 0 {
+					t.Fatalf("BoxTitled at %d cells drew nothing", w)
+				}
+				for i, line := range lines {
+					if got := ansi.StringWidth(line); got != w {
+						t.Fatalf("BoxTitled(%d, %q) line %d measures %d cells, want %d: %q",
+							w, title.Text, i, got, w, line)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("the title rides in the top rule, delimited by one dash and one space", func(t *testing.T) {
+		lines := BoxTitled([]string{"body"}, 30, BoxTitle{Text: "KPI"}, plain)
+		if len(lines) != 3 {
+			t.Fatalf("BoxTitled drew %d lines for one content line, want 3", len(lines))
+		}
+		if want := BoxTopLeft + BoxHorizontal + " KPI " + strings.Repeat(BoxHorizontal, 22) + BoxTopRight; lines[0] != want {
+			t.Fatalf("titled top rule = %q, want %q", lines[0], want)
+		}
+		if want := BoxBottomLeft + strings.Repeat(BoxHorizontal, 28) + BoxBottomRight; lines[2] != want {
+			t.Fatalf("bottom rule = %q, want %q", lines[2], want)
+		}
+		if !strings.HasPrefix(lines[1], BoxRailPrefix(plain)) || !strings.HasSuffix(lines[1], " "+BoxVertical) {
+			t.Fatalf("interior line is not railed: %q", lines[1])
+		}
+		// The rail is the same two cells whatever the focus state: the cursor
+		// marker's contract is written against that prefix.
+		focused := BoxTitled([]string{"body"}, 30, BoxTitle{Text: "KPI", Focused: true}, plain)
+		if !strings.HasPrefix(focused[1], BoxRailPrefix(plain)) {
+			t.Fatalf("a focused block's interior line does not open with BoxRailPrefix: %q", focused[1])
+		}
+	})
+
+	t.Run("the focused title leads with the marker rune", func(t *testing.T) {
+		lines := BoxTitled([]string{"body"}, 30, BoxTitle{Text: "KPI", Focused: true}, plain)
+		if want := BoxTopLeft + BoxHorizontal + " " + BoxFocusMarker + " KPI " + strings.Repeat(BoxHorizontal, 20) + BoxTopRight; lines[0] != want {
+			t.Fatalf("focused top rule = %q, want %q", lines[0], want)
+		}
+		if !strings.Contains(lines[0], BoxFocusMarker) {
+			t.Fatalf("no marker rune in the focused rule: %q", lines[0])
+		}
+		unfocused := BoxTitled([]string{"body"}, 30, BoxTitle{Text: "KPI"}, plain)
+		if strings.Contains(unfocused[0], BoxFocusMarker) {
+			t.Fatalf("an unfocused rule carries the marker: %q", unfocused[0])
+		}
+	})
+
+	t.Run("a title that does not fit is not drawn", func(t *testing.T) {
+		lines := BoxTitled([]string{"body"}, 10, BoxTitle{Text: "Warming"}, plain)
+		if want := BoxTopLeft + strings.Repeat(BoxHorizontal, 8) + BoxTopRight; lines[0] != want {
+			t.Fatalf("an over-wide title was drawn anyway: %q, want %q", lines[0], want)
+		}
+	})
+
+	t.Run("colour is an overlay: stripping a coloured block yields the monochrome bytes", func(t *testing.T) {
+		for _, title := range []BoxTitle{{Text: "KPI"}, {Text: "KPI", Focused: true}} {
+			for _, w := range boxWidths {
+				colored := BoxTitled([]string{"body"}, w, title, on)
+				mono := BoxTitled([]string{"body"}, w, title, plain)
+				for i := range mono {
+					if got := stripSGR(colored[i]); got != mono[i] {
+						t.Fatalf("BoxTitled(%d) line %d: stripping SGR changed the logical content:\n got %q\nwant %q",
+							w, i, got, mono[i])
+					}
+				}
+				// The focus signal is a printable rune, so it survives a pane with
+				// no colour to spend.
+				if title.Focused && !strings.Contains(mono[0], BoxFocusMarker) {
+					t.Fatalf("the monochrome focused rule carries no marker: %q", mono[0])
+				}
+			}
+		}
+	})
+
+	t.Run("narrow and empty inputs degrade predictably", func(t *testing.T) {
+		if lines := BoxTitled([]string{"body"}, 0, BoxTitle{Text: "KPI"}, plain); lines != nil {
+			t.Fatalf("BoxTitled at zero width = %q, want nil", lines)
+		}
+		if lines := BoxTitled([]string{"body"}, -3, BoxTitle{Text: "KPI"}, plain); lines != nil {
+			t.Fatalf("BoxTitled at negative width = %q, want nil", lines)
+		}
+		lines := BoxTitled([]string{"alpha beta"}, boxMinWidth-1, BoxTitle{Text: "KPI"}, plain)
+		for _, line := range lines {
+			if got := ansi.StringWidth(line); got > boxMinWidth-1 {
+				t.Fatalf("degraded line measures %d cells, want at most %d: %q", got, boxMinWidth-1, line)
+			}
+			if strings.ContainsAny(line, BoxTopLeft+BoxHorizontal+BoxVertical) {
+				t.Fatalf("a width below the minimum still drew border runes: %q", line)
+			}
+		}
+	})
+
+	t.Run("colour disabled writes zero ESC bytes", func(t *testing.T) {
+		for _, w := range boxWidths {
+			lines := BoxTitled([]string{Style("loc 1,234 code", SGRBoldYellow, false), "counted · 5 minutes ago"},
+				w, BoxTitle{Text: "KPI", Focused: true}, plain)
+			if joined := strings.Join(lines, "\n"); strings.Contains(joined, "\x1b") {
+				t.Fatalf("BoxTitled(%d) with colour disabled emitted an ESC byte: %q", w, joined)
+			}
+		}
+	})
+}
+
 func TestPadCells(t *testing.T) {
 	cases := []struct {
 		name string

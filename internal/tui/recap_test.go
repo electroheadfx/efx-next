@@ -203,7 +203,7 @@ func TestViewSwitchState(t *testing.T) {
 		enterRecapView(t, m)
 
 		frame := m.render()
-		for _, want := range []string{render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingAttention} {
+		for _, want := range []string{render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingWarming} {
 			if !strings.Contains(frame, want) {
 				t.Errorf("the recap frame lacks the %q heading:\n%s", want, frame)
 			}
@@ -222,7 +222,7 @@ func TestViewSwitchState(t *testing.T) {
 			"2/2 plans",
 			"0 plans",
 			"1/2 plans",
-			"- blocker: one blocker",
+			render.RecapBullet + " blocker: one blocker",
 		} {
 			if !strings.Contains(frame, want) {
 				t.Errorf("the recap frame lacks %q:\n%s", want, frame)
@@ -248,11 +248,15 @@ func TestViewSwitchState(t *testing.T) {
 		if !strings.Contains(helpFrame, "recap > efx-next") {
 			t.Errorf("the overlay left the recap view:\n%s", helpFrame)
 		}
-		// The overlay lists the recap's own keys: the return switch is named,
-		// and the log's search grammar — which documents a key the recap does
-		// not honour — is not (D-08).
-		if !strings.Contains(helpFrame, "tab log") {
-			t.Errorf("the overlay did not render the recap's own groups:\n%s", helpFrame)
+		// The overlay lists the recap's own keys: the focus cycle and the way out
+		// are named — Tab walks the blocks now, so Esc is the recap's leaving key
+		// and the ladder's own words are the overlay's — and the log's search
+		// grammar, which documents a key the recap does not honour, is not
+		// (D-08).
+		for _, want := range []string{"tab", "next block", "esc", "back"} {
+			if !strings.Contains(helpFrame, want) {
+				t.Errorf("the overlay did not render the recap's own groups, missing %q:\n%s", want, helpFrame)
+			}
 		}
 		if strings.Contains(helpFrame, helpGrammarLine) {
 			t.Errorf("the recap's overlay carries the log's search grammar:\n%s", helpFrame)
@@ -267,14 +271,15 @@ func TestViewSwitchState(t *testing.T) {
 			t.Errorf("the recap body did not come back after the overlay:\n%s", got)
 		}
 
-		// Back to the log: the counter returns and neither the cursor nor the
-		// applied filter moved; and back again into the recap's report, not its
-		// loading line.
-		if _, cmd := m.Update(tabMsg()); cmd != nil {
+		// Back to the log: Esc is the leaving key now — Tab walks the focus cycle
+		// inside the recap — and it runs the view's own teardown, so the counter
+		// returns and neither the cursor nor the applied filter moved; and back
+		// again into the recap's report, not its loading line.
+		if _, cmd := m.Update(escMsg()); cmd != nil {
 			t.Error("returning to the log started a parse")
 		}
 		if m.view != viewLog {
-			t.Fatalf("the second Tab left the model on view %v, want the log", m.view)
+			t.Fatalf("Esc left the model on view %v, want the log", m.view)
 		}
 		if m.cursor != wantCursor || m.filterMarker != wantMarker {
 			t.Errorf("the log changed across the switch: cursor %d->%d, filter %q->%q",
@@ -285,7 +290,7 @@ func TestViewSwitchState(t *testing.T) {
 		}
 		m.Update(tabMsg())
 		if m.view != viewRecap {
-			t.Fatalf("the third Tab left the model on view %v, want the recap", m.view)
+			t.Fatalf("re-entering left the model on view %v, want the recap", m.view)
 		}
 		if got := m.render(); !strings.Contains(got, render.RecapHeadingPosition) || strings.Contains(got, loadingLabel) {
 			t.Errorf("the recap did not come back as it was:\n%s", got)
@@ -303,20 +308,21 @@ func TestViewSwitchState(t *testing.T) {
 
 		// The report does not fit an eight-row pane, so it has a scroll position
 		// of its own — the state a re-entry must find again rather than reset to
-		// the root (D-06). It is established with the press the cursor cannot
-		// consume, because at 80 cells the root's sections are two columns and
-		// its first selectable rows sit inside the band: the cursor walk alone
-		// never reaches the band's edge there, and the fall-through is the
-		// movement key's documented path past it (B-1, WINDOWS #36).
+		// the root (D-06). The band is a block's now, so the walk hands the
+		// keyboard to the block that overflows and takes the movement key's
+		// documented path past that block's cursor path (B-1, WINDOWS #36);
+		// which block it is is the layout's business, so the place is read from
+		// the block that scrolled.
 		wantRecapOffset := scrollRecapBand(t, m)
+		scrolled := m.recap.focus
 		if wantRecapOffset == 0 {
 			t.Fatal("the recap body did not scroll, so the re-entry assertion would be vacuous")
 		}
 		assertFrameFits(t, m.render(), 80, 8)
 
-		m.Update(tabMsg())
+		m.Update(escMsg())
 		if m.view != viewLog {
-			t.Fatalf("the second Tab left the model on view %v, want the log", m.view)
+			t.Fatalf("Esc left the model on view %v, want the log", m.view)
 		}
 		if m.cursor != wantCursor || m.vp.YOffset() != wantOffset || m.filterMarker != wantMarker {
 			t.Errorf("the log changed across the switch: cursor %d->%d, offset %d->%d, filter %q->%q",
@@ -325,10 +331,10 @@ func TestViewSwitchState(t *testing.T) {
 
 		m.Update(tabMsg())
 		if m.view != viewRecap {
-			t.Fatalf("the third Tab left the model on view %v, want the recap", m.view)
+			t.Fatalf("the re-entry left the model on view %v, want the recap", m.view)
 		}
-		if got := m.recap.vp.YOffset(); got != wantRecapOffset {
-			t.Errorf("the recap was reset on re-entry: offset %d, want %d", got, wantRecapOffset)
+		if got := blockOffset(m, scrolled); got != wantRecapOffset {
+			t.Errorf("the %q block was reset on re-entry: offset %d, want %d", scrolled, got, wantRecapOffset)
 		}
 	})
 }
@@ -384,7 +390,7 @@ func TestRecapEmptyState(t *testing.T) {
 				t.Errorf("the frame lacks the body fragment %q:\n%s", want, frame)
 			}
 		}
-		for _, absent := range []string{render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingAttention} {
+		for _, absent := range []string{render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingWarming} {
 			if strings.Contains(frame, absent) {
 				t.Errorf("the outside-a-project frame rendered the %q section:\n%s", absent, frame)
 			}
@@ -396,7 +402,9 @@ func TestRecapEmptyState(t *testing.T) {
 		assertRecapFits(t, m)
 
 		// Key handling is the populated view's: the overlay opens over the
-		// empty state and closes back into it, and Tab still returns to the log.
+		// empty state and closes back into it. The focus cycle is inert here — a
+		// state page draws no block, so there is nothing for Tab to move — and
+		// Esc is the way out, exactly as it is on a populated root (rule 11).
 		m.Update(keyMsg('?'))
 		if m.mode != modeHelp {
 			t.Fatalf("`?` left the model in mode %v, want help", m.mode)
@@ -409,8 +417,12 @@ func TestRecapEmptyState(t *testing.T) {
 			t.Errorf("the empty state did not come back after the overlay:\n%s", got)
 		}
 		m.Update(tabMsg())
+		if m.view != viewRecap {
+			t.Fatalf("Tab left the model on view %v, want the recap: a state page has no block to focus", m.view)
+		}
+		m.Update(escMsg())
 		if m.view != viewLog {
-			t.Fatalf("Tab left the model on view %v, want the log", m.view)
+			t.Fatalf("Esc left the model on view %v, want the log", m.view)
 		}
 	})
 
@@ -426,7 +438,7 @@ func TestRecapEmptyState(t *testing.T) {
 		enterRecapView(t, m)
 
 		frame := m.render()
-		for _, want := range []string{render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingAttention} {
+		for _, want := range []string{render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingWarming} {
 			if !strings.Contains(frame, want) {
 				t.Errorf("the zero-phase frame lacks the %q heading:\n%s", want, frame)
 			}
@@ -653,7 +665,7 @@ func TestGoldenRecapRoot(t *testing.T) {
 	for _, want := range []string{
 		render.RecapHeadingPosition,
 		render.RecapHeadingPhases,
-		render.RecapHeadingAttention,
+		render.RecapHeadingWarming,
 		"Fixture Diverging",
 		"Fixture Phase",
 		"recap > efx-next",
@@ -679,17 +691,20 @@ func TestGoldenRecapRoot(t *testing.T) {
 // through a substring).
 //
 // The 45x24 tier is the one that earns its bytes: it is the narrow pane where
-// the three figures, the provenance mark and the omissions clause have to
-// coexist, and it is where a phrase that reads well at 80 columns becomes a
-// truncated sentence. Both frames must satisfy the three-tier fit contract and
-// carry no ESC byte under the monochrome profile, which is what makes the
-// marker's legibility without colour a frozen fact rather than a claim.
+// the figures, the provenance mark and the omissions clause have to coexist, and
+// it is where a phrase that reads well at 80 columns becomes a sentence broken
+// over two lines. Both frames must satisfy the three-tier fit contract and carry
+// no ESC byte under the monochrome profile, which is what makes the marker's
+// legibility without colour a frozen fact rather than a claim.
 //
-// The 45x24 frame is the level's own top. The block leads the body now, so the
-// frame the level opens on is the frame that carries both figures at the narrow
-// tier — the reach that B-1 needed a walk to prove is what the move makes free,
-// and the walk's own proof lives in TestRecapRootReachability, shape-independent.
-// Both cases freeze what the level opens on.
+// The narrow tier's window is shorter than the block: the 22-row band gives the
+// KPI block the design's four rows, so the frame the level opens on carries the
+// code figure and the head of its clause while the git figure is one scroll away
+// inside the same block. That reach is the block grammar's own — the band that
+// runs out of room scrolls under the reader's key rather than dropping its rows
+// — and it is asserted here where it is exercised, with B-1's shape-independent
+// proof living in TestRecapRootReachability. Both cases freeze what the level
+// opens on.
 func TestGoldenRecapMeasured(t *testing.T) {
 	// The two figures are planted rather than measured for plantedGitState's
 	// reason — the fixture is a copied `.planning/` tree with no repository
@@ -704,6 +719,10 @@ func TestGoldenRecapMeasured(t *testing.T) {
 		// frame is a case this table can express without a second loop.
 		presses int
 		want    []string
+		// scrollTo is a fragment the block's own scroll has to bring into the
+		// frame when the tier's window is shorter than the block, or "" when the
+		// opening window already carries everything the case names.
+		scrollTo string
 	}{
 		{
 			name: "golden-recap-measured-80x24", w: 80, h: 24,
@@ -711,8 +730,8 @@ func TestGoldenRecapMeasured(t *testing.T) {
 				recapMeasuredHeading,
 				"loc 1,240 code · 318 comment · 96 blank",
 				"git: 3 modified · 2 untracked · 1 conflict",
-				// The mark is on the card's clause, under the figure it belongs
-				// to. The clause is wider than the card's interior at this tier,
+				// The mark is on the figure's clause, under the figure it belongs
+				// to. The clause is wider than the block's interior at this tier,
 				// so the frame carries it as the two lines the wrap made of it —
 				// the sentence itself is asserted joined, below.
 				measuredMarker + " · left out: 1 excluded,",
@@ -723,15 +742,15 @@ func TestGoldenRecapMeasured(t *testing.T) {
 			name: "golden-recap-measured-45x24", w: 45, h: 24,
 			want: []string{
 				recapMeasuredHeading,
-				// The card grammar at the narrow tier: the figure on its own line
-				// under the card's top rule, wrapped where the pane ends, and the
-				// mark on the clause line beneath it.
+				// The block grammar at the narrow tier: the figure on a line of
+				// its own, wrapped where the pane ends, and the mark on the clause
+				// line beneath it — which is as far as the block's four rows reach.
 				"loc 1,240 code · 318 comment · 96 blank",
-				"git: 3 modified · 2 untracked ·",
-				// The count and its noun survive the wrap together.
-				"1 conflict",
-				measuredMarker + " · 2 minutes ago",
+				measuredMarker + " · left out: 1 excluded,",
 			},
+			// The figure the window ends above, reached inside the block: the
+			// walk below brings it up rather than the assertion dropping it.
+			scrollTo: "git: 3 modified",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -754,37 +773,61 @@ func TestGoldenRecapMeasured(t *testing.T) {
 			if strings.ContainsRune(got, '\x1b') {
 				t.Errorf("the measured frame carries an ESC byte under the monochrome profile:\n%s", got)
 			}
-			// The body opens on the block: at the fold tiers the first body row is
-			// the joined line its left column leads, so the assertion reads the
-			// row's own head rather than the whole row — the right column's
-			// Position heading shares that row and is what a whole-row comparison
-			// would trip on.
-			if first := stripSGR(rowTexts(m.recapBody())[0]); !strings.HasPrefix(first, recapMeasuredHeading) {
-				t.Errorf("the body opens on %q, want the %q heading at its head", first, recapMeasuredHeading)
+			// A tier whose window ends above a figure the case names: the reader
+			// Tabs to the block and presses a down key, and the fragment arrives in
+			// the frame — the fall-through that scrolls the focused block rather
+			// than the cursor (B-1, WINDOWS #36). The walk is bounded by the block's
+			// own row count, so a scroll that never arrives fails here.
+			if tc.scrollTo != "" {
+				focusBlock(t, m, recapBlockKPI)
+				reached := strings.Contains(got, tc.scrollTo)
+				for range len(m.recapKPIRows()) + 1 {
+					if reached {
+						break
+					}
+					pressKey(m, keyMsg('j'))
+					reached = strings.Contains(strings.TrimSuffix(m.render(), "\n"), tc.scrollTo)
+				}
+				if !reached {
+					t.Errorf("the %q block never scrolled %q into the %dx%d frame:\n%s",
+						recapBlockKPI, tc.scrollTo, tc.w, tc.h, strings.TrimSuffix(m.render(), "\n"))
+				}
+			}
+			// The block opens on its first figure: the heading is the block's own
+			// title now, drawn in its top rule and never among its rows, so nothing
+			// above the code figure spends a line on a word the border already
+			// carries (recapRootPage).
+			rows := m.recapKPIRows()
+			if first := stripSGR(rowTexts(rows)[0]); !strings.Contains(first, "loc 1,240 code") {
+				t.Errorf("the block opens on %q, want the code figure at its head", first)
 			}
 
 			// The block's shape, pinned as structure rather than as a line count:
-			// the heading, then one card per figure, loc before git. How many lines a
-			// card takes is the pane's business — at 45 cells both clauses wrap — so
-			// the pins are the heading's position and the cards' order, never the
-			// block's height.
-			rows := m.recapMeasuredPosition()
-			if first := stripSGR(rowTexts(rows)[0]); first != recapMeasuredHeading {
-				t.Fatalf("the block opens on %q, want the %q heading:\n%q", first, recapMeasuredHeading, rowTexts(rows))
-			}
+			// one group per figure, loc before git, and exactly one blank row
+			// between the groups. How many lines a group takes is the pane's
+			// business — at 45 cells both clauses wrap — so the pins are the
+			// groups' order and their separation, never the block's height.
 			locAt, gitAt := measuredCardAt(t, rows, "loc 1,240 code"), measuredCardAt(t, rows, "git: 3 modified")
 			if locAt >= gitAt {
-				t.Errorf("the git card opens before the code card, want the code figure first:\n%q", rowTexts(rows))
+				t.Errorf("the git figure opens before the code figure, want the code figure first:\n%q", rowTexts(rows))
 			}
-			if rule := stripSGR(rowTexts(rows)[1]); !strings.HasPrefix(rule, render.BoxTopLeft) {
-				t.Errorf("the row under the heading is %q, want the first card's top rule:\n%q", rule, rowTexts(rows))
+			if gap := strings.TrimSpace(stripSGR(rowTexts(rows)[gitAt-1])); gap != "" {
+				t.Errorf("the row above the git figure is %q, want the blank row between the two groups:\n%q", gap, rowTexts(rows))
+			}
+			// The block is borderless inside: the block's own rule is the one
+			// border, and a row opening a second one would draw the card the
+			// design removed back inside the titled block.
+			for i, text := range rowTexts(rows) {
+				if plain := stripSGR(text); strings.HasPrefix(plain, render.BoxTopLeft) || strings.HasPrefix(plain, render.BoxVertical) {
+					t.Errorf("the block's row %d opens a border of its own: %q", i, plain)
+				}
 			}
 
-			// The figures and their qualifications survive the card whole. The card's
-			// lines are read joined with the single space the wrap broke them at, so
-			// the property is "the figure and its clause are all there" rather than
-			// "the wrap fell where this test guessed": at 80 cells each clause is one
-			// line, at 45 each is two, and both tiers carry the same words.
+			// The figures and their qualifications survive the block whole. The
+			// group's lines are read joined with the single space the wrap broke them
+			// at, so the property is "the figure and its clause are all there" rather
+			// than "the wrap fell where this test guessed": at 80 cells each clause is
+			// one line, at 45 each is two, and both tiers carry the same words.
 			locCard := strings.Join(measuredCardLines(t, rows, "loc 1,240 code"), " ")
 			gitCard := strings.Join(measuredCardLines(t, rows, "git: 3 modified"), " ")
 			for _, want := range []struct {
@@ -862,15 +905,18 @@ func recapRootPath(t *testing.T, m *model) []string {
 // earns cannot be satisfied by a neighbouring row that merely looks like it.
 func frameCarriesRow(t *testing.T, m *model, frame, id string) bool {
 	t.Helper()
-	rows := m.recapBody()
-	index := recapRowIndex(rows, id)
-	if index < 0 {
-		t.Fatalf("the body carries no row with id %q", id)
+	block, ok := m.recapFocusedBlock()
+	if !ok {
+		t.Fatalf("no drawn block carries the keyboard, so there is no row list to read %q from", id)
 	}
-	// The viewport's wrap is a cell count, so the first `width` cells of the row
+	index := recapRowIndex(block.spec.rows, id)
+	if index < 0 {
+		t.Fatalf("the focused %q block carries no row with id %q", block.spec.id, id)
+	}
+	// The block's wrap is a cell count, so the first `interior` cells of the row
 	// are the row's first wrapped line; the marker takes its two opening cells.
-	body := m.recapMarkerText(rows[index].text)
-	if cut := recapBodyWidth(m.recap.vp) - 2; cut > 0 && ansi.StringWidth(body) > cut {
+	body := m.recapMarkerText(block.spec.rows[index].text)
+	if cut := max(1, block.w-render.BoxInset) - 2; cut > 0 && ansi.StringWidth(body) > cut {
 		body = ansi.Cut(body, 0, cut)
 	}
 	body = strings.TrimRight(body, " ")
@@ -971,51 +1017,63 @@ func TestRecapRootReachability(t *testing.T) {
 		ids := recapRootPath(t, m)
 		renderRecapFrame(t, m, width, height)
 
-		// The cursor's own press: the selection moves and the offset does not.
+		// The cursor's own press: the selection moves and no block's band does.
+		// The keyboard opens in the Phases block, which is the block the cursor's
+		// path belongs to.
 		stepTo(t, m, ids[0])
-		before := m.recap.vp.YOffset()
+		offsets := blockOffsets(m)
 		pressKey(m, keyMsg('j'))
-		if got := m.recapResolved(m.recapBody()); got != ids[1] {
+		if got := m.recapResolved(m.recapCursorRows()); got != ids[1] {
 			t.Fatalf("the press left the selection on %q, want %q", got, ids[1])
 		}
-		if got := m.recap.vp.YOffset(); got != before {
-			t.Errorf("the press moved the cursor and scrolled the band: offset %d -> %d", before, got)
-		}
+		assertOffsetsUnmoved(t, m, offsets)
 
-		// The press the cursor cannot consume: the selection stays and the band
-		// scrolls instead.
-		stepTo(t, m, ids[len(ids)-1])
-		before = m.recap.vp.YOffset()
-		pressKey(m, keyMsg('j'))
-		if got := m.recapResolved(m.recapBody()); got != ids[len(ids)-1] {
-			t.Errorf("the press at the end of the path moved the selection to %q, want it left on %q", got, ids[len(ids)-1])
+		// The press the cursor cannot consume: the keyboard walks to the block
+		// that carries no selectable row, so there is nothing for the cursor to
+		// move to and the focused block's own band takes the key instead — the
+		// block and not its neighbour, which is what the snapshot around it says
+		// (B-1, WINDOWS #36).
+		focusBlock(t, m, recapBlockKPI)
+		if inBlock := m.recapSelectableIDs(m.recapCursorRows()); len(inBlock) > 0 {
+			t.Fatalf("the %q block carries the cursor path %q, so the fall-through leg would be testing the cursor",
+				recapBlockKPI, inBlock)
 		}
-		if got := m.recap.vp.YOffset(); got != before+1 {
-			t.Errorf("the press at the end of the path left the offset at %d, want %d", got, before+1)
+		offsets = blockOffsets(m)
+		pressKey(m, keyMsg('j'))
+		if got := blockOffset(m, recapBlockKPI); got != offsets[recapBlockKPI]+1 {
+			t.Errorf("the press inside the %q block left its offset at %d, want %d",
+				recapBlockKPI, got, offsets[recapBlockKPI]+1)
+		}
+		for id, off := range offsets {
+			if id == recapBlockKPI {
+				continue
+			}
+			if got := blockOffset(m, id); got != off {
+				t.Errorf("the press scrolled the %q block as well: offset %d -> %d", id, off, got)
+			}
 		}
 	})
 
 	t.Run("the scrolled offset survives a re-publish", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
-		ids := recapRootPath(t, m)
 		renderRecapFrame(t, m, width, height)
-		stepTo(t, m, ids[len(ids)-1])
-		pressKey(m, keyMsg('j'))
-		scrolled := m.recap.vp.YOffset()
+		scrolled := scrollRecapBand(t, m)
+		id := m.recap.focus
 		if scrolled == 0 {
-			t.Fatalf("the fall-through left the offset at the level's top, so there is no scroll to preserve")
+			t.Fatalf("the fall-through left the block at its top, so there is no scroll to preserve")
 		}
+		frame := strings.TrimSuffix(m.render(), "\n")
 
 		// The same window message a terminal sends on a resize reaches syncBody,
-		// which re-publishes the body and re-applies the level's stored offset:
-		// the fall-through stores its scroll exactly as the reader levels store
-		// theirs, so the reader keeps their place (D-06).
-		frame := renderRecapFrame(t, m, width, height)
-		if got := m.recap.vp.YOffset(); got != scrolled {
-			t.Errorf("the re-publish left the offset at %d, want the scrolled %d", got, scrolled)
+		// which re-publishes the page and re-applies every block's stored place:
+		// the fall-through stores its block's scroll exactly as a level stores
+		// its own, so the reader keeps their place (D-06).
+		m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+		if got := blockOffset(m, id); got != scrolled {
+			t.Errorf("the re-publish left the %q block at %d, want the scrolled %d", id, got, scrolled)
 		}
-		if !strings.Contains(frame, gitFragment) {
-			t.Errorf("the re-published frame no longer carries the git row:\n%s", frame)
+		if after := strings.TrimSuffix(m.render(), "\n"); after != frame {
+			t.Errorf("the re-publish changed the frame; a same-size window message must redraw it unaltered:\nbefore:\n%s\nafter:\n%s", frame, after)
 		}
 	})
 
@@ -1027,14 +1085,14 @@ func TestRecapRootReachability(t *testing.T) {
 		// where they started — and the frame must come back byte-identical.
 		m, _ := recapFixtureModel(t)
 		before := renderRecapFrame(t, m, width, height)
-		offset := m.recap.vp.YOffset()
+		offset := levelOffset(m)
 		for range 8 {
 			pressKey(m, keyMsg('j'))
 		}
 		for range 8 {
 			pressKey(m, keyMsg('k'))
 		}
-		if got := m.recap.vp.YOffset(); got != offset {
+		if got := levelOffset(m); got != offset {
 			t.Errorf("the walk left the offset at %d, want the %d it started from", got, offset)
 		}
 		if after := strings.TrimSuffix(m.render(), "\n"); after != before {
@@ -1059,6 +1117,109 @@ func cellOf(t *testing.T, frame, needle string) (row, cell int) {
 	}
 	t.Fatalf("the frame carries no row with %q:\n%s", needle, frame)
 	return -1, -1
+}
+
+// placedBlock returns the block the standing placement draws under id, failing
+// the test when the page drew none: every leg that reads a block's geometry is
+// asserting something about a block the reader can see, and a leg that silently
+// read the zero block would assert it about nothing.
+func placedBlock(t *testing.T, m *model, id string) recapPlacedBlock {
+	t.Helper()
+	for i := range m.recap.placement.blocks {
+		if m.recap.placement.blocks[i].spec.id == id {
+			return m.recap.placement.blocks[i]
+		}
+	}
+	t.Fatalf("the standing page draws no %q block; it draws %v", id, placedIDs(m.recap.placement))
+	return recapPlacedBlock{}
+}
+
+// placedIDs names the blocks a placement draws, in the placement's own order.
+func placedIDs(pl recapPlacement) []string {
+	ids := make([]string, 0, len(pl.blocks))
+	for i := range pl.blocks {
+		ids = append(ids, pl.blocks[i].spec.id)
+	}
+	return ids
+}
+
+// placedColumnCount is the number of columns a placement joined: the distinct
+// cells its drawn blocks start at, which is the composer's own reading of the
+// layout rather than a second copy of the fold rule.
+func placedColumnCount(pl recapPlacement) int {
+	return len(recapPlacedColumns(pl.blocks))
+}
+
+// bandRow is the composed-frame row a placement's y lands on: the page's head
+// rows and its card lines are drawn above the block band, so a block's y counts
+// inside the band and the frame's own row is that offset below.
+func bandRow(pl recapPlacement, y int) int { return len(pl.head) + len(pl.cards) + y }
+
+// titleInset is the cells a block spends before its title's first glyph: the
+// corner, the rule cell and the space BoxTitled opens the text with. A block's
+// title is inside its top rule, so a test asking where a title opens is asking
+// for the block's own cell plus this inset — and asking it this way keeps the
+// two from drifting when the rule's shape changes.
+func titleInset() int { return ansi.StringWidth(render.BoxTopLeft + render.BoxHorizontal + " ") }
+
+// blockOffset is the offset a drawn block rests at, or -1 when the standing page
+// draws no block under id. It is the per-block reading of the place a level is
+// left at, beside levelOffset's reading of the focused one.
+func blockOffset(m *model, id string) int {
+	for i := range m.recap.placement.blocks {
+		if m.recap.placement.blocks[i].spec.id == id {
+			return m.recap.placement.blocks[i].vp.YOffset()
+		}
+	}
+	return -1
+}
+
+// blockOffsets is every drawn block's offset, keyed by its id: the snapshot a
+// one-owner assertion compares against, taken before the press it is about.
+func blockOffsets(m *model) map[string]int {
+	out := make(map[string]int, len(m.recap.placement.blocks))
+	for i := range m.recap.placement.blocks {
+		out[m.recap.placement.blocks[i].spec.id] = m.recap.placement.blocks[i].vp.YOffset()
+	}
+	return out
+}
+
+// assertOffsetsUnmoved fails when any drawn block's offset differs from the
+// snapshot: a press the cursor consumed must leave every band where it was.
+func assertOffsetsUnmoved(t *testing.T, m *model, want map[string]int) {
+	t.Helper()
+	for id, off := range want {
+		if got := blockOffset(m, id); got != off {
+			t.Errorf("the press scrolled the %q block: offset %d -> %d", id, off, got)
+		}
+	}
+}
+
+// focusBlock walks the Tab cycle onto the block under id, the way a reader
+// reaches it: the cycle's own key, pressed until the block is the one the
+// keyboard is in. The walk is bounded by one full lap of the level's blocks plus
+// one press, so an id the cycle never reaches fails here rather than looping.
+func focusBlock(t *testing.T, m *model, id string) {
+	t.Helper()
+	for range len(m.recapLevelPage().blocks) + 1 {
+		if m.recap.focus == id {
+			return
+		}
+		pressKey(m, tabMsg())
+	}
+	t.Fatalf("the Tab cycle never focused the %q block; it left the keyboard in %q", id, m.recap.focus)
+}
+
+// focusedBlock is the drawn block the keyboard is in, failing the test when no
+// block has it: a leg that reads the focused block's place has to know there is
+// one.
+func focusedBlock(t *testing.T, m *model) recapPlacedBlock {
+	t.Helper()
+	block, ok := m.recapFocusedBlock()
+	if !ok {
+		t.Fatalf("no drawn block carries the focus %q; the page draws %v", m.recap.focus, placedIDs(m.recap.placement))
+	}
+	return block
 }
 
 // sgrPaintsBackground returns the first sequence in s that sets a background
@@ -1090,7 +1251,7 @@ func sgrPaintsBackground(s string) string {
 func headOrder(t *testing.T, rows []recapRow) []int {
 	t.Helper()
 	texts := rowTexts(rows)
-	heads := []string{recapMeasuredHeading, render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingAttention}
+	heads := []string{recapMeasuredHeading, render.RecapHeadingPosition, render.RecapHeadingPhases, render.RecapHeadingWarming}
 	at := make([]int, len(heads))
 	for i, head := range heads {
 		at[i] = -1
@@ -1107,19 +1268,20 @@ func headOrder(t *testing.T, rows []recapRow) []int {
 	return at
 }
 
-// TestJoinedFrameIntegrity is this plan's gate on the frame the fold produces:
-// the grid contract on the joined rows, each column's cells in their own column
+// TestJoinedFrameIntegrity is this plan's gate on the frame the composer draws:
+// the grid contract on the composed rows, each block's cells in its own block
 // with the gap never spent, colour as an overlay rather than as content, the
-// cursor's marker keeping a joined row's body where it was, the run card's
-// selectable row still reachable by the walk, and the canaries outside the
-// fold's reach unmoved.
+// cursor's marker keeping a composed row's body where it was, the run card's
+// selectable row still reachable through the focus cycle, and the canaries
+// outside the redesign's reach unmoved.
 //
-// The properties are asserted on the joined body rows — the composer's own
-// output, the very rows the viewport is handed — and on the frame for the two
-// headings, which is where "the columns begin where the geometry says they do"
-// is a statement a reader can make. The body is what the frame draws verbatim,
-// so a failure names the join; the headings on the frame keep the gate tied to
-// the surface the reader meets.
+// The properties are asserted on the composed frame — the composer's own
+// output, the very lines the reader meets — and on the placement for the
+// geometry, which is where "the block begins where the layout placed it" is a
+// statement a reader can make. Every row is wrapped to its block's interior
+// before the box draws it, so a composed line cannot re-wrap into two screen
+// rows and the columns cannot interleave; that is the property the old
+// wrapped-height table used to carry.
 func TestJoinedFrameIntegrity(t *testing.T) {
 	const (
 		width  = 80
@@ -1134,18 +1296,18 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 		{"45x24", 45, 24},
 	}
 
-	t.Run("every joined row is inside the pane and one wrapped row tall", func(t *testing.T) {
+	t.Run("every composed block line is inside the pane and exactly its block's width", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
-		if _, ok := m.recapColumnGeometry(); !ok {
-			t.Fatalf("the %d-cell root did not fold, so there is no joined frame to assert:\n%q",
-				width, rowTexts(m.recapBody()))
-		}
 		frame := renderRecapFrame(t, m, width, height)
+		if got := placedColumnCount(m.recap.placement); got != 2 {
+			t.Fatalf("the %d-cell root drew %d columns, want the two-column layout: %v",
+				width, got, placedIDs(m.recap.placement))
+		}
 
-		// The grid contract at the fold's surface: the frame is its pane's height
+		// The grid contract at the join's surface: the frame is its pane's height
 		// and no row is wider than it. renderRecapFrame already asserts this
 		// through assertFrameFits; the restatement is deliberate, so a joined
-		// frame's failure names the fold rather than the viewport.
+		// frame's failure names the composer rather than the pane.
 		for i, line := range strings.Split(frame, "\n") {
 			if w := ansi.StringWidth(line); w > width {
 				t.Errorf("frame row %d measures %d cells against the %d-cell pane, so the terminal wraps it:\n%q",
@@ -1153,70 +1315,59 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			}
 		}
 
-		// One wrapped row per joined line, measured with the viewport's own
-		// arithmetic over the rows it is about to receive: a joined line cannot be
-		// re-wrapped into two screen rows, which is what would interleave the
-		// right column's bytes between the left column's.
-		body := recapBodyWidth(m.recap.vp)
-		for i, row := range m.recapBody() {
-			if w := ansi.StringWidth(row.text); w > width {
-				t.Errorf("joined row %d measures %d cells against the %d-cell pane:\n%q", i, w, width, row.text)
-			}
-			if heights := recapWrappedHeights([]string{row.text}, body); heights[0] != 1 {
-				t.Errorf("joined row %d measures %d wrapped rows at the %d-cell body width, so the viewport wraps it and the columns interleave:\n%q",
-					i, heights[0], body, row.text)
+		// The one-row-per-line contract, asserted where it is now earned: every row
+		// is wrapped to its block's interior before the box draws it and soft wrap
+		// is off, so a composed block line measures exactly the block's width. A
+		// line that measured more would be re-wrapped by the pane and would
+		// interleave the right column's bytes between the left column's.
+		pl := m.recap.placement
+		if got := len(m.recap.frame); got != pl.height {
+			t.Fatalf("the composed band measures %d rows against the %d the placement was given", got, pl.height)
+		}
+		for _, block := range pl.blocks {
+			for row := block.y; row < block.y+block.h; row++ {
+				line := m.recap.frame[bandRow(pl, row)]
+				if got := ansi.StringWidth(ansi.Cut(line, block.x, block.x+block.w)); got != block.w {
+					t.Errorf("the %q block's row %d spends %d cells in its %d-cell block, so the pane re-wraps it:\n%q",
+						block.spec.id, row, got, block.w, line)
+				}
 			}
 		}
 	})
 
-	t.Run("each column's lines begin at their own cell column", func(t *testing.T) {
+	t.Run("each block's title opens at its own block's cell column", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
-		geo, ok := m.recapColumnGeometry()
-		if !ok {
-			t.Fatalf("the %d-cell root did not fold:\n%q", width, rowTexts(m.recapBody()))
-		}
 		frame := renderRecapFrame(t, m, width, height)
+		kpi := placedBlock(t, m, recapBlockKPI)
+		position := placedBlock(t, m, recapBlockPosition)
 
-		// The two headings are the frame's own claim about its columns: the left
-		// column's opens at the pane's first cell, the right column's at the cell
-		// the left column and the gap spend. And the top band pairs them, which is
-		// the layout reading G-05-1 is closed against — a section that wandered
-		// into the other column fails here, where the reader would see it.
-		measuredAt, measuredCell := cellOf(t, frame, recapMeasuredHeading)
+		// The titles are the frame's own claim about its columns: the left block's
+		// opens at the pane's first cell, the right block's at the cell its own
+		// placement starts at. And the top band pairs them, which is the layout
+		// reading G-05-1 is closed against — a block that wandered into the other
+		// column fails here, where the reader would see it.
+		kpiAt, kpiCell := cellOf(t, frame, recapMeasuredHeading)
 		positionAt, positionCell := cellOf(t, frame, render.RecapHeadingPosition)
-		if measuredCell != 0 {
-			t.Errorf("the %q heading opens at cell %d, want the pane's first cell", recapMeasuredHeading, measuredCell)
+		if want := kpi.x + titleInset(); kpiCell != want {
+			t.Errorf("the %q title opens at cell %d, want its block's cell %d", recapMeasuredHeading, kpiCell, want)
 		}
-		if positionCell != geo.span() {
-			t.Errorf("the %q heading opens at cell %d, want the right column's %d (the %d-cell left column and the %d-cell gap)",
-				render.RecapHeadingPosition, positionCell, geo.span(), geo.left, ansi.StringWidth(geo.gap))
+		if want := position.x + titleInset(); positionCell != want {
+			t.Errorf("the %q title opens at cell %d, want its block's cell %d (the %d-cell left block and the %d-cell gap)",
+				render.RecapHeadingPosition, positionCell, want, kpi.w, position.x-kpi.x-kpi.w)
 		}
-		if measuredAt != positionAt {
-			t.Errorf("the %q heading is on frame row %d and %q on row %d, want the two to open the frame side by side",
-				recapMeasuredHeading, measuredAt, render.RecapHeadingPosition, positionAt)
+		if kpiAt != positionAt {
+			t.Errorf("the %q title is on frame row %d and %q on row %d, want the two to open the band side by side",
+				recapMeasuredHeading, kpiAt, render.RecapHeadingPosition, positionAt)
 		}
 
-		// The gap is a gap: no joined row spends a cell between the columns, so no
-		// content crosses from one into the other and nothing is painted behind
-		// the span (view.go's no-floating-box rule). A row shorter than the span
-		// is only required to be blank there — its content ends before the right
-		// column begins.
-		for i, row := range m.recapBody() {
-			plain := stripSGR(row.text)
-			spent := ansi.StringWidth(plain)
-			if spent <= geo.left {
-				continue
-			}
-			gap := ansi.Cut(plain, geo.left, min(spent, geo.span()))
-			if spent >= geo.span() {
-				if gap != geo.gap {
-					t.Errorf("joined row %d spends %q between the columns, want the %d-cell gap:\n%q",
-						i, gap, ansi.StringWidth(geo.gap), row.text)
-				}
-				continue
-			}
+		// The gap is a gap: no composed row spends a cell between the columns, so
+		// no content crosses from one into the other and nothing is painted behind
+		// the span (view.go's no-floating-box rule).
+		for i, line := range m.recap.frame {
+			gap := stripSGR(ansi.Cut(line, kpi.x+kpi.w, position.x))
 			if strings.TrimRight(gap, " ") != "" {
-				t.Errorf("joined row %d spends %q in the gap, want the span blank:\n%q", i, gap, row.text)
+				t.Errorf("composed row %d spends %q between the columns, want the %d-cell gap:\n%q",
+					i, gap, position.x-kpi.x-kpi.w, line)
 			}
 		}
 	})
@@ -1245,43 +1396,36 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 		// the cells it borders, which is why the visible cells are compared
 		// stripped and the escapes are read for their parameters rather than for
 		// their presence.
-		geo, ok := colouredModel.recapColumnGeometry()
-		if !ok {
-			t.Fatalf("the colour-enabled %d-cell root did not fold:\n%q", width, rowTexts(colouredModel.recapBody()))
-		}
-		for i, row := range colouredModel.recapBody() {
-			if w := ansi.StringWidth(stripSGR(row.text)); w < geo.span() {
-				continue
-			}
-			gap := ansi.Cut(row.text, geo.left, geo.span())
-			if got := stripSGR(gap); got != geo.gap {
-				t.Errorf("the coloured joined row %d spends %q between the columns, want the %d-cell gap:\n%q",
-					i, got, ansi.StringWidth(geo.gap), row.text)
+		kpi := placedBlock(t, colouredModel, recapBlockKPI)
+		position := placedBlock(t, colouredModel, recapBlockPosition)
+		for i, line := range colouredModel.recap.frame {
+			gap := ansi.Cut(line, kpi.x+kpi.w, position.x)
+			if got := stripSGR(gap); strings.TrimRight(got, " ") != "" {
+				t.Errorf("the coloured composed row %d spends %q between the columns, want the gap blank:\n%q",
+					i, got, line)
 				continue
 			}
 			if seq := sgrPaintsBackground(gap); seq != "" {
-				t.Errorf("the coloured joined row %d paints a background (%q) behind the gap, which the design forbids:\n%q",
-					i, seq, row.text)
+				t.Errorf("the coloured composed row %d paints a background (%q) behind the gap, which the design forbids:\n%q",
+					i, seq, line)
 			}
 		}
 	})
 
-	t.Run("selecting a joined row keeps its body column and its identity", func(t *testing.T) {
+	t.Run("selecting a composed row keeps its body column and its identity", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
-		geo, ok := m.recapColumnGeometry()
-		if !ok {
-			t.Fatalf("the %d-cell root did not fold:\n%q", width, rowTexts(m.recapBody()))
-		}
 		ids := recapRootPath(t, m)
 		id := ids[len(ids)-1]
-		index := recapRowIndex(m.recapBody(), id)
+		block := focusedBlock(t, m)
+		index := recapRowIndex(block.spec.rows, id)
 		if index < 0 {
-			t.Fatalf("the joined body carries no row with the phase's id %q:\n%q", id, rowTexts(m.recapBody()))
+			t.Fatalf("the focused %q block carries no row with the phase's id %q:\n%q",
+				block.spec.id, id, rowTexts(block.spec.rows))
 		}
 		// The row's body as the marker leaves it: the row's own text with the two
 		// cells the marker spends removed, so the same needle reads the row whether
 		// it is selected or not.
-		body := strings.TrimRight(stripSGR(m.recapMarkerText(m.recapBody()[index].text)), " ")
+		body := strings.TrimRight(stripSGR(m.recapMarkerText(block.spec.rows[index].text)), " ")
 
 		// The premise the alignment rests on, asserted rather than assumed: the
 		// marker and the indent it replaces are the same two cells.
@@ -1290,25 +1434,29 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 		}
 
 		before := renderRecapFrame(t, m, width, height)
-		if got := m.recapResolved(m.recapBody()); got == id {
+		if got := m.recapResolved(m.recapCursorRows()); got == id {
 			t.Fatalf("the cursor opens on %q, so the unselected frame would prove nothing", got)
 		}
 		_, unselected := cellOf(t, before, body)
-		if unselected >= geo.left {
-			t.Errorf("the selectable row's body opens at cell %d, want it inside the %d-cell left column:\n%s", unselected, geo.left, before)
+		if unselected < block.x || unselected >= block.x+block.w {
+			t.Errorf("the selectable row's body opens at cell %d, want it inside the %d-cell %q block from cell %d:\n%s",
+				unselected, block.w, block.spec.id, block.x, before)
 		}
 
 		stepTo(t, m, id)
-		if got := m.recapResolved(m.recapBody()); got != id {
-			t.Fatalf("the cursor landed on %q, want the phase's own id %q: the identity has to survive the join", got, id)
+		if got := m.recapResolved(m.recapCursorRows()); got != id {
+			t.Fatalf("the cursor landed on %q, want the phase's own id %q: the identity has to survive the composition", got, id)
 		}
 		after := renderRecapFrame(t, m, width, height)
 		row, selected := cellOf(t, after, body)
 		if selected != unselected {
-			t.Errorf("selecting the joined row moved its body from cell %d to cell %d:\n%s", unselected, selected, after)
+			t.Errorf("selecting the composed row moved its body from cell %d to cell %d:\n%s", unselected, selected, after)
 		}
-		if line := strings.Split(after, "\n")[row]; !strings.HasPrefix(line, gutterMarker+" ") {
-			t.Errorf("the selected joined row does not open with the marker %q: %q", gutterMarker, line)
+		// The marker replaces the block's leading rail cells, so the row opens with
+		// the gauge at exactly the cell the border's corner starts at.
+		if cell := stripSGR(ansi.Cut(strings.Split(after, "\n")[row], block.x, block.x+2)); cell != gutterMarker+" " {
+			t.Errorf("the selected composed row carries %q at its block's first cell, want the marker %q: %q",
+				cell, gutterMarker+" ", strings.Split(after, "\n")[row])
 		}
 	})
 
@@ -1317,7 +1465,24 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 		for _, pane := range paneOf {
 			t.Run(pane.name, func(t *testing.T) {
 				m := configuredRunModel(t, runBuild, plantedRunResult())
-				ids := m.recapSelectableIDs(m.recapBody())
+				// The run row is the KPI block's: the focus cycle is what puts the
+				// reader's cursor on the path that carries it, so the leg walks the
+				// cycle to that block with the reader's own key — and exercises the
+				// cycle's other direction on the way, once, as its inverse: at this
+				// tier the two blocks are not adjacent, and a leg that named the
+				// neighbour would be asserting the layout rather than the key.
+				renderRecapFrame(t, m, pane.w, pane.h)
+				focusBlock(t, m, recapBlockKPI)
+				back := m.recap.focus
+				pressKey(m, shiftTabMsg())
+				if m.recap.focus == back {
+					t.Fatalf("Shift+Tab left the keyboard on the %q block, want the cycle's previous block", back)
+				}
+				pressKey(m, tabMsg())
+				if m.recap.focus != back {
+					t.Errorf("Tab after Shift+Tab landed on %q, want the %q block it started from", m.recap.focus, back)
+				}
+				ids := m.recapSelectableIDs(m.recapCursorRows())
 				onPath := false
 				for _, id := range ids {
 					if id == run {
@@ -1331,7 +1496,7 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 				stepTo(t, m, ids[0])
 				seen := false
 				for i := range ids {
-					if got := m.recapResolved(m.recapBody()); got != ids[i] {
+					if got := m.recapResolved(m.recapCursorRows()); got != ids[i] {
 						t.Fatalf("the walk is on %q at step %d, want %q", got, i, ids[i])
 					}
 					if frameCarriesRow(t, m, renderRecapFrame(t, m, pane.w, pane.h), run) {
@@ -1349,27 +1514,43 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 		}
 	})
 
-	t.Run("the canaries outside the fold's reach are unmoved", func(t *testing.T) {
-		// The frames this plan promised not to move, recorded at its base
-		// (9ee3d73) and asserted by digest rather than re-rendered: a regeneration
-		// cannot make a moved frame agree with a moved render, which is the
-		// failure a canary exists for. The four band-free recap goldens carry no
-		// Measured band at all — the empty state, the phase page, the plan page
-		// and the build page — and the two 45x24 band frames are the narrow tiers
-		// whose bytes the stacked path has to keep.
+	t.Run("the recap family's frames carry this task's recorded bytes", func(t *testing.T) {
+		// The recap family's frames all moved in this task — the footer ladder
+		// was rewired for the block pages, and the root's own frames moved with
+		// the design — so their digests are recorded at the bytes this task
+		// leaves, each beside the reason it moved. Asserting them by digest
+		// rather than by re-rendering is what keeps the record honest: a
+		// regeneration cannot make a moved frame agree with a moved render, which
+		// is the failure a digest exists for. The four band-free pages the design
+		// did not touch moved in their last row alone (their bodies are
+		// byte-identical, diffed row by row when the goldens were regenerated);
+		// the empty frame names the state page and that ladder; the 45x24 band
+		// frame names the stacked root and that ladder.
 		//
-		// The digest table's own half lives in TestRecapKPIRules' "the frames this
-		// plan did not move are byte-identical" subtest, in this task's -run set:
-		// the log frames and its two recap entries are hashed there, and a second
-		// copy of those digests here would only give the two tables a way to
-		// disagree.
+		// The log-side canaries — the frames this plan promised NOT to move —
+		// live in TestRecapKPIRules' "the frames this plan did not move are
+		// byte-identical" subtest: the eight log frames and its two recap entries
+		// are hashed there, and a second copy of those digests here would only
+		// give the two tables a way to disagree.
 		frozen := map[string]string{
-			"golden-recap-empty-80x24.golden":     "f8e6c8e170fe795b185ae494fdc0e323343bd9f9791802fac601845218093352",
-			"golden-recap-phase-80x24.golden":     "643e4938358fc1ed16aaab4b5e374310d37d8e28bcd66402d199e2ff114b9322",
-			"golden-recap-plan-80x24.golden":      "8209c7cc23aa343f5cb0f4591cd1853d0430b14512294438953a4b10b00d4fce",
-			"golden-buildoutput-80x24.golden":     "c867d806b8a8459353f17d7cf614a804dbc89b3092252d9c893ecff9140e4a29",
-			"golden-recap-measured-45x24.golden":  "c0d0fc201b270ffc96906a6c0efa04f3301f5d1ce1236c3ee76f2540868dbbad",
-			"golden-recap-kpi-phase-45x24.golden": "ddec4ee2ddf2fcdf63d11214b4f204931509b0c18144d93143fa3b464622b54b",
+			// The state page and the new ladder: the heading opens the body of a
+			// root with no blocks to draw, and `? help` is the ladder's whole
+			// tail at that width.
+			"golden-recap-empty-80x24.golden": "a47e3429b0026456280c2c2b128a9aec8aa0f18a3b606b8e3ed2b2df109a9fe2",
+			// Footer only: the phase page's body is byte-identical under the
+			// legacy path, and the new ladder rewires its last row.
+			"golden-recap-phase-80x24.golden": "de49c608b3d5ceb86b38992096c6390b3cbdd8015f7b1c1e2178cb341f07bbe3",
+			// Footer only: the plan page's body is byte-identical, ladder only.
+			"golden-recap-plan-80x24.golden": "864d49e36322bb1fd5cc0511d9aed723e884f3d6a86e95ebfbb9c8a93c3feb00",
+			// Footer only: the build page's body is byte-identical, ladder only —
+			// and the run bindings keep their rungs beside it.
+			"golden-buildoutput-80x24.golden": "f4ce295498749b9e88a8764e82b39397369868e2f3a797c74cdb9c6c1b0b38e6",
+			// The stacked root and the new ladder: the blocks stack in the
+			// design's order with the KPI block's window at the band's head.
+			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
+			// Footer only: the phase page's 45-cell frame is byte-identical, and
+			// its last row is the new ladder.
+			"golden-recap-kpi-phase-45x24.golden": "9d4b0deb781e8cdd9ae53017b35a49e659bec3a41735dff26131b8e14be21743",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -1377,7 +1558,7 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 				t.Fatalf("read %s: %v", name, err)
 			}
 			if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != want {
-				t.Errorf("%s moved: digest %s, want the pre-plan %s", name, got, want)
+				t.Errorf("%s moved: digest %s, want this task's recorded %s", name, got, want)
 			}
 		}
 	})
@@ -1385,74 +1566,84 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 
 // TestRecapFoldBoundary pins the one boundary the fold shares with the help
 // overlay: at the threshold width the root lays out in two columns, one cell
-// under it the shipped single-column order returns — Measured, Position, Phases,
-// Attention — and both frames fit their panes. The edge is asserted at the
-// shared constant rather than at a literal, because a boundary written twice is
-// the drift this gate exists to catch.
+// under it the shipped single-column order returns — KPI, Position, Phases,
+// Warming — and both frames fit their panes. The edge is asserted at the shared
+// constant rather than at a literal, because a boundary written twice is the
+// drift this gate exists to catch.
 //
 // The stacked tiers' bytes are pinned beside it: the 45x24 band frames and the
 // log's 30x10 frame by the digests they carried into this plan, and the recap's
-// own 30x10 frame — which carries no golden — by the fold being off at that
-// width, the block leading the stacked body and the frame fitting, the three
-// properties the shipped shape would be the first to break. The reach walk at
-// 45x24 is re-run by TestRecapRootReachability, in this task's -run set.
+// own 30x10 frame — which carries no golden — by the design's single-block law
+// at that width: the focused block alone fills a band that cannot hold every
+// block at the minimum height, Tab still cycles, and the frame fits. The reach
+// walk at 45x24 is re-run by TestRecapRootReachability, in this task's -run set.
 func TestRecapFoldBoundary(t *testing.T) {
 	const height = 24
 
 	t.Run("at the threshold the root folds", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
 		frame := renderRecapFrame(t, m, twoColumnWidth, height)
-		geo, ok := m.recapColumnGeometry()
-		if !ok {
-			t.Fatalf("the %d-cell root stacks, want the two-column layout at the threshold:\n%q",
-				twoColumnWidth, rowTexts(m.recapBody()))
+		pl := m.recap.placement
+		if got := placedColumnCount(pl); got != 2 {
+			t.Fatalf("the %d-cell root drew %d columns, want the two-column layout at the threshold: %v",
+				twoColumnWidth, got, placedIDs(pl))
 		}
-		if _, cell := cellOf(t, frame, recapMeasuredHeading); cell != 0 {
-			t.Errorf("the %q heading opens at cell %d, want the pane's first cell", recapMeasuredHeading, cell)
+		kpi := placedBlock(t, m, recapBlockKPI)
+		position := placedBlock(t, m, recapBlockPosition)
+		if _, cell := cellOf(t, frame, recapMeasuredHeading); cell != kpi.x+titleInset() {
+			t.Errorf("the %q title opens at cell %d, want its block's cell %d", recapMeasuredHeading, cell, kpi.x+titleInset())
 		}
-		if _, cell := cellOf(t, frame, render.RecapHeadingPosition); cell != geo.span() {
-			t.Errorf("the %q heading opens at cell %d, want the right column's %d (the %d-cell left column and the %d-cell gap)",
-				render.RecapHeadingPosition, cell, geo.span(), geo.left, ansi.StringWidth(geo.gap))
+		if _, cell := cellOf(t, frame, render.RecapHeadingPosition); cell != position.x+titleInset() {
+			t.Errorf("the %q title opens at cell %d, want its block's cell %d", render.RecapHeadingPosition, cell, position.x+titleInset())
 		}
-		for i, row := range m.recapBody() {
-			if w := ansi.StringWidth(row.text); w > twoColumnWidth {
-				t.Errorf("joined row %d measures %d cells against the %d-cell pane:\n%q", i, w, twoColumnWidth, row.text)
+		for i, line := range m.recap.frame {
+			if w := ansi.StringWidth(line); w > twoColumnWidth {
+				t.Errorf("composed row %d measures %d cells against the %d-cell pane:\n%q", i, w, twoColumnWidth, line)
 			}
 		}
 	})
 
-	t.Run("one cell under the threshold the sections stack in the shipped order", func(t *testing.T) {
+	t.Run("one cell under the threshold the blocks stack in the shipped order", func(t *testing.T) {
 		const width = twoColumnWidth - 1
 		m := measuredFixtureModel(t, render.Profile{})
 		frame := renderRecapFrame(t, m, width, height)
-		if geo, ok := m.recapColumnGeometry(); ok {
-			t.Fatalf("the %d-cell root folded into %d/%d cells, want the stacked layout below the %d-cell threshold",
-				width, geo.left, geo.right, twoColumnWidth)
+		pl := m.recap.placement
+		if got := placedColumnCount(pl); got != 1 {
+			t.Fatalf("the %d-cell root drew %d columns, want the stacked layout below the %d-cell threshold: %v",
+				width, got, twoColumnWidth, placedIDs(pl))
 		}
-		if _, cell := cellOf(t, frame, recapMeasuredHeading); cell != 0 {
-			t.Errorf("the %q heading opens at cell %d, want the pane's first cell", recapMeasuredHeading, cell)
+		// The stacked order is the placement's own: one column, the blocks one
+		// above the next, in the design's shipped single-column order.
+		want := []string{recapBlockKPI, recapBlockPosition, recapBlockPhases, recapBlockWarming}
+		if len(pl.blocks) != len(want) {
+			t.Fatalf("the %d-cell root drew %d blocks, want the four: %v", width, len(pl.blocks), placedIDs(pl))
 		}
-		if at := headOrder(t, m.recapBody()); at[0] >= at[1] || at[1] >= at[2] || at[2] >= at[3] {
-			t.Errorf("the %d-cell body's headings are at rows %v, want the shipped order Measured, Position, Phases, Attention", width, at)
-		}
-		// A row wider than the pane is the shipped shape below the threshold: the
-		// body's rows are logical lines and the viewport soft-wraps them (D-04), so
-		// the width contract there is the frame's — renderRecapFrame asserts it —
-		// while above it the composer's own wrap makes it the row's, which
-		// TestJoinedFrameIntegrity asserts.
-		for i, row := range m.recapBody() {
-			text := stripSGR(row.text)
-			if strings.Contains(text, recapMeasuredHeading) && strings.Contains(text, render.RecapHeadingPosition) {
-				t.Errorf("stacked row %d carries the %q and %q headings on one row, so the sections are joined:\n%q",
-					i, recapMeasuredHeading, render.RecapHeadingPosition, row.text)
+		for i, id := range want {
+			if pl.blocks[i].spec.id != id {
+				t.Fatalf("the %d-cell root's block %d is %q, want the shipped order %v",
+					width, i, pl.blocks[i].spec.id, want)
 			}
+			if i > 0 && pl.blocks[i].y <= pl.blocks[i-1].y {
+				t.Errorf("the %q block sits at row %d, want it below the %q block's row %d",
+					id, pl.blocks[i].y, pl.blocks[i-1].spec.id, pl.blocks[i-1].y)
+			}
+			if pl.blocks[i].x != 0 {
+				t.Errorf("the %q block opens at cell %d, want the stacked column's first cell", id, pl.blocks[i].x)
+			}
+		}
+		if _, cell := cellOf(t, frame, recapMeasuredHeading); cell != titleInset() {
+			t.Errorf("the %q title opens at cell %d, want the stacked column's first block", recapMeasuredHeading, cell)
 		}
 	})
 
-	t.Run("the stacked tiers keep their frozen bytes", func(t *testing.T) {
+	t.Run("the stacked tiers keep their recorded bytes", func(t *testing.T) {
+		// The recap's two narrow band frames moved in task 1 (the stacked root
+		// and the ladder, in that order of size), so their digests are this
+		// task's; the log's own 30x10 frame is the canary beside them and keeps
+		// the digest it carried into the plan — anything it says is a leak.
 		frozen := map[string]string{
-			"golden-recap-measured-45x24.golden":  "c0d0fc201b270ffc96906a6c0efa04f3301f5d1ce1236c3ee76f2540868dbbad",
-			"golden-recap-kpi-phase-45x24.golden": "ddec4ee2ddf2fcdf63d11214b4f204931509b0c18144d93143fa3b464622b54b",
+			"golden-recap-measured-45x24.golden":  "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
+			"golden-recap-kpi-phase-45x24.golden": "9d4b0deb781e8cdd9ae53017b35a49e659bec3a41735dff26131b8e14be21743",
 			"compact-30x10.golden":                "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
 		}
 		for name, want := range frozen {
@@ -1461,27 +1652,285 @@ func TestRecapFoldBoundary(t *testing.T) {
 				t.Fatalf("read %s: %v", name, err)
 			}
 			if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != want {
-				t.Errorf("%s moved: digest %s, want the pre-plan %s", name, got, want)
+				t.Errorf("%s moved: digest %s, want the recorded %s", name, got, want)
 			}
 		}
 
 		m := measuredFixtureModel(t, render.Profile{})
 		frame := renderRecapFrame(t, m, 30, 10)
-		if geo, ok := m.recapColumnGeometry(); ok {
-			t.Errorf("the 30-cell root folded into %d/%d cells, want the stacked layout", geo.left, geo.right)
+		pl := m.recap.placement
+		// The design's single-block law: a band too short for every block at the
+		// minimum height draws the focused block alone, filling the band. The
+		// focus cycle still walks the whole page's order, so Tab re-publishes into
+		// the next block rather than being stopped by the pane.
+		if len(pl.blocks) != 1 {
+			t.Fatalf("the 30x10 root drew %d blocks, want the focused one alone: %v", len(pl.blocks), placedIDs(pl))
+		}
+		if pl.blocks[0].spec.id != pl.focus {
+			t.Errorf("the 30x10 root drew the %q block while the focus is %q, want the focused block alone",
+				pl.blocks[0].spec.id, pl.focus)
+		}
+		if pl.blocks[0].h != pl.height {
+			t.Errorf("the 30x10 root drew its block %d rows tall in a %d-row band, want the whole band",
+				pl.blocks[0].h, pl.height)
 		}
 		if strings.ContainsRune(frame, '\x1b') {
 			t.Errorf("the monochrome 30x10 frame carries an ESC byte:\n%s", frame)
 		}
-		// The block leads the body — read on the body, not on the frame: ten rows
-		// cannot show the block and the cursor's phase row at once, so the follow
-		// scrolls the band to the row the cursor needs and the frame's top is that
-		// row. That is the shipped behaviour at this tier, not a fold artefact,
-		// which is why the block's position is asserted where the sections live.
-		if first := stripSGR(rowTexts(m.recapBody())[0]); !strings.HasPrefix(first, recapMeasuredHeading) {
-			t.Errorf("the 30-cell body opens on %q, want the %q heading at its head", first, recapMeasuredHeading)
+		// Tab still cycles: the page's reading order is whole even where one block
+		// is drawn, so the next press moves the focus and re-places the band.
+		pressKey(m, tabMsg())
+		if m.recap.focus == pl.focus {
+			t.Errorf("Tab left the 30x10 root focused on %q, want the cycle to move", m.recap.focus)
 		}
+		next := m.recap.placement
+		if len(next.blocks) != 1 || next.blocks[0].spec.id != next.focus {
+			t.Errorf("the 30x10 page after Tab draws %v with the focus %q, want the focused block alone",
+				placedIDs(next), next.focus)
+		}
+		assertFrameFits(t, strings.TrimSuffix(m.render(), "\n"), 30, 10)
 	})
+}
+
+// TestRecapRootBlocks is the root's designed picture, read off the placement
+// rather than the frame: the four blocks of rule 7 — KPI, Phases, Position,
+// Warming — in the focus cycle's order, boxed with their titles inside their
+// top rules, the focused one signalled by the monochrome marker before its
+// title, and the allocation the design fixes — KPI 8 / Phases 14 beside
+// Position 8 / Warming 14 out of the 22-row band a 24-row pane leaves below the
+// footer and the breadcrumb row, and KPI 4 / Position 4 / Phases 6 / Warming 8
+// stacked at 45. The two degradations are the design's as well: stacked below
+// the fold, and the focused block alone when the band cannot hold four blocks
+// at the minimum height. The way out is Esc through the view's own teardown —
+// Tab walks the blocks now — so the last leg asserts the source retires with
+// the view it fed (D-14).
+func TestRecapRootBlocks(t *testing.T) {
+	m := measuredFixtureModel(t, render.Profile{})
+	renderRecapFrame(t, m, 80, 24)
+	pl := m.recap.placement
+	// The rows are read out of the composed band rather than the whole frame:
+	// a block's y counts inside the band, and the pane frame draws the
+	// breadcrumb row above it.
+	band := strings.Join(m.recap.frame, "\n")
+
+	// The reading order — the wide layout's columns left to right, the blocks
+	// inside one column top to bottom — and, under each, the rows the design
+	// allocates it.
+	want := []struct {
+		id string
+		y  int
+		h  int
+	}{
+		{recapBlockKPI, 0, 8},
+		{recapBlockPhases, 8, 14},
+		{recapBlockPosition, 0, 8},
+		{recapBlockWarming, 8, 14},
+	}
+	if len(pl.blocks) != len(want) {
+		t.Fatalf("the 80x24 root drew %d blocks, want the four: %v", len(pl.blocks), placedIDs(pl))
+	}
+	for i, w := range want {
+		block := pl.blocks[i]
+		if block.spec.id != w.id {
+			t.Fatalf("the 80x24 root's block %d is %q, want %q (the order %v)", i, block.spec.id, w.id, placedIDs(pl))
+		}
+		if block.y != w.y || block.h != w.h {
+			t.Errorf("the %q block sits at row %d, %d rows tall, want row %d, %d rows — the design's allocation",
+				w.id, block.y, block.h, w.y, w.h)
+		}
+	}
+	// The two columns are the shared fold's: the 3/5–2/5 split every two-column
+	// page in this package uses, joined by the gap, the KPI/Phases pair left and
+	// the Position/Warming pair right.
+	kpi, position := placedBlock(t, m, recapBlockKPI), placedBlock(t, m, recapBlockPosition)
+	if kpi.x != 0 {
+		t.Errorf("the wide root opens KPI at cell %d, want the pane's first cell", kpi.x)
+	}
+	if want := kpi.x + kpi.w + ansi.StringWidth(columnGap); position.x != want {
+		t.Errorf("the Position column starts at cell %d, want %d (the left column's end plus the gap)", position.x, want)
+	}
+	left, right, ok := columnWidths(m.recapPaneWidth(), columnGap)
+	if !ok {
+		t.Fatalf("the shared fold refuses the %d-cell pane, so the boundaries above are unreadable", m.recapPaneWidth())
+	}
+	if kpi.w != left || position.w != right {
+		t.Errorf("the columns are %d and %d cells wide, want the fold's %d and %d — the same split every two-column page draws",
+			kpi.w, position.w, left, right)
+	}
+
+	// Every block is boxed with its title inside the top rule: the title's first
+	// glyph opens at the block's own cell plus the corner, rule cell and space
+	// the frame spends before it, on the block's top row. The focused block's
+	// title is led by the monochrome marker, which is why its inset is two cells
+	// wider.
+	focus := focusedBlock(t, m)
+	if focus.spec.id != recapBlockPhases {
+		t.Fatalf("the root opens focused on %q, want the page's primary block", focus.spec.id)
+	}
+	for _, block := range pl.blocks {
+		inset := titleInset()
+		if block.spec.id == focus.spec.id {
+			inset += ansi.StringWidth(render.BoxFocusMarker + " ")
+		}
+		row, cell := cellOf(t, band, block.spec.title)
+		if want := bandRow(pl, block.y); row != want {
+			t.Errorf("the %q title is on frame row %d, want its top rule at row %d", block.spec.id, row, want)
+		}
+		if want := block.x + inset; cell != want {
+			t.Errorf("the %q title opens at cell %d, want %d inside its block's rule", block.spec.id, cell, want)
+		}
+	}
+	if line := m.recap.frame[bandRow(pl, focus.y)]; !strings.Contains(line, render.BoxFocusMarker+" "+focus.spec.title) {
+		t.Errorf("the focused %q block's rule carries no focus marker:\n%q", focus.spec.id, line)
+	}
+
+	// Tab hands the keyboard on and Shift+Tab hands it back: the cycle's two
+	// directions are one lap apart on a four-block page.
+	pressKey(m, tabMsg())
+	moved := m.recap.focus
+	if moved == focus.spec.id {
+		t.Fatalf("Tab left the focus in %q, want the cycle to move it", focus.spec.id)
+	}
+	pressKey(m, shiftTabMsg())
+	if got := m.recap.focus; got != focus.spec.id {
+		t.Errorf("Shift+Tab left the focus in %q, want it back in %q", got, focus.spec.id)
+	}
+
+	// Below the fold the four blocks stack in the design's single-column order,
+	// one above the next, with the allocation the same weights give a 22-row
+	// band: no two blocks share a row.
+	renderRecapFrame(t, m, 45, 24)
+	if got := placedColumnCount(m.recap.placement); got != 1 {
+		t.Fatalf("the 45x24 root drew %d columns, want the stacked layout", got)
+	}
+	stacked := []struct {
+		id string
+		h  int
+	}{
+		{recapBlockKPI, 4},
+		{recapBlockPosition, 4},
+		{recapBlockPhases, 6},
+		{recapBlockWarming, 8},
+	}
+	floor := -1
+	for _, w := range stacked {
+		block := placedBlock(t, m, w.id)
+		if block.h != w.h {
+			t.Errorf("the stacked %q block is %d rows tall, want %d — the design's allocation", w.id, block.h, w.h)
+		}
+		if block.y < floor {
+			t.Errorf("the stacked %q block starts at row %d, above the row %d the block before it ended on", w.id, block.y, floor)
+		}
+		if block.x != 0 {
+			t.Errorf("the stacked %q block opens at cell %d, want the column's first cell", w.id, block.x)
+		}
+		floor = block.y + block.h
+	}
+
+	// A band too short for four blocks at the minimum height draws the focused
+	// one alone, filling the band; the focus cycle still walks the whole page.
+	renderRecapFrame(t, m, 30, 10)
+	if drawn := m.recap.placement; len(drawn.blocks) != 1 || drawn.blocks[0].spec.id != drawn.focus {
+		t.Fatalf("the 30x10 root draws %v with the focus %q, want the focused block alone", placedIDs(drawn), drawn.focus)
+	}
+	pressKey(m, tabMsg())
+	if drawn := m.recap.placement; len(drawn.blocks) != 1 || drawn.blocks[0].spec.id != drawn.focus {
+		t.Errorf("the 30x10 page after Tab draws %v with the focus %q, want the focused block alone", placedIDs(drawn), drawn.focus)
+	}
+	assertRecapFits(t, m)
+
+	// The way out, through the model that owns a source: Esc leaves for the log
+	// and retires the watcher with the view it fed.
+	esc := switchTestModel(t, 24)
+	enterRecapView(t, esc)
+	if esc.planningRunning() == nil {
+		t.Fatal("the recap is on screen but no planning source is registered")
+	}
+	pressKey(esc, escMsg())
+	if esc.view != viewLog {
+		t.Fatalf("Esc left the model on view %v, want the log", esc.view)
+	}
+	if esc.planningRunning() != nil {
+		t.Fatal("the planning source outlived the view that owned it")
+	}
+}
+
+// TestRecapPositionBlock is rule 10's proof: the Position block's rows are the
+// mirror's own three lines — render.RecapPositionLines, byte for byte under the
+// colour — followed by the TUI's derived progress line, in that order, which is
+// the one-body-two-surfaces equality extended to the block. The presentation
+// the block adds is the split, not a second spelling: every row's label tokens
+// stay dim and each value takes the register its reading earns, read through
+// the one selector the phase page's coverage figure reads too.
+func TestRecapPositionBlock(t *testing.T) {
+	m, parsed := recapFixtureModel(t)
+	renderRecapFrame(t, m, 80, 24)
+
+	position := placedBlock(t, m, recapBlockPosition)
+	want := render.RecapPositionLines(parsed)
+	// The fourth row is the derived progress line: the fixture's declared
+	// counters disagree with its artifacts, so each pair is followed by D-09's
+	// inline annotation — built here by the model's own helper, so the expected
+	// row cannot drift from the bytes the row appends while the pair's
+	// derivation and order are the row's own spelling.
+	annotation := func(subject string) string {
+		var b strings.Builder
+		for _, d := range parsed.Divergences {
+			if d.Subject == subject {
+				b.WriteString(stripSGR(m.recapDivergenceAnnotation(d)))
+			}
+		}
+		return b.String()
+	}
+	want = append(want, render.RecapIndent+
+		fmt.Sprintf("phases %d/%d", parsed.Totals.CompletePhases, parsed.Totals.Phases)+annotation("phases")+
+		fmt.Sprintf(" · plans %d/%d", parsed.Totals.Summaries, parsed.Totals.Plans)+annotation("plans"))
+	got := strippedRowTexts(position.spec.rows)
+	if len(got) != len(want) {
+		t.Fatalf("the Position block carries %d rows, want the mirror's three lines and the progress line:\n%q", len(got), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("the Position block's row %d is %q, want the mirror's %q", i, got[i], want[i])
+		}
+	}
+
+	// The tones, read through the one coverage selector. The fixture's plans are
+	// not all paired, so its figure is amber — the reading a reader scanning for
+	// trouble meets first — while a project whose plans are all paired reads
+	// green.
+	_, parsedColour := recapFixtureModel(t)
+	coloured := renderRecapModelProfile(t, parsedColour, render.Profile{Enabled: true})
+	coloured.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	row := strings.Join(rowTexts(placedBlock(t, coloured, recapBlockPosition).spec.rows), "\n")
+	coverage := renderedCoverageFigure(parsedColour)
+	if want := render.Style(coverage, recapCoverageTone(parsedColour.Totals.Coverage), true); !strings.Contains(row, want) {
+		t.Errorf("the coverage figure %q is not drawn in its reading's register %q:\n%q", coverage, want, row)
+	}
+	if want := render.Style("coverage", toneDim, true); !strings.Contains(row, want) {
+		t.Errorf("the coverage label is not dim:\n%q", row)
+	}
+
+	done := reanchorFixture(gsd.Phase{ID: "1", Num: "01", Name: "Alpha", PlanCount: 2, SummaryCount: 2, Complete: true})
+	if got := done.Totals.Coverage; got.Percent != 100 {
+		t.Fatalf("the complete fixture reads %d%% coverage, want the all-complete reading", got.Percent)
+	}
+	green := renderRecapModelProfile(t, done, render.Profile{Enabled: true})
+	green.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	row = strings.Join(rowTexts(placedBlock(t, green, recapBlockPosition).spec.rows), "\n")
+	if want := render.Style(renderedCoverageFigure(done), toneOK, true); !strings.Contains(row, want) {
+		t.Errorf("the 100%% coverage figure is not drawn green:\n%q", row)
+	}
+	if want := render.Style(fmt.Sprintf("%d/%d", done.Totals.CompletePhases, done.Totals.Phases), toneOK, true); !strings.Contains(row, want) {
+		t.Errorf("the all-complete progress pair is not drawn green:\n%q", row)
+	}
+}
+
+// renderedCoverageFigure is the coverage figure as the mirror spells it: the
+// percentage and the fraction it came from, one string, so the tone legs assert
+// against the value the one builder produced rather than a second format.
+func renderedCoverageFigure(m gsd.Model) string {
+	return strings.TrimPrefix(render.RecapCoverageLine(m), "coverage ")
 }
 
 // TestGoldenRecapMeasuredBuild freezes the two frames a configured command adds
@@ -1489,11 +1938,12 @@ func TestRecapFoldBoundary(t *testing.T) {
 // page that line opens.
 //
 // The root half is frozen because the line has a position as well as a shape:
-// the section is the report's last position and the run row is the section's last
-// row, so a line that appeared below the band would be a result the reader could
-// not see and a golden taken of the frame is what records that it does not. The
-// figures are planted for plantedGitState's reason and the instants are the
-// shared fixed clock's, so the frozen ages are stable across runs and machines.
+// the section is the KPI block's last position and the run row is the block's
+// last group, so the card a reader reaches by scrolling the block to its end is
+// where the result lands — the golden records the block that carries it and the
+// rows, read beside the frame, record the card. The figures are planted for
+// plantedGitState's reason and the instants are the shared fixed clock's, so the
+// frozen ages are stable across runs and machines.
 //
 // The page half is driven rather than constructed — Enter is pressed through the
 // model's update function and the level is asserted before the frame is rendered
@@ -1507,22 +1957,36 @@ func TestGoldenRecapMeasuredBuild(t *testing.T) {
 	got := renderRecapFrame(t, m, 80, 24)
 	goldenBytes(t, "golden-recap-measured-build-80x24", got, render.Profile{})
 
-	// The frame carries the run's card line by line: the stored row is the card's
-	// content, so its figure line and the clause line beneath it each have to be
-	// in the frozen bytes, and "2 minutes ago" is asserted on the clause line
-	// rather than anywhere in the frame — the age is what says the figure was
-	// measured rather than read from the run that produced it.
+	// The frozen frame carries the block: its title leads it and its opening
+	// window holds the planted figures. The run's card is one of the rows the
+	// window scrolls over rather than one it opens on, so the card is read off
+	// the block's own rows — the stored row is the card's content, its figure
+	// line first and the clause line beneath it — and "2 minutes ago" is asserted
+	// on the clause rather than anywhere in the rows: the age is what says the
+	// figure was measured rather than read from the run that produced it.
+	if !strings.Contains(got, recapMeasuredHeading) {
+		t.Errorf("the frozen frame lacks the block title %q:\n%s", recapMeasuredHeading, got)
+	}
 	card := strings.Split(m.measured.runRow(runBuild), "\n")
 	if len(card) < 2 {
 		t.Fatalf("the run's stored row %q is a plain line, want a card", m.measured.runRow(runBuild))
 	}
-	for _, want := range append([]string{recapMeasuredHeading}, card...) {
-		if !strings.Contains(got, want) {
-			t.Errorf("the frozen frame lacks %q:\n%s", want, got)
-		}
+	rows := placedBlock(t, m, recapBlockKPI).spec.rows
+	figure, clause := measuredCardClause(t, rows, card[0])
+	if figure != card[0] {
+		t.Errorf("the block's run-card figure is %q, want the run's stored figure %q", figure, card[0])
 	}
-	if clause := card[1]; !strings.Contains(clause, "2 minutes ago") {
-		t.Errorf("the frozen card's clause line is %q, want the run's age on it", clause)
+	if !strings.Contains(clause, "2 minutes ago") {
+		t.Errorf("the run card's clause is %q, want the run's age on it", clause)
+	}
+	// The card's position survives the redesign as the block's own last group:
+	// the result is the section's final word, so the rows below its clause are
+	// the composer's padding and nothing else.
+	at := measuredCardAt(t, rows, card[0])
+	for _, tail := range strippedRowTexts(rows)[at+len(measuredCardContent(rows, at)):] {
+		if strings.TrimSpace(tail) != "" {
+			t.Errorf("the run card is not the block's last group: %q follows its clause", tail)
+		}
 	}
 	if strings.ContainsRune(got, '\x1b') {
 		t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
@@ -1919,9 +2383,11 @@ func TestRecapFreshness(t *testing.T) {
 		enterRecapView(t, m)
 		m.recapUpdating = true
 
-		m.Update(tabMsg())
+		// Esc is the way out of the recap now: Tab walks the blocks' focus cycle
+		// inside it (rule 4).
+		m.Update(escMsg())
 		if m.view != viewLog {
-			t.Fatalf("Tab left the model on view %v, want the log", m.view)
+			t.Fatalf("Esc left the model on view %v, want the log", m.view)
 		}
 		if got := m.render(); strings.Contains(got, updatingLabel) || strings.Contains(got, staleLabel) {
 			t.Errorf("a freshness literal reached the log view's frame:\n%s", got)
@@ -2242,16 +2708,24 @@ func TestRecapKPIAnnotation(t *testing.T) {
 			// as the wrap around the known plain text rather than as the
 			// helper's own output compared with itself.
 			plain := m.recapDivergenceAnnotation(d)
-			if !strings.Contains(frame, render.SGRDim+plain+render.SGRReset) {
+			if !strings.Contains(frame, render.SGRDim+plain) {
 				t.Errorf("the annotation %q is not in the dim register:\n%q", plain, frame)
 			}
+			// The other half of the register rule: the annotation is never drawn
+			// in the figure's own tone. The span's reset is not asserted inside
+			// the annotation's bytes because the block wraps the row: the drawn
+			// piece the annotation starts on closes the register where the piece
+			// ends, and pinning the reset's cell would be pinning the wrap.
+			if strings.Contains(frame, render.SGRBoldYellow+plain) {
+				t.Errorf("the annotation %q is drawn in the figures' register:\n%q", plain, frame)
+			}
 		}
-		// The derived figure stays the plain, authoritative number: the pair in
-		// front of the annotation carries no styling of its own, and the
-		// annotation's leading space lives inside the dim span — the figure
-		// runs straight into the SGR sequence.
-		if !strings.Contains(frame, "phases 0/2"+render.SGRDim) {
-			t.Errorf("the derived figure is not the plain text before the annotation:\n%q", frame)
+		// The derived figure stays the authoritative number, drawn in its own
+		// tone: the annotation's leading space lives inside the dim span, so the
+		// figure runs straight from its tone into the dim register with no
+		// unstyled cells between them.
+		if !strings.Contains(frame, render.SGRBoldYellow+"0/2"+render.SGRDim) {
+			t.Errorf("the derived figure does not run into the dim annotation:\n%q", frame)
 		}
 	})
 
@@ -2275,9 +2749,9 @@ func TestRecapKPIAnnotation(t *testing.T) {
 		for _, want := range []string{
 			"phases 0/2 · plans 0/2",
 			"coverage 0% (0/2 plans)",
-			"- verification: 1 gaps, 1 human checkpoints",
-			"- blocked UAT: 1",
-			"- parse problems: none",
+			render.RecapBullet + " verification: 1 gaps, 1 human checkpoints",
+			render.RecapBullet + " blocked UAT: 1",
+			render.RecapBullet + " parse problems: none",
 		} {
 			if !strings.Contains(report, want) {
 				t.Errorf("the frozen no-annotation frame's report lacks %q:\n%s", want, report)
@@ -2389,7 +2863,7 @@ func TestRecapKPILevels(t *testing.T) {
 		// logical-line resolution: the column's width wraps this clause at 80
 		// cells and the line the model composed is what the stitch restores.
 		_, rootRight := foldColumns(t, root)
-		if !strings.Contains(strings.Join(rootRight, "\n"), "- verification: 0 gaps, 0 human checkpoints") {
+		if !strings.Contains(strings.Join(rootRight, "\n"), render.RecapBullet+" verification: 0 gaps, 0 human checkpoints") {
 			t.Errorf("the zeroed project total did not render its zeros:\n%s", strings.Join(rootRight, "\n"))
 		}
 
@@ -2491,16 +2965,28 @@ func TestRecapKPIRules(t *testing.T) {
 		ordered(t, "the zero frame", strings.Join(rowTexts(zero.recapBody()), "\n"))
 	})
 
-	t.Run("one grammar, two surfaces: the recap reads the mirror's own lines", func(t *testing.T) {
+	t.Run("one grammar, two surfaces: the block's rows are the mirror's own lines", func(t *testing.T) {
 		m, parsed := recapFixtureModel(t)
-		if got, want := strings.Join(m.recapAttentionBody(parsed), "\n"), strings.Join(render.RecapAttentionLines(parsed), "\n"); got != want {
-			t.Errorf("the recap's attention body has drifted from the mirror's:\n got: %q\nwant: %q", got, want)
+		warming := placedBlock(t, m, recapBlockWarming)
+		if got, want := strings.Join(rowTexts(warming.spec.rows), "\n"), strings.Join(render.RecapWarmingLines(parsed), "\n"); got != want {
+			t.Errorf("the Warming block's rows have drifted from the mirror's:\n got: %q\nwant: %q", got, want)
 		}
-		// The coverage line has two spellings — the root renders the mirror's
-		// (render.RecapPositionLines), the phase renders this package's — and one
-		// source of truth.
-		if got, want := recapCoverageLine(parsed.Totals.Coverage), render.RecapCoverageLine(parsed); got != want {
-			t.Errorf("the coverage line's spellings have drifted: %q vs the mirror's %q", got, want)
+		// The block's body is the shared builder's output and nothing else, so a
+		// second spelling written beside it cannot appear in the frame.
+		if got, want := strings.Join(m.recapWarmingBody(parsed), "\n"), strings.Join(render.RecapWarmingLines(parsed), "\n"); got != want {
+			t.Errorf("the recap's Warming body has drifted from the mirror's:\n got: %q\nwant: %q", got, want)
+		}
+		// The coverage figure has one spelling too: the root's Position block
+		// renders the mirror's line (render.RecapPositionLines), so the two
+		// surfaces name the same reading. The row's styling is the presentation's
+		// split of the mirror's line into a dim label and a toned figure, so the
+		// comparison is made against the SGR-stripped rows: the bytes under the
+		// colour are the mirror's own, unchanged.
+		position := placedBlock(t, m, recapBlockPosition)
+		coverage := render.RecapIndent + render.RecapCoverageLine(parsed)
+		if !containsLine(strippedRowTexts(position.spec.rows), coverage) {
+			t.Errorf("the Position block lacks the mirror's coverage line %q:\n%q",
+				coverage, strippedRowTexts(position.spec.rows))
 		}
 	})
 
@@ -2516,8 +3002,12 @@ func TestRecapKPIRules(t *testing.T) {
 		flags := parsed.Phases[1].Flags
 		for _, want := range []string{
 			"coverage 0% (0/1 plans)",
-			fmt.Sprintf("- verification: %d gaps, %d human checkpoints", flags.VerificationFailures, flags.HumanCheckpoints),
-			fmt.Sprintf("- blocked UAT: %d", flags.BlockedUAT),
+			// The phase body keeps the dash-form literals in this task: its own
+			// spelling is what task 2 replaces with the band's cards, and the
+			// root's Warming block — a different surface, migrated here — carries
+			// the bullet form the mirror publishes.
+			fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints", render.RecapIndent, flags.VerificationFailures, flags.HumanCheckpoints),
+			fmt.Sprintf("%s- blocked UAT: %d", render.RecapIndent, flags.BlockedUAT),
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("the 45-cell phase frame lacks %q:\n%s", want, got)
@@ -2547,23 +3037,28 @@ func TestRecapKPIRules(t *testing.T) {
 	})
 
 	t.Run("the frames this plan did not move are byte-identical", func(t *testing.T) {
-		// The log view's frames are the phase's regression net, and 04-06's empty
-		// state renders no KPI line: each is asserted against its pre-plan digest
-		// rather than regenerated, so a stray byte anywhere in this plan's reach
-		// fails here. The plan page's frame is on the list too — its added line
-		// lives below the 80x24 band, so the frozen head must not have moved
-		// either.
+		// The log view's frames are the phase's regression net: each is asserted
+		// against its pre-plan digest rather than regenerated, so a stray byte
+		// anywhere in this plan's reach fails here. The two recap entries are the
+		// plan's own exception list — the state page and the plan page, whose
+		// frames this task moves on purpose — recorded at the bytes this task
+		// leaves so a later regeneration cannot pass off a second move as this
+		// one's.
 		frozen := map[string]string{
-			"compact-30x10.golden":            "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
-			"compact-44x20.golden":            "ed53473c6fb28f27addd12f7628e5cf17d8abbb92747faa24ec437b4c067425b",
-			"full-45x24.golden":               "627da40c7d4559f4fc881c84efcf06851ae3bbbc861ee8b506bd4641a8b0c85c",
-			"guard-10x2.golden":               "89f9bbad27230982251287585a96e5bcf90e63fccd5e82b537a60f66063f038e",
-			"guard-20x3.golden":               "eb22deec2e85fd4c9ba20eb47c9f3972c931c6909991714b020b5c977e0c8dda",
-			"live-log-24x4.golden":            "a7da2368456fdcc81b073ad9217b493bf4e93a37450b85453479eab5300650af",
-			"live-log-80x24.golden":           "fa7e68509d05e4deee5d003eb3e455ba60fa11f55dd9af1503179d8e76e83850",
-			"search-zero-matches.golden":      "d26677402ee0449896783f25eb1b5b680aa2cfb59874f0b723b3e4c09cde6683",
-			"golden-recap-empty-80x24.golden": "f8e6c8e170fe795b185ae494fdc0e323343bd9f9791802fac601845218093352",
-			"golden-recap-plan-80x24.golden":  "8209c7cc23aa343f5cb0f4591cd1853d0430b14512294438953a4b10b00d4fce",
+			"compact-30x10.golden":       "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
+			"compact-44x20.golden":       "ed53473c6fb28f27addd12f7628e5cf17d8abbb92747faa24ec437b4c067425b",
+			"full-45x24.golden":          "627da40c7d4559f4fc881c84efcf06851ae3bbbc861ee8b506bd4641a8b0c85c",
+			"guard-10x2.golden":          "89f9bbad27230982251287585a96e5bcf90e63fccd5e82b537a60f66063f038e",
+			"guard-20x3.golden":          "eb22deec2e85fd4c9ba20eb47c9f3972c931c6909991714b020b5c977e0c8dda",
+			"live-log-24x4.golden":       "a7da2368456fdcc81b073ad9217b493bf4e93a37450b85453479eab5300650af",
+			"live-log-80x24.golden":      "fa7e68509d05e4deee5d003eb3e455ba60fa11f55dd9af1503179d8e76e83850",
+			"search-zero-matches.golden": "d26677402ee0449896783f25eb1b5b680aa2cfb59874f0b723b3e4c09cde6683",
+			// The state page: the heading opens the frame's body and the ladder
+			// is its own.
+			"golden-recap-empty-80x24.golden": "a47e3429b0026456280c2c2b128a9aec8aa0f18a3b606b8e3ed2b2df109a9fe2",
+			// The plan page: body byte-identical under the legacy path, the last
+			// row the new ladder.
+			"golden-recap-plan-80x24.golden": "864d49e36322bb1fd5cc0511d9aed723e884f3d6a86e95ebfbb9c8a93c3feb00",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -2571,7 +3066,7 @@ func TestRecapKPIRules(t *testing.T) {
 				t.Fatalf("read %s: %v", name, err)
 			}
 			if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != want {
-				t.Errorf("%s moved: digest %s, want the pre-plan %s", name, got, want)
+				t.Errorf("%s moved: digest %s, want the recorded %s", name, got, want)
 			}
 		}
 	})
@@ -2581,40 +3076,50 @@ func TestRecapKPIRules(t *testing.T) {
 // the reserved position is no longer empty, so the test that asserted its
 // emptiness asserts its shape instead.
 //
-// What the old subtest was protecting is kept, in the form the section now has.
-// The heading is derived text and renders whether or not anything has been
-// measured (A-05-11), so the unmeasured case asserts the heading and the
-// absence of figures under it — a zero standing where a measurement should be
-// would read as a measurement, and a placeholder would read as a figure the
-// model does not hold. That is what keeps haveGit and haveLoc load-bearing
-// rather than decorative: a row appears exactly when its value has landed.
+// What the old subtest was protecting is kept, in the form the block now has.
+// The title is derived text and renders whether or not anything has been
+// measured (A-05-11), so the unmeasured case asserts the title in the block's
+// top rule and the absence of figure rows inside it — a zero standing where a
+// measurement should be would read as a measurement, and a placeholder would
+// read as a figure the model does not hold. That is what keeps haveGit and
+// haveLoc load-bearing rather than decorative: a row appears exactly when its
+// value has landed.
 //
-// The order inside the section is contractual (A-05-10), and it is asserted on
+// The order inside the block is contractual (A-05-10), and it is asserted on
 // the rows rather than on the frame's text: the two figures arrive from two
 // independent traversals, so the order they land in is genuinely arbitrary,
 // while a frame-level substring check would pass on either arrangement once the
-// rows wrap. A reader who has learned the section's shape must not find it
+// rows wrap. A reader who has learned the block's shape must not find it
 // rearranged by whichever measurement happened to finish first.
 func TestRecapMeasuredPosition(t *testing.T) {
-	const band = "Measured"
+	const band = "KPI"
 
-	t.Run("a model that has measured nothing renders the heading and no figure", func(t *testing.T) {
+	t.Run("a model that has measured nothing renders the block's title and no figure", func(t *testing.T) {
 		// The zero state is asserted on a model that is otherwise fully wired —
 		// a landed parse, the recap entered — so it cannot be an artefact of a
 		// model that failed to construct.
 		m, _ := recapFixtureModel(t)
 		m.measured = measuredState{}
 
-		rows := m.recapMeasuredPosition()
-		if len(rows) != 1 || rows[0].text != band {
-			t.Fatalf("the unmeasured position renders %d rows, want the %q heading alone:\n%q",
-				len(rows), band, rowTexts(rows))
+		rows := m.recapKPIRows()
+		if len(rows) != 0 {
+			t.Fatalf("the unmeasured block renders %d rows, want the title alone:\n%q",
+				len(rows), rowTexts(rows))
 		}
 		frame := renderRecapFrame(t, m, 80, 24)
-		if !strings.Contains(frame, band) {
-			t.Errorf("the root frame lacks the %q heading over an unmeasured position:\n%s", band, frame)
+		// The title is drawn, and it is drawn where a title belongs: inside the
+		// block's own top rule, at the cells BoxTitled opens the text at. The
+		// heading-alone guarantee is the empty block's now — there is no heading
+		// row to find, and a frame that lost the title would fail here.
+		kpi := placedBlock(t, m, recapBlockKPI)
+		row, cell := cellOf(t, strings.Join(m.recap.frame, "\n"), band)
+		if want := bandRow(m.recap.placement, kpi.y); row != want {
+			t.Errorf("the %q title is drawn at band row %d, want the block's top rule at %d", band, row, want)
 		}
-		// Neither figure is promised by an empty section: no label, no count
+		if want := kpi.x + titleInset(); cell != want {
+			t.Errorf("the %q title opens at cell %d, want the block's rule at %d", band, cell, want)
+		}
+		// Neither figure is promised by an empty block: no label, no count
 		// and no provenance mark, because a reader meeting any of them would be
 		// reading a measurement the model does not hold.
 		for _, absent := range []string{"git:", "loc ", measuredMarker} {
@@ -2624,32 +3129,25 @@ func TestRecapMeasuredPosition(t *testing.T) {
 		}
 	})
 
-	t.Run("a measured model renders the heading, the code card and the git card, in that order", func(t *testing.T) {
+	t.Run("a measured model renders the code figure and the git figure, in that order", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
-		rows := m.recapMeasuredPosition()
-		// The block's shape is pinned as structure and not as a line count: the
-		// heading, then one card per figure. How tall a card is is the width its
-		// column has to draw it in — at 80 cells the code card's clause is wider
-		// than the left column's interior and takes two lines where the git card's
-		// takes one — so a count written here would be a count of the wrap.
-		cards := 0
-		for _, row := range rows {
-			if strings.HasPrefix(stripSGR(row.text), render.BoxTopLeft) {
-				cards++
-			}
+		rows := m.recapKPIRows()
+		// The block's shape is pinned as structure and not as a line count: one
+		// group per figure, the groups separated by a single blank row. How tall a
+		// group is is the width its column has to draw it in — at 80 cells the
+		// code figure's clause is wider than the left column's interior and takes
+		// two lines where the git figure's takes one — so a count written here
+		// would be a count of the wrap.
+		locAt, gitAt := measuredCardAt(t, rows, "loc 1,240 code"), measuredCardAt(t, rows, "git: 3 modified")
+		if locAt != 0 {
+			t.Errorf("the block opens on row %d, want the code figure as its first row:\n%q", locAt, rowTexts(rows))
 		}
-		if cards != 2 {
-			t.Fatalf("the measured block renders %d cards, want one per figure:\n%q", cards, rowTexts(rows))
-		}
-		if got := rows[0].text; got != band {
-			t.Errorf("the block's first row is %q, want the %q heading", got, band)
-		}
-		if got := stripSGR(rows[1].text); !strings.HasPrefix(got, render.BoxTopLeft) {
-			t.Errorf("the first line under the heading is %q, want a card's top rule", got)
+		if got := strings.TrimSpace(stripSGR(rowTexts(rows)[gitAt-1])); got != "" {
+			t.Errorf("the row above the git figure is %q, want the groups' single blank separator:\n%q", got, rowTexts(rows))
 		}
 
-		// A-05-10: the code figure first, the git state after it, each on the
-		// first line of its own card and each qualified beneath it. The clause is
+		// A-05-10: the code figure first, the git state after it, each the first
+		// row of its own group and each qualified beneath it. The clause is
 		// read joined at logical-line resolution: it is a sentence, and the drawn
 		// width is what splits it.
 		locFigure, locClause := measuredCardClause(t, rows, "loc 1,240 code")
@@ -2689,13 +3187,13 @@ func TestRecapMeasuredPosition(t *testing.T) {
 		}
 
 		// The other half of the rule: the same block with a held result earns
-		// exactly one identity — the command's own name — and it sits on the run
-		// card's figure line, the line the count is read on and the marker
-		// replaces, with the qualifications beneath it read rather than stepped
-		// onto. The code and git figures are readings of the repository and stay
-		// identity-free beside it.
+		// exactly one identity — the command's own name — and it sits on the run's
+		// figure line, the line the count is read on and the marker replaces, with
+		// the qualifications beneath it read rather than stepped onto. The code
+		// and git figures are readings of the repository and stay identity-free
+		// beside it.
 		run := runFixtureModel(t, runBuild, plantedRunResult())
-		runRows := run.recapMeasuredPosition()
+		runRows := run.recapKPIRows()
 		if ids := run.recapSelectableIDs(runRows); len(ids) != 1 || ids[0] != runBuild.label() {
 			t.Fatalf("the block with a held %s result carries the cursor path %q, want the one selectable run row",
 				runBuild.label(), ids)
@@ -2707,17 +3205,16 @@ func TestRecapMeasuredPosition(t *testing.T) {
 			}
 		}
 		if at < 0 || runRows[at].kind != recapRowBuild || runRows[at].run != runBuild {
-			t.Fatalf("the block holds no %s card line on its cursor path: %q", runBuild.label(), rowTexts(runRows))
+			t.Fatalf("the block holds no %s figure line on its cursor path: %q", runBuild.label(), rowTexts(runRows))
 		}
-		if !strings.HasPrefix(runRows[at].text, render.BoxRailPrefix(run.profile)) ||
-			!strings.Contains(runRows[at].text, "build: 3 errors") {
-			t.Errorf("the selectable row is %q, want the run card's figure line", runRows[at].text)
+		if !strings.Contains(runRows[at].text, "build: 3 errors") {
+			t.Errorf("the selectable row is %q, want the run's figure line", runRows[at].text)
 		}
 		if at+1 >= len(runRows) {
-			t.Fatalf("the run's figure line is the block's last row, want the card's clause line beneath it")
+			t.Fatalf("the run's figure line is the block's last row, want the group's clause line beneath it")
 		}
-		if clause := runRows[at+1]; clause.id != "" || !strings.HasPrefix(clause.text, render.BoxRailPrefix(run.profile)) {
-			t.Errorf("the line beneath the run's figure is %+v, want the card's unselectable clause line", clause)
+		if clause := runRows[at+1]; clause.id != "" || strings.Contains(clause.text, "build: 3 errors") {
+			t.Errorf("the line beneath the run's figure is %+v, want the group's unselectable clause line", clause)
 		}
 	})
 
@@ -2747,13 +3244,13 @@ func TestRecapMeasuredPosition(t *testing.T) {
 			}
 		}
 
-		// The omissions clause, whole, on the code card's clause — the line that
+		// The omissions clause, whole, on the code figure's clause — the line that
 		// qualifies the figure rather than the figure line itself, read joined at
 		// logical-line resolution so the assertion is about the sentence and not
-		// about where the card's width broke it.
-		rows := m.recapMeasuredPosition()
+		// about where the block's width broke it.
+		rows := m.recapKPIRows()
 		if _, clause := measuredCardClause(t, rows, "loc 1,240 code"); !strings.Contains(clause, "left out: 1 excluded, 1 unresolved") {
-			t.Errorf("the code card's clause does not state what the walk left out:\n%q", rowTexts(rows))
+			t.Errorf("the code figure's clause does not state what the walk left out:\n%q", rowTexts(rows))
 		}
 
 		// The one phrase the block must never spend: "lines of code" is prose
@@ -2763,35 +3260,26 @@ func TestRecapMeasuredPosition(t *testing.T) {
 			t.Errorf("the root frame describes the figure instead of rendering it:\n%s", frame)
 		}
 
-		// The block leads the report: the %q heading is above the parse-problems
-		// line and no lower than the Position heading. The headings are matched by
-		// containment and the Position relation is at-or-above rather than
-		// strictly above, because one form has to hold on this plan's
-		// single-column frames and on the joined frame 05-12 composes: there no
-		// row equals a heading — it is the padded left column, the gap and the
-		// right column — and the two headings share the top row.
-		texts := rowTexts(m.recapBody())
-		bandAt, positionAt, problemsAt := -1, -1, -1
-		for i, text := range texts {
-			if bandAt < 0 && strings.Contains(text, band) {
-				bandAt = i
-			}
-			if positionAt < 0 && strings.Contains(text, render.RecapHeadingPosition) {
-				positionAt = i
-			}
-			if problemsAt < 0 && strings.Contains(text, "- parse problems: ") {
-				problemsAt = i
-			}
+		// The block leads the report: its title is drawn in the band's top row,
+		// where the Position block's title is drawn too — the two columns open
+		// together — and the parse-problems line, which the Warming block carries,
+		// stands below them. The titles are read off the frame at the cells the
+		// rule puts them in rather than off the rows, because the titles are no
+		// longer rows: a frame that lost the rule would fail here.
+		kpi := placedBlock(t, m, recapBlockKPI)
+		band3 := strings.Join(m.recap.frame, "\n")
+		kpiRow, _ := cellOf(t, band3, band)
+		positionRow, _ := cellOf(t, band3, render.RecapHeadingPosition)
+		problemsRow, _ := cellOf(t, band3, "parse problems: ")
+		if want := bandRow(m.recap.placement, kpi.y); kpiRow != want {
+			t.Errorf("the %q title is at band row %d, want the band's top row %d", band, kpiRow, want)
 		}
-		if problemsAt < 0 || positionAt < 0 || bandAt < 0 {
-			t.Fatalf("the body is missing the parse-problems line (%d), the Position heading (%d) or the %q heading (%d):\n%q",
-				problemsAt, positionAt, band, bandAt, texts)
+		if positionRow != kpiRow {
+			t.Errorf("the Position title is at band row %d and the %q title at %d, want the two columns' first blocks to open together",
+				positionRow, band, kpiRow)
 		}
-		if bandAt > positionAt {
-			t.Errorf("the %q heading is at row %d, below the Position heading at %d", band, bandAt, positionAt)
-		}
-		if bandAt >= problemsAt {
-			t.Errorf("the %q heading is at row %d, at or below the parse-problems line at %d", band, bandAt, problemsAt)
+		if problemsRow <= kpiRow {
+			t.Errorf("the parse-problems line is at band row %d, at or above the %q title at %d", problemsRow, band, kpiRow)
 		}
 	})
 
@@ -2807,10 +3295,11 @@ func TestRecapMeasuredPosition(t *testing.T) {
 		if got := stripSGR(coloured); got != mono {
 			t.Fatalf("colour changed the KPI frame's logical content:\n%s\n---\n%s", got, mono)
 		}
-		// The figure is emphasised inside its card: the accent register opens
-		// immediately after the rail, on the figure line and not on the clause
-		// line beneath it.
-		if want := render.BoxRailPrefix(render.Profile{Enabled: true}) + render.SGRBoldYellow + "loc 1,240 code"; !strings.Contains(coloured, want) {
+		// The figure is emphasised inside its block: the accent register opens on
+		// the figure line and not on the clause line beneath it. The row carries
+		// no rail of its own now — the block's border is the only one — so the
+		// assertion is about the register, not about what precedes it.
+		if want := render.SGRBoldYellow + "loc 1,240 code"; !strings.Contains(coloured, want) {
 			t.Errorf("the coloured frame does not open the code figure in the accent register (%q):\n%s", want, coloured)
 		}
 	})
@@ -3050,32 +3539,39 @@ func TestMeasuredLineShape(t *testing.T) {
 		}
 	})
 
-	t.Run("each of the card's lines fits the narrow tier without wrapping", func(t *testing.T) {
+	t.Run("each of the run's lines fits the narrow tier without wrapping", func(t *testing.T) {
 		const width, height = 45, 24
 		m := runFixtureModel(t, runBuild, plantedRunResult())
 		renderRecapFrame(t, m, width, height)
 
 		if got := m.measured.buildRow; !strings.Contains(got, "2 minutes ago") {
-			t.Fatalf("the card under test is %q, want a plain current run", got)
+			t.Fatalf("the run under test is %q, want a plain current run", got)
 		}
-		// The viewport's own arithmetic, on the lines the frame drew: a height of
-		// one is "this line did not wrap", measured the way the component
-		// measures it rather than by a second width computation beside it.
+		// The block's own interior is the width the composer wrapped the rows to:
+		// the arithmetic is read there rather than from a width computed beside
+		// it, and a height of one is "this line did not wrap", measured the way
+		// the wrapping ladder measures it.
+		kpi := placedBlock(t, m, recapBlockKPI)
+		interior := kpi.w - render.BoxInset
 		for _, line := range strings.Split(m.measured.buildRow, "\n") {
-			heights := recapWrappedHeights([]string{line}, recapBodyWidth(m.recap.vp))
+			heights := recapWrappedHeights([]string{line}, interior)
 			if len(heights) != 1 || heights[0] != 1 {
-				t.Fatalf("the card line %q takes %v wrapped rows at %d cells, want the one it states its facts on",
-					line, heights, recapBodyWidth(m.recap.vp))
+				t.Fatalf("the run's line %q takes %v wrapped rows at %d cells, want the one it states its facts on",
+					line, heights, interior)
 			}
 			if got := lipglossWidth(line); got > width {
-				t.Errorf("the card line is %d cells wide, want it inside the %d-cell tier", got, width)
+				t.Errorf("the run's line is %d cells wide, want it inside the %d-cell tier", got, width)
 			}
 		}
-		// And the card is drawn in the frame, its lines one above the other.
-		frame := m.render()
+		// And the group is drawn in the block, its lines one above the other. The
+		// block's own content is the surface the composer wrapped, so the band
+		// having scrolled the group below the fold at this tier — the block is
+		// the height the layout gave it, and the run is its last group — cannot
+		// make this assertion vacuous.
+		content := stripSGR(kpi.vp.GetContent())
 		for _, want := range []string{"build: 3 errors", "generic · 2 minutes ago"} {
-			if !strings.Contains(frame, want) {
-				t.Errorf("the narrow frame lacks %q:\n%s", want, frame)
+			if !strings.Contains(content, want) {
+				t.Errorf("the narrow block's content lacks %q:\n%s", want, content)
 			}
 		}
 	})
@@ -3247,19 +3743,23 @@ func TestBuildOutputPage(t *testing.T) {
 // behind it.
 func TestBuildPageNavigation(t *testing.T) {
 	t.Run("Enter descends into the page and Escape restores the report", func(t *testing.T) {
-		const height = 12
+		// The pane is short on purpose: the root's band is then smaller than the
+		// KPI block's content, so following the cursor onto the run's row scrolls
+		// the block and the round trip has a place to restore.
+		const height = 8
 		m := runFixtureModel(t, runBuild, plantedRunResult())
 		m.width, m.height = 80, height
 		m.syncBody()
 
 		stepTo(t, m, runBuild.label())
-		// The report is scrolled by the walk itself: the measured section sits
-		// near its end, so following the cursor has moved the band. The offset
-		// read here is the one the level is left at, and it is asserted non-zero
-		// because a round trip that restored a default would otherwise pass.
-		before := m.recap.vp.YOffset()
+		// The report is scrolled by the walk itself: the block the keyboard is in
+		// follows the cursor to the row the walk reached. The place read here is
+		// the one the level is left at, and it is asserted non-zero because a
+		// round trip that restored a default would otherwise pass.
+		scrolled := m.recap.focus
+		before := blockOffset(m, scrolled)
 		if before == 0 {
-			t.Fatal("the report did not scroll to follow the cursor, so the round trip would restore nothing")
+			t.Fatalf("the %q block did not scroll to follow the cursor, so the round trip would restore nothing", scrolled)
 		}
 
 		if cmd := pressKey(m, enterMsg()); cmd != nil {
@@ -3287,7 +3787,7 @@ func TestBuildPageNavigation(t *testing.T) {
 		if m.recap.level != recapLevelRoot {
 			t.Fatalf("Escape left the recap at level %v, want the report", m.recap.level)
 		}
-		if got := m.recap.vp.YOffset(); got != before {
+		if got := blockOffset(m, scrolled); got != before {
 			t.Errorf("the report's scroll is %d after the round trip, want the %d it was left at", got, before)
 		}
 	})
@@ -3426,13 +3926,13 @@ func TestRecapRenderIsClockFree(t *testing.T) {
 	t.Run("a tick that crosses the validity boundary changes the marker and nothing else", func(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
 		frame := renderRecapFrame(t, m, 80, 24)
-		before := m.recapMeasuredPosition()
+		before := m.recapKPIRows()
 
 		// The git state was measured two minutes before the fixed clock, so three
 		// minutes of tick put it exactly at measuredStaleAfter — the boundary is
 		// crossed by the tick rather than approached by it.
 		m.Update(labelTickMsg(fixedNow.Add(3 * time.Minute)))
-		after := m.recapMeasuredPosition()
+		after := m.recapKPIRows()
 
 		if after := strings.TrimSuffix(m.render(), "\n"); after == frame {
 			t.Fatal("the crossing tick left the frame unchanged, so the marker is never reached")
@@ -3457,18 +3957,18 @@ func TestRecapRenderIsClockFree(t *testing.T) {
 			t.Errorf("%d rows moved, want exactly the section's two age-bearing clause lines", moved)
 		}
 
-		// The section's order is its contract (A-05-10): the heading, then the code
-		// card, then the git card. Each figure's own line is the one that carries the
+		// The block's order is its contract (A-05-10): the code card, then the git
+		// card. The heading that used to lead the order is the block's own top
+		// rule now, so it is not a row the tick could have moved and there is
+		// nothing to place. Each figure's own line is the one that carries the
 		// figure, so the line beneath it is the qualification the age sits on — and
 		// that is where the tick landed: the git card's clause has crossed the
 		// boundary and is exactly the staleness literal, while the code card's is
 		// still an age, because the figure is a pure function of the commit it names
 		// and does not expire (D-08, measuredAge's asymmetry).
-		heading := measuredCardAt(t, after, recapMeasuredHeading)
 		loc, git := measuredCardAt(t, after, "loc 1,240 code"), measuredCardAt(t, after, "git: 3 modified")
-		if !(heading < loc && loc < git) {
-			t.Fatalf("the section meets its heading, code card and git card at %d, %d, %d, want that order",
-				heading, loc, git)
+		if loc >= git {
+			t.Fatalf("the block meets its code card and git card at %d, %d, want that order", loc, git)
 		}
 		_, gitClause := measuredRowClause(measuredCardLines(t, after, "git: 3 modified")[1])
 		if gitClause != staleLabel {
@@ -3498,11 +3998,15 @@ func TestRecapRenderIsClockFree(t *testing.T) {
 // survives only in colour does not survive the narrow-pane case this phase is
 // built for.
 //
-// The negative half is what makes the positive half mean anything. Every row
-// above the section's heading is a derived figure — the position, the phases,
-// the attention roll-ups — and none of them may carry the mark; and the mark's
-// occurrences in the whole frame must equal the number of measured figures
-// rendered, so a derived line cannot acquire one without this test noticing.
+// The negative half is what makes the positive half mean anything. Every block
+// but the measured one — the position, the phases, the warming roll-ups — is
+// derived, and none of its rows may carry the mark; and the mark's occurrences in
+// the whole frame must equal the number of measured figures rendered, so a
+// derived row cannot acquire one without this test noticing. The head of the
+// block is no longer among the candidates: the KPI title lives in the block's
+// top rule, not in a row, so the "a reader who scrolled the heading away" case is
+// covered by the clause lines themselves rather than by scanning for a heading
+// row that no longer exists.
 func TestProvenanceMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -3515,27 +4019,10 @@ func TestProvenanceMarkers(t *testing.T) {
 			m := measuredFixtureModel(t, tc.profile)
 			frame := renderRecapFrame(t, m, 80, 24)
 
-			texts := rowTexts(m.recapBody())
-			// The heading is matched by containment rather than equality: under
-			// the coloured profile it is wrapped in the accent's escape
-			// sequences, and the marker's whole point is that it survives both
-			// renderings.
-			headingAt := -1
-			for i, text := range texts {
-				if strings.Contains(text, recapMeasuredHeading) {
-					headingAt = i
-					break
-				}
-			}
-			if headingAt < 0 {
-				t.Fatalf("the report carries no %q heading:\n%q", recapMeasuredHeading, texts)
-			}
-
 			// The block's figures, in their fixed order: each names its figure on
 			// the first line of its card and leads with the mark on the clause
-			// line beneath it, so a reader who has scrolled the heading away —
-			// or whose pane cannot afford it — still meets the mark with the
-			// figure it belongs to.
+			// line beneath it, so a reader whose pane shows only the block still
+			// meets the mark with the figure it belongs to.
 			figures := []string{"loc 1,240 code", "git: 3 modified"}
 			for _, want := range figures {
 				card := measuredCardLines(t, m.recapBody(), want)
@@ -3552,12 +4039,17 @@ func TestProvenanceMarkers(t *testing.T) {
 				}
 			}
 
-			// The derived half: everything above the heading, plus the heading
-			// itself. A measured mark anywhere here would be a derived figure
-			// claiming to have been counted.
-			for _, row := range texts[:headingAt+1] {
-				if strings.Contains(row, measuredMarker) {
-					t.Errorf("%s: a derived row carries the measured mark: %q", tc.name, row)
+			// The derived half: every other block on the page. A measured mark
+			// anywhere here would be a derived figure claiming to have been
+			// counted.
+			for _, spec := range m.recapLevelPage().blocks {
+				if spec.id == recapBlockKPI {
+					continue
+				}
+				for _, row := range rowTexts(spec.rows) {
+					if strings.Contains(row, measuredMarker) {
+						t.Errorf("%s: a derived row of %q carries the measured mark: %q", tc.name, spec.id, row)
+					}
 				}
 			}
 			if got := strings.Count(frame, measuredMarker); got != len(figures) {
@@ -3574,14 +4066,21 @@ func TestProvenanceMarkers(t *testing.T) {
 // cursor is on it or not.
 //
 // The marker is the log's own gutter cell, and it replaces the row's leading two
-// cells rather than being prepended to them: the row's own indent, or the rail
-// of a card the row sits in, is what it spends. The run's row is a card line
-// now, so the cells it spends are the rail — which is what makes this the gate
-// that would catch a marker written against a plain indent while the row is
+// cells rather than being prepended to them: the rail of the block the row sits
+// in is what it spends. The run's row is now a row of the measured block, so the
+// cells it spends are the block's own border rail — which is what makes this the
+// gate that would catch a marker written against a plain indent while the row is
 // drawn behind a border. The assertion is about the cell column rather than
 // about the bytes because "the text did not move" is the property a reader has —
 // a marker that displaced its row by two cells would be a page that jumps every
 // time the cursor steps onto a row.
+//
+// The pane is taller than the frame's other tiers on purpose: the measured block
+// shows its figures first and the run's row last, and it scrolls rather than
+// shrinking them, so at 24 rows the row under test is below the block's fold and
+// proving the contract against a frame that does not draw it would prove
+// nothing. 28 rows is the measured threshold at which the block is tall enough
+// to draw every row it holds.
 func TestRecapMarkerKeepsColumn(t *testing.T) {
 	m := configuredRunModel(t, runBuild, plantedRunResult())
 	rows, ok := m.measuredRunLine(runBuild)
@@ -3623,7 +4122,8 @@ func TestRecapMarkerKeepsColumn(t *testing.T) {
 		return ""
 	}
 
-	frame := renderRecapFrame(t, m, 80, 24)
+	const width, height = 80, 28
+	frame := renderRecapFrame(t, m, width, height)
 	if got := m.recapResolved(m.recapBody()); got == rows[at].id {
 		t.Fatalf("the cursor opens on the run row %q, so the unselected frame would prove nothing", got)
 	}
@@ -3633,7 +4133,7 @@ func TestRecapMarkerKeepsColumn(t *testing.T) {
 	}
 
 	stepTo(t, m, rows[at].id)
-	selected := find(renderRecapFrame(t, m, 80, 24))
+	selected := find(renderRecapFrame(t, m, width, height))
 	if !strings.HasPrefix(selected, gutterMarker+" ") {
 		t.Errorf("the selected run row does not open with the gutter marker %q: %q", gutterMarker, selected)
 	}
@@ -3752,16 +4252,13 @@ func TestGitStateRefreshTriggers(t *testing.T) {
 // grid: exactly the pane's rows, no row over the pane's width, and no escape
 // byte under the monochrome profile.
 //
-// It also asserts the card grammar's own width contract inside the frame, which
-// is the arithmetic the frame-level check cannot see: a card is drawn at one
-// width — recapCardWidth, the body when the sections stack and the left column
-// when the root folds them at the shared threshold — so every one of its lines,
-// the rules and the interior alike, measures at most that width, and a drawn
-// card measures it exactly. A card that spent one cell more would be the row
-// that wraps its column; one that spent fewer would leave the block's right edge
-// ragged against the column's own wrap, which is the drift the shared width
-// exists to prevent. The assertion is stated against the drawn width rather than
-// against the body because at 80 cells they are two different numbers.
+// It also asserts the block grammar's own width contract inside the frame, which
+// is the arithmetic the frame-level check cannot see: every line of a drawn
+// block is written into exactly the block's width, so a line that spent one cell
+// more would be the row that wraps its column and one that spent fewer would
+// leave the block's right edge ragged against its neighbour. The assertion is
+// stated against the placement's own widths, which is the pane's split at the
+// tier under test rather than a second computation of it.
 func assertKPIFrameFits(t *testing.T, m *model) {
 	t.Helper()
 	for _, size := range []struct{ w, h int }{{80, 24}, {45, 24}, {30, 10}} {
@@ -3771,86 +4268,92 @@ func assertKPIFrameFits(t *testing.T, m *model) {
 			t.Errorf("%dx%d: the KPI frame carries an ESC byte under the monochrome profile:\n%s", size.w, size.h, frame)
 		}
 
-		cardWidth := m.recapCardWidth()
-		if cardWidth <= 0 {
-			t.Errorf("%dx%d: the block's cards are drawn at %d cells", size.w, size.h, cardWidth)
-			continue
-		}
-		for i, row := range m.recapMeasuredPosition() {
-			if w := ansi.StringWidth(row.text); w > cardWidth {
-				t.Errorf("%dx%d: the block's row %d measures %d cells against the %d-cell width its cards are drawn at:\n%q",
-					size.w, size.h, i, w, cardWidth, row.text)
-			}
-			plain := stripSGR(row.text)
-			if !render.BoxDrawn(cardWidth) || !strings.HasPrefix(plain, render.BoxTopLeft) {
-				continue
-			}
-			if w := ansi.StringWidth(row.text); w != cardWidth {
-				t.Errorf("%dx%d: the card's rule %d measures %d cells, want the %d-cell width its cards are drawn at:\n%q",
-					size.w, size.h, i, w, cardWidth, row.text)
+		// The block grammar's own width contract inside the frame, which the
+		// frame-level check cannot see: every line of every drawn block measures
+		// exactly the block's width, so no row re-wraps into a second screen row
+		// and no block's right edge is ragged against its column. The blocks'
+		// widths are the placement's — the pane's own split at the tier under
+		// test — so the assertion is stated at the tier it was rendered at.
+		pl := m.recap.placement
+		for _, block := range pl.blocks {
+			for row := block.y; row < block.y+block.h; row++ {
+				at := bandRow(pl, row)
+				if at < 0 || at >= len(m.recap.frame) {
+					t.Errorf("%dx%d: the %q block's row %d lands outside the %d-row frame",
+						size.w, size.h, block.spec.id, row, len(m.recap.frame))
+					continue
+				}
+				line := m.recap.frame[at]
+				if got := ansi.StringWidth(ansi.Cut(line, block.x, block.x+block.w)); got != block.w {
+					t.Errorf("%dx%d: the %q block's row %d spends %d cells in its %d-cell block:\n%q",
+						size.w, size.h, block.spec.id, row, got, block.w, line)
+				}
 			}
 		}
 	}
 }
 
-// foldColumns is the joined root read back at logical-line resolution: each
-// column's own rows as the model composed them — one logical line per row — with
-// the frame's own cells stitched back from the wrapped lines the join emitted
-// for them. The cells are read out of recapBody, so a gate that finds a sentence
-// through this helper is asserting the frame the reader has and not a
-// recomposition written beside it.
+// foldColumns is the two-column root read back at logical-line resolution: each
+// column's blocks, each block's rows as the model composed them — one logical
+// line per row — with the frame's own cells stitched back from the wrapped lines
+// the composer emitted for them. The cells are read out of the composed frame,
+// so a gate that finds a sentence through this helper is asserting the frame the
+// reader has and not a recomposition written beside it.
 //
 // The stitch is the wrap's own inverse: the block's ladder drops the space a
 // break lands on, so joining a logical line's wrapped pieces with a single space
-// returns the line, which is what makes a sentence wider than its column
-// findable at all. A break inside a word has no space to put back, and the gates
-// that read a stitched line assert on prose whose breaks fall at spaces.
+// returns the line, which is what makes a sentence wider than its block findable
+// at all. A break inside a word has no space to put back, and the gates that
+// read a stitched line assert on prose whose breaks fall at spaces.
 //
 // It fails the test on a pane below the shared threshold: a stacked frame has no
 // columns to read, and every one of its rows is already a logical line.
 func foldColumns(t *testing.T, m *model) (left, right []string) {
 	t.Helper()
-	geo, ok := m.recapColumnGeometry()
-	if !ok {
-		t.Fatalf("the %d-cell pane stacks its sections, so there is no column to read:\n%q",
-			m.recapPaneWidth(), rowTexts(m.recapBody()))
+	pl := m.recap.placement
+	columns := recapPlacedColumns(pl.blocks)
+	if len(columns) != 2 {
+		t.Fatalf("the %d-cell pane draws %d columns, so there is no fold to read:\n%q",
+			m.recapPaneWidth(), len(columns), m.recap.frame)
 	}
-	foldLeft, foldRight := recapRootFold(m.recapRootSections())
-	frame := rowTexts(m.recapBody())
 
-	// cells reads one joined line's share of a column: the frame's own bytes in
-	// that column's window, SGR-stripped and right-trimmed, because the left
-	// column is padded to its width and the frame pads every row to the pane.
-	cells := func(line string, from, width int) string {
-		plain := stripSGR(line)
-		if ansi.StringWidth(plain) <= from {
-			return ""
+	// line reads one drawn content line of a block out of the frame: the block's
+	// own window, SGR-stripped, with the rail the border spends taken back off.
+	line := func(block recapPlacedBlock, content int) (string, bool) {
+		drawn := content - block.vp.YOffset()
+		if drawn < 0 || drawn >= block.h-2 {
+			return "", false
 		}
-		return strings.TrimRight(ansi.Cut(plain, from, min(from+width, ansi.StringWidth(plain))), " ")
+		row := bandRow(pl, block.y) + 1 + drawn
+		if row < 0 || row >= len(m.recap.frame) {
+			return "", false
+		}
+		cell := stripSGR(ansi.Cut(m.recap.frame[row], block.x, block.x+block.w))
+		cell = strings.TrimPrefix(cell, render.BoxRail)
+		cell = strings.TrimSuffix(cell, " "+render.BoxVertical)
+		return strings.TrimRight(cell, " "), true
 	}
-	// logical stitches one side. Each of its rows is one logical line, and a
-	// side's k-th emitted line sits on the joined frame's k-th row — the join
-	// pairs the two sides line by line — so the running index is the frame row
-	// the next wrapped line is read from.
-	logical := func(rows []recapRow, width, from int) []string {
-		out := make([]string, 0, len(rows))
-		at := 0
-		for _, row := range rows {
-			wrapped := columnRowLines(row, width, geo.rail)
-			parts := make([]string, 0, len(wrapped))
-			for i := range wrapped {
-				if at+i >= len(frame) {
-					t.Fatalf("the joined frame holds %d rows, want at least %d for the column:\n%q",
-						len(frame), at+i+1, frame)
+	logical := func(column []recapPlacedBlock) []string {
+		var out []string
+		for _, block := range column {
+			for i := range block.spec.rows {
+				if i+1 >= len(block.starts) {
+					break
 				}
-				parts = append(parts, cells(frame[at+i], from, width))
+				parts := make([]string, 0, block.starts[i+1]-block.starts[i])
+				for at := block.starts[i]; at < block.starts[i+1]; at++ {
+					cell, ok := line(block, at)
+					if !ok {
+						continue
+					}
+					parts = append(parts, cell)
+				}
+				out = append(out, strings.Join(parts, " "))
 			}
-			at += len(wrapped)
-			out = append(out, strings.Join(parts, " "))
 		}
 		return out
 	}
-	return logical(foldLeft, geo.left, 0), logical(foldRight, geo.right, geo.span())
+	return logical(columns[0]), logical(columns[1])
 }
 
 // measuredCardClause splits a card's interior into its figure line and its
@@ -3878,12 +4381,35 @@ func measuredCardClause(t *testing.T, rows []recapRow, want string) (figure, cla
 func enterMsg() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyEnter} }
 func escMsg() tea.KeyPressMsg   { return tea.KeyPressMsg{Code: tea.KeyEsc} }
 
+// cursorOwner names the page block whose rows carry id, or "" when no block
+// does. The cursor walks one block's path at the framed levels, so a leg that
+// reaches for an id outside the focused block has to know which block to hand
+// the keyboard to; the walk between blocks is the Tab cycle, never a jump.
+func cursorOwner(m *model, id string) string {
+	for _, spec := range m.recapLevelPage().blocks {
+		if recapRowIndex(spec.rows, id) >= 0 {
+			return spec.id
+		}
+	}
+	return ""
+}
+
 // stepTo walks the current level's cursor onto the row carrying id with the real
 // movement key — the user's path, never a direct write of recap.selectedID — and
 // fails the test when id is not on the level's cursor path.
+//
+// At the framed levels the id's block is focused first, because the path a
+// movement key walks is the focused block's own: a leg that reaches for a row of
+// another block would otherwise press j inside the block the keyboard is in and
+// land on a row of that block, which is a walk the reader could not make either.
 func stepTo(t *testing.T, m *model, id string) {
 	t.Helper()
-	rows := m.recapBody()
+	if m.recapFramed() {
+		if owner := cursorOwner(m, id); owner != "" && owner != m.recap.focus {
+			focusBlock(t, m, owner)
+		}
+	}
+	rows := m.recapCursorRows()
 	ids := m.recapSelectableIDs(rows)
 	selected := m.recapResolved(rows)
 	at, target := -1, -1
@@ -3917,28 +4443,39 @@ func stepTo(t *testing.T, m *model, id string) {
 
 // scrollRecapBand gives the current level's band a scroll position of its own
 // with a press the cursor cannot consume: the cursor is walked onto the last
-// selectable row, and one more movement key falls through to the viewport and
-// scrolls the band a line (B-1, WINDOWS #36). It is the documented path past the
-// cursor path, so a level whose sections all fit inside the band still has a
-// scroll position to lose and to restore — the property the D-06 gates assert.
+// selectable row of the block the keyboard is in, and one more movement key
+// falls through to that block's own viewport and scrolls it a line (B-1,
+// WINDOWS #36). It is the documented path past the cursor path, so a level whose
+// sections all fit inside the band still has a scroll position to lose and to
+// restore — the property the D-06 gates assert.
 //
-// It fails when the band does not move, so a leg built on it can never pass
-// vacuously.
+// The band is the focused block's now, so the walk visits the focus cycle: a
+// block whose rows fit the height it was given has nothing below the cursor's
+// path to scroll, and the press falls through to a viewport that cannot move —
+// the next Tab hands the keyboard to the next block, and the first block that
+// overflows takes the press. The lap is bounded by the level's own block count,
+// so a page nothing can scroll fails here rather than looping, and a leg built
+// on the helper can never pass vacuously.
+//
+// It leaves the keyboard in the block that scrolled and returns that block's
+// offset: a caller that needs the walk's place must read the block's, not the
+// focused block's — the two are the same only by accident.
 func scrollRecapBand(t *testing.T, m *model) int {
 	t.Helper()
-	rows := m.recapBody()
-	ids := m.recapSelectableIDs(rows)
-	if len(ids) == 0 {
-		t.Fatalf("the level carries no selectable row to walk past:\n%q", rowTexts(rows))
+	for range len(m.recapLevelPage().blocks) + 1 {
+		if ids := m.recapSelectableIDs(m.recapCursorRows()); len(ids) > 0 {
+			stepTo(t, m, ids[len(ids)-1])
+		}
+		before := levelOffset(m)
+		pressKey(m, keyMsg('j'))
+		if after := levelOffset(m); after != before {
+			return after
+		}
+		pressKey(m, tabMsg())
 	}
-	stepTo(t, m, ids[len(ids)-1])
-	before := m.recap.vp.YOffset()
-	pressKey(m, keyMsg('j'))
-	after := m.recap.vp.YOffset()
-	if after == before {
-		t.Fatalf("the band did not scroll: the fall-through past the last selectable row left the offset at %d", after)
-	}
-	return after
+	t.Fatalf("the band did not scroll: no block took the fall-through past the cursor's path; the path is drawn as %v",
+		placedIDs(m.recap.placement))
+	return 0
 }
 
 // enterFixturePhase drives the fixture model into the phase page for id: the
@@ -3963,6 +4500,18 @@ func rowTexts(rows []recapRow) []string {
 	return texts
 }
 
+// strippedRowTexts is a row list's text with the SGR taken back off: the
+// reading a gate uses when it compares the block's rows with the mirror's own
+// lines, where the presentation's styling is an overlay and the bytes beneath
+// it are the content (D-08, D-10).
+func strippedRowTexts(rows []recapRow) []string {
+	texts := rowTexts(rows)
+	for i := range texts {
+		texts[i] = stripSGR(texts[i])
+	}
+	return texts
+}
+
 // measuredCardLines returns the interior lines of the card carrying want, found
 // by that text: it is how the gates read a measured figure that is no longer a
 // row of its own — the figure line is what the reader scans for, the clause line
@@ -3980,30 +4529,26 @@ func measuredCardLines(t *testing.T, rows []recapRow, want string) []string {
 }
 
 // measuredCardContent is the expansion measuredCardLines and the measuredstate
-// frame legs share: the interior lines of the card the row at index at belongs
-// to — the figure line first, then the clause lines beneath it, with the border
-// rules left out. A row that is not inside a card — the figure-less statement a
-// failure arm composes — comes back as its one line, which is what lets a gate
-// assert the two shapes apart.
+// frame legs share: the rows of the figure the row at index at belongs to —
+// the figure line first, then the clause lines beneath it, up to the blank line
+// the block's composer puts between one group and the next. A figure the walk
+// never produced — the figure-less statement a failure arm composes — is one
+// plain line with no blank after it, which is what lets a gate assert the two
+// shapes apart.
 //
-// The lines come back as the card's own content: SGR sequences stripped, the
-// rails removed and the padding trimmed, so a gate reads the figure and its
-// clause rather than the drawing.
+// The lines come back as the figure's own content, SGR-stripped and padding
+// trimmed, so a gate reads the figure and its clause rather than the drawing.
+// There is no border to walk: a figure's rows are the KPI block's own now, and
+// the line beneath the figure is its clause with nothing between them.
 func measuredCardContent(rows []recapRow, at int) []string {
 	texts := rowTexts(rows)
-	start, end := at, at
-	for start > 0 && strings.HasPrefix(stripSGR(texts[start-1]), render.BoxRail) {
-		start--
-	}
-	for end+1 < len(texts) && strings.HasPrefix(stripSGR(texts[end+1]), render.BoxRail) {
+	end := at
+	for end+1 < len(texts) && strings.TrimSpace(stripSGR(texts[end+1])) != "" {
 		end++
 	}
-	lines := make([]string, 0, end-start+1)
-	for _, text := range texts[start : end+1] {
-		content := stripSGR(text)
-		content = strings.TrimPrefix(content, render.BoxRail)
-		content = strings.TrimSuffix(content, " "+render.BoxVertical)
-		lines = append(lines, strings.TrimRight(content, " "))
+	lines := make([]string, 0, end-at+1)
+	for _, text := range texts[at : end+1] {
+		lines = append(lines, strings.TrimRight(stripSGR(text), " "))
 	}
 	return lines
 }
@@ -4362,7 +4907,7 @@ func TestRecapPhaseBody(t *testing.T) {
 				t.Errorf("the frozen phase frame lacks %q:\n%s", want, got)
 			}
 		}
-		if strings.Contains(got, render.RecapHeadingAttention) {
+		if strings.Contains(got, render.RecapHeadingWarming) {
 			t.Errorf("the frozen phase frame carries the root's Attention section:\n%s", got)
 		}
 		// Colour is the designed overlay, never the designed content: a
@@ -4789,14 +5334,24 @@ func TestRecapPlanPage(t *testing.T) {
 // the guard, not a reproduced failure — a later edit that reintroduced an
 // unguarded index fails here instead of on a key press (A-05-29, T-05-51).
 func TestRecapPlanPageFallsBack(t *testing.T) {
+	// rootRows is the root page's whole body, block by block in stack order —
+	// the rows the fallback has to be, read off the page rather than off the
+	// flattening the current level would answer with.
+	rootRows := func(m *model) string {
+		blocks := m.recapRootPage().blocks
+		texts := make([]string, 0, len(blocks)*4)
+		for i := range blocks {
+			texts = append(texts, rowTexts(blocks[i].rows)...)
+		}
+		return strings.Join(texts, "\n")
+	}
+
 	// The body against the root's own rows, compared as text. The fallback IS the
 	// root's page, so any other body would be a page the reader did not ask for
 	// under a breadcrumb naming one they did.
 	assertRootRows := func(t *testing.T, m *model) {
 		t.Helper()
-		want := strings.Join(rowTexts(m.recapRootRows()), "\n")
-		got := strings.Join(rowTexts(m.recapBody()), "\n")
-		if got != want {
+		if got, want := strings.Join(rowTexts(m.recapBody()), "\n"), rootRows(m); got != want {
 			t.Errorf("the plan level fell back to something that is not the root's rows:\n%s", got)
 		}
 	}
@@ -4827,7 +5382,7 @@ func TestRecapPlanPageFallsBack(t *testing.T) {
 		if !strings.Contains(body, "Plan 02-01") {
 			t.Errorf("the plan page stopped rendering the plan it is on:\n%s", body)
 		}
-		if body == strings.Join(rowTexts(m.recapRootRows()), "\n") {
+		if body == rootRows(m) {
 			t.Error("the plan level rendered the root's rows with its subject present, so the guard swallows the page it is meant to protect")
 		}
 	})
@@ -4859,44 +5414,56 @@ func writeHostilePlan(t *testing.T, root string) {
 }
 
 // TestRecapRoundTrip is D-06's proof at the walk's full depth: root -> phase ->
-// plan -> phase -> root leaves the root's cursor and its scroll exactly where
-// they were, so the ascent restores a level rather than recomputing it. The
-// narrow-pane leg is D-04's: the plan page's longest lines wrap at 45 cells, and
-// a fragment only a wrapped tail can carry is what proves it.
+// plan -> phase -> root leaves the root's place exactly where it was — the
+// keyboard in the same block, its cursor on the same row and its band scrolled
+// to the same line, the frame byte for byte the one the reader left — so the
+// ascent restores a level rather than recomputing it. The narrow-pane leg is
+// D-04's: the plan page's longest lines wrap at 45 cells, and a fragment only a
+// wrapped tail can carry is what proves it.
 func TestRecapRoundTrip(t *testing.T) {
 	t.Run("the walk leaves the root's cursor and scroll unchanged", func(t *testing.T) {
 		m, _ := recapFixtureModel(t)
 
-		// Establish a root the walk has something to lose from: eight rows make the
-		// report overflow, so the root has a scroll position of its own. The
-		// cursor walks onto the fixture's last phase and the fall-through past it
-		// — the press the cursor cannot consume (B-1, WINDOWS #36) — leaves the
-		// band scrolled; at 80 cells the root's sections are two columns, so the
-		// phases sit inside the band and a cursor move alone would leave the
-		// offset at zero.
-		m.Update(tea.WindowSizeMsg{Width: 80, Height: 8})
-		wantOffset := scrollRecapBand(t, m)
-		wantCursor := m.recapResolved(m.recapBody())
+		// Establish a root the walk has something to lose from. The root is a page
+		// of blocks now, so its place is per block and both halves are read off the
+		// block the reader is in (D-06's per-block place). Five rows is the tier
+		// that makes the Phases block overflow — the band is three rows and the
+		// block's interior one, against the two phase rows the fixture carries —
+		// so the cursor walking onto the fixture's last phase already leaves the
+		// block scrolled: the follow brings the selected row into view, and the
+		// offset it lands on is not the top.
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 5})
+		stepTo(t, m, "2")
+		wantCursor := m.recapResolved(m.recapCursorRows())
 		if wantCursor != "2" {
 			t.Fatalf("the root cursor is on %q, want the second phase", wantCursor)
 		}
+		wantFocus := m.recap.focus
+		wantOffset := blockOffset(m, wantFocus)
 		if wantOffset == 0 {
 			t.Fatal("the root sits at offset 0, so the restore assertion would be vacuous")
 		}
+		wantFrame := strings.TrimSuffix(m.render(), "\n")
 
 		enterFixturePlan(t, m, "2", "02-01")
-		assertFrameFits(t, m.render(), 80, 8)
+		assertFrameFits(t, m.render(), 80, 5)
 
 		pressKey(m, escMsg())
 		pressKey(m, escMsg())
 		if m.recap.level != recapLevelRoot {
 			t.Fatalf("the ascent left the recap at level %v, want the root", m.recap.level)
 		}
-		if got := m.recapResolved(m.recapBody()); got != wantCursor {
+		if got := m.recap.focus; got != wantFocus {
+			t.Errorf("the root's keyboard came back in %q, want %q", got, wantFocus)
+		}
+		if got := blockOffset(m, wantFocus); got != wantOffset {
+			t.Errorf("the root's scroll came back at %d, want %d", got, wantOffset)
+		}
+		if got := m.recapResolved(m.recapCursorRows()); got != wantCursor {
 			t.Errorf("the root's cursor came back on %q, want %q", got, wantCursor)
 		}
-		if got := m.recap.vp.YOffset(); got != wantOffset {
-			t.Errorf("the root's scroll came back at %d, want %d", got, wantOffset)
+		if got := strings.TrimSuffix(m.render(), "\n"); got != wantFrame {
+			t.Errorf("the ascent did not restore the root's frame:\nwas:\n%s\nnow:\n%s", wantFrame, got)
 		}
 	})
 
@@ -4916,62 +5483,168 @@ func TestRecapRoundTrip(t *testing.T) {
 				t.Errorf("the 45-cell plan frame cut %q:\n%s", want, frame)
 			}
 		}
-		// Nothing panned, because nothing can (D-04).
+		// Nothing panned at this level yet: the plan page still rides the shared
+		// viewport, whose soft wrap leaves it no horizontal offset to move — a
+		// panned block is exactly what the redesign allows, and task 3 rewrites
+		// this leg to read the page's own block XOffset once the page migrates.
 		if got := m.recap.vp.XOffset(); got != 0 {
 			t.Errorf("the plan page panned to %d at 45 cells", got)
 		}
 	})
 }
 
-// TestRecapNoPan is the audit D-04's prohibition demands: the recap names no pan
-// binding in any ladder, any footer zone or any help group, and its viewport is
-// never given a horizontal offset. The log's own pan ladder is asserted beside
-// it, so a shared key-routing change that stripped the log's pan would fail here
-// rather than pass by omission (T-04-09).
-func TestRecapNoPan(t *testing.T) {
+// blockPan is the cells a drawn block's viewport is panned by, or -1 when the
+// standing page draws no block under id. It is the horizontal twin of
+// blockOffset: the per-block reading of the pan half of a level's place.
+func blockPan(m *model, id string) int {
+	for i := range m.recap.placement.blocks {
+		if m.recap.placement.blocks[i].spec.id == id {
+			return m.recap.placement.blocks[i].vp.XOffset()
+		}
+	}
+	return -1
+}
+
+// blockPanCeiling is the furthest the given block may pan, derived the way the
+// component derives it: the widest line of the block's own content minus the
+// interior it is shown in, floored at zero. The number is read from the block's
+// published content — never assumed — so a leg that asserts against it is
+// asserting the clamp rather than a constant.
+func blockPanCeiling(t *testing.T, m *model, id string) int {
+	t.Helper()
+	for i := range m.recap.placement.blocks {
+		block := m.recap.placement.blocks[i]
+		if block.spec.id != id {
+			continue
+		}
+		widest := 0
+		for _, line := range strings.Split(block.vp.GetContent(), "\n") {
+			widest = max(widest, ansi.StringWidth(line))
+		}
+		return max(0, widest-block.vp.Width())
+	}
+	t.Fatalf("no drawn block carries the id %q; the page draws %v", id, placedIDs(m.recap.placement))
+	return 0
+}
+
+// TestRecapBlockPan is the pan rule's audit, the inverse of the D-04
+// prohibition TestRecapNoPan used to hold: h/l and 0 act on the focused block
+// now, so the recap's own overlay names them while the log's still does (the
+// contrast survives, inverted), and the keys address the focused block alone.
+//
+// The composer wraps every row to its block's interior before the box draws it,
+// so a block's content never exceeds the width it is shown in and the ceiling
+// the legs assert against is zero at every tier the product ships. The legs
+// therefore hold the clamp as an equality with the block's own content — the
+// number a pan may not exceed — rather than a movement the shipped wrap cannot
+// produce: a leg that moved a block past its content would fail here, and a
+// press that reached another block's viewport would too.
+func TestRecapBlockPan(t *testing.T) {
 	km := defaultKeyMap()
 	panKeys := map[string]bool{"h": true, "left": true, "l": true, "right": true, "0": true}
 
-	for name, ladder := range map[string][][]key.Binding{
-		"ladder":    km.hintLadder(viewRecap),
-		"full help": km.fullHelp(viewRecap),
-	} {
-		for _, rung := range ladder {
-			for _, binding := range rung {
+	// (a) The recap's groups name the pan keys — the movement keys are shared
+	// with the log, so this audit is what keeps the recap's claim about them
+	// honest (T-260916bej-02) — and the log's still do, so a routing change that
+	// stripped one view's pan fails here rather than passing by omission.
+	named := func(help [][]key.Binding) map[string]bool {
+		out := map[string]bool{}
+		for _, group := range help {
+			for _, binding := range group {
 				for _, k := range binding.Keys() {
 					if panKeys[k] {
-						t.Errorf("the recap's %s names the pan key %q", name, k)
+						out[k] = true
 					}
 				}
 			}
 		}
+		return out
 	}
-	// The log keeps its pan: the same audit over its own groups must find it, or
-	// this test's silence would mean nothing.
-	found := false
-	for _, group := range km.fullHelp(viewLog) {
-		for _, binding := range group {
-			for _, k := range binding.Keys() {
-				if panKeys[k] {
-					found = true
-				}
-			}
+	recapPans, logPans := named(km.fullHelp(viewRecap)), named(km.fullHelp(viewLog))
+	for _, key := range []string{"h", "left", "l", "right", "0"} {
+		if !recapPans[key] {
+			t.Errorf("the recap's overlay does not name the pan key %q", key)
 		}
-	}
-	if !found {
-		t.Error("the log's groups no longer name a pan key, so the recap's silence is not a contrast")
+		if !logPans[key] {
+			t.Errorf("the log's overlay lost the pan key %q, so the recap's naming is not a contrast", key)
+		}
 	}
 
-	// The viewport itself: no recap frame of any level, at any tier, may carry a
-	// horizontal offset.
 	m, _ := recapFixtureModel(t)
-	for _, size := range []struct{ w, h int }{{80, 24}, {45, 24}, {30, 10}} {
-		m.Update(tea.WindowSizeMsg{Width: size.w, Height: size.h})
-		for _, key := range []rune{'h', 'l', '0'} {
-			pressKey(m, keyMsg(key))
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	focus := focusedBlock(t, m)
+	if focus.spec.id != recapBlockPhases {
+		t.Fatalf("the root opens focused on %q, want the primary block", focus.spec.id)
+	}
+
+	// (b) A pan key moves the focused block's XOffset and no other block's: the
+	// page holds four blocks and the presses go to one.
+	others := map[string]int{}
+	for i := range m.recap.placement.blocks {
+		id := m.recap.placement.blocks[i].spec.id
+		if id != focus.spec.id {
+			others[id] = blockPan(m, id)
 		}
-		if got := m.recap.vp.XOffset(); got != 0 {
-			t.Errorf("a pan key moved the recap's viewport to %d at %dx%d", got, size.w, size.h)
+	}
+	for _, key := range []rune{'l', 'l', 'h', 'l'} {
+		pressKey(m, keyMsg(key))
+	}
+	ceiling := blockPanCeiling(t, m, focus.spec.id)
+	if got := blockPan(m, focus.spec.id); got != min(panStep, ceiling) {
+		t.Errorf("the focused block panned to %d after the presses, want %d (its content's ceiling)", got, min(panStep, ceiling))
+	}
+	for id, pan := range others {
+		if got := blockPan(m, id); got != pan {
+			t.Errorf("a pan key moved the %q block: %d -> %d", id, pan, got)
+		}
+	}
+	// `0` is the log's own reset, read inside the block: the focused block goes
+	// back to the left edge and nothing else moves.
+	pressKey(m, keyMsg('0'))
+	if got := blockPan(m, focus.spec.id); got != 0 {
+		t.Errorf("0 left the focused block panned at %d, want 0", got)
+	}
+	for id, pan := range others {
+		if got := blockPan(m, id); got != pan {
+			t.Errorf("0 moved the %q block: %d -> %d", id, pan, got)
+		}
+	}
+
+	// (c) The pan outlives a re-publish: a same-size window message goes through
+	// the model's own sync, which re-places the page and re-applies every
+	// block's stored place. The store must therefore have taken the pan, and the
+	// publish must give it back.
+	pressKey(m, keyMsg('l'))
+	want := blockPan(m, focus.spec.id)
+	if place := m.recap.cursors[m.recapSlot()].places[focus.spec.id]; place.pan != want {
+		t.Errorf("the store kept the focused block's pan at %d, want the viewport's %d", place.pan, want)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if got := blockPan(m, focus.spec.id); got != want {
+		t.Errorf("the re-publish moved the focused block's pan from %d to %d", want, got)
+	}
+	for id, pan := range others {
+		if got := blockPan(m, id); got != pan {
+			t.Errorf("the re-publish moved the %q block: %d -> %d", id, pan, got)
+		}
+	}
+
+	// (d) At 80x24 the pan is clamped to the block's own content: a burst of the
+	// key cannot walk the block past what it holds, and every tier holds the
+	// same clamp.
+	for _, key := range []rune{'l', 'l', 'l', 'l', 'l', 'l'} {
+		pressKey(m, keyMsg(key))
+	}
+	if got := blockPan(m, focus.spec.id); got != blockPanCeiling(t, m, focus.spec.id) {
+		t.Errorf("the pan burst left the focused block at %d, past its content's ceiling %d",
+			got, blockPanCeiling(t, m, focus.spec.id))
+	}
+	for _, size := range []struct{ w, h int }{{45, 24}, {30, 10}} {
+		m.Update(tea.WindowSizeMsg{Width: size.w, Height: size.h})
+		block := focusedBlock(t, m)
+		pressKey(m, keyMsg('l'))
+		if got, want := blockPan(m, block.spec.id), blockPanCeiling(t, m, block.spec.id); got != want {
+			t.Errorf("%dx%d: the focused block panned to %d, past its content's ceiling %d", size.w, size.h, got, want)
 		}
 	}
 }
@@ -5029,21 +5702,52 @@ func wrapModel(t *testing.T, fixture gsd.Model, width, height int) *model {
 	return m
 }
 
+// levelRows is the rows the current level's cursor walks: the focused block's
+// own at the levels drawn as pages, and the body at the levels that ride the
+// shared viewport. It is levelOffset's sibling, so a leg that reads the
+// selection asks the level it is on rather than a field only one kind of level
+// fills.
+func levelRows(m *model) []recapRow {
+	if block, ok := m.recapFocusedBlock(); ok {
+		return block.spec.rows
+	}
+	return m.recapBody()
+}
+
+// levelBand is the current level's band height in the layout's sense: the band
+// the page divided among its blocks at the levels drawn as pages, and the shared
+// viewport's height at the levels that ride it. The two are the same number at
+// the same pane, which is what keeps a leg written against "the band" true of
+// either — but they are read from the level's own place rather than assumed.
+func levelBand(m *model) int {
+	if _, ok := m.recapFocusedBlock(); ok {
+		return m.recap.placement.height
+	}
+	return m.recap.vp.Height()
+}
+
 // selectedSpan is the selected row's place in the viewport's own unit: the
 // wrapped lines it covers, the band the viewport is showing and the offset in
-// between. It is measured with the very helpers the follow uses —
-// recapWrappedHeights over the lines the viewport received, at the width the
-// viewport wraps at — so the assertion reports on what the follow measured
-// rather than on a second arithmetic written beside it.
+// between. It is measured with the very helpers the follow uses — the composer's
+// own row-to-line table and the viewport's parsed lines at the levels drawn as
+// pages, and recapWrappedHeights over the lines the viewport received at the
+// levels that ride the shared viewport — so the assertion reports on what the
+// follow measured rather than on a second arithmetic written beside it.
 //
 // It fails the test when the level has no selectable row: a vacuous span would
 // make every assertion below pass for the wrong reason.
 func selectedSpan(t *testing.T, m *model) (top, bottom, offset, band int) {
 	t.Helper()
-	rows := m.recapBody()
+	rows := levelRows(m)
 	index := recapRowIndex(rows, m.recap.selectedID)
 	if index < 0 {
-		t.Fatalf("the cursor sits on no row of the body (selected %q):\n%q", m.recap.selectedID, rowTexts(rows))
+		t.Fatalf("the cursor sits on no row of the level (selected %q):\n%q", m.recap.selectedID, rowTexts(rows))
+	}
+	if block, ok := m.recapFocusedBlock(); ok {
+		// The composer's table, read exactly as the follow reads it: the row's
+		// first line is its start entry and its height is the distance to the next.
+		top = block.starts[index]
+		return top, block.starts[index+1] - 1, block.vp.YOffset(), block.vp.Height()
 	}
 	heights := recapWrappedHeights(m.recapLines(rows, m.recap.selectedID), recapBodyWidth(m.recap.vp))
 	top = 0
@@ -5113,9 +5817,9 @@ func TestRecapWrapFollow(t *testing.T) {
 	t.Run("the selected row stays inside the band at every tier width", func(t *testing.T) {
 		for _, width := range []int{80, 45, 30} {
 			for _, level := range []string{"root", "phase"} {
-				m := wrapModel(t, wrapFixture(wrappedName(25)), width, height)
-				if got := m.recap.vp.Height(); got != 10 {
-					t.Fatalf("%dx%d: the recap's band is %d rows, want 10", width, height, got)
+				m := wrapModel(t, wrapFixture(wrappedName(20)), width, height)
+				if got := levelBand(m); got != 10 {
+					t.Fatalf("%dx%d: the %s level's band is %d rows, want 10", width, height, level, got)
 				}
 				if level == "phase" {
 					enterFixturePhase(t, m, "2")
@@ -5129,15 +5833,15 @@ func TestRecapWrapFollow(t *testing.T) {
 				// moved the band with the key, never against it.
 				for _, step := range movementSteps() {
 					label := fmt.Sprintf("%d cells, %s level, %s", width, level, step.name)
-					before := m.recapResolved(m.recapBody())
-					offset := m.recap.vp.YOffset()
+					before := m.recapResolved(levelRows(m))
+					offset := levelOffset(m)
 					pressKey(m, step.msg)
-					after := m.recapResolved(m.recapBody())
+					after := m.recapResolved(levelRows(m))
 					if after != before {
 						assertSelectedVisible(t, m, label)
 						continue
 					}
-					ids := m.recapSelectableIDs(m.recapBody())
+					ids := m.recapSelectableIDs(levelRows(m))
 					if len(ids) == 0 {
 						t.Fatalf("%s: the press moved no cursor because the level has no path at all", label)
 					}
@@ -5149,7 +5853,7 @@ func TestRecapWrapFollow(t *testing.T) {
 					if after != want {
 						t.Errorf("%s: the press moved no cursor and left it on %q, want the end of the path (%q)", label, after, want)
 					}
-					scrolled := m.recap.vp.YOffset()
+					scrolled := levelOffset(m)
 					if delta > 0 && scrolled < offset {
 						t.Errorf("%s: the down key moved the offset backwards, %d -> %d", label, offset, scrolled)
 					}
@@ -5159,7 +5863,7 @@ func TestRecapWrapFollow(t *testing.T) {
 				}
 				// The walk really moved: a level whose cursor never left its first
 				// row would satisfy every assertion above vacuously.
-				if got := m.recapResolved(m.recapBody()); got == "" {
+				if got := m.recapResolved(levelRows(m)); got == "" {
 					t.Errorf("%d cells, %s level: the walk left no selection at all", width, level)
 				}
 			}
@@ -5171,8 +5875,8 @@ func TestRecapWrapFollow(t *testing.T) {
 		// presses reached everything, which is what makes them a sweep of the
 		// level rather than a repetition on one row.
 		for _, width := range []int{80, 45, 30} {
-			m := wrapModel(t, wrapFixture(wrappedName(25)), width, height)
-			rootIDs := m.recapSelectableIDs(m.recapBody())
+			m := wrapModel(t, wrapFixture(wrappedName(20)), width, height)
+			rootIDs := m.recapSelectableIDs(levelRows(m))
 			if len(rootIDs) != 3 {
 				t.Fatalf("%d cells: the root carries %d selectable rows, want the fixture's three phases", width, len(rootIDs))
 			}
@@ -5180,14 +5884,14 @@ func TestRecapWrapFollow(t *testing.T) {
 			for _, id := range rootIDs {
 				stepTo(t, m, id)
 				assertSelectedVisible(t, m, fmt.Sprintf("%d cells, root, %s", width, id))
-				seen[m.recapResolved(m.recapBody())] = true
+				seen[m.recapResolved(levelRows(m))] = true
 			}
 			if len(seen) != len(rootIDs) {
 				t.Errorf("%d cells: the root walk reached %d of %d phases: %v", width, len(seen), len(rootIDs), seen)
 			}
 
 			enterFixturePhase(t, m, "2")
-			phaseIDs := m.recapSelectableIDs(m.recapBody())
+			phaseIDs := m.recapSelectableIDs(levelRows(m))
 			if len(phaseIDs) != 11 {
 				t.Fatalf("%d cells: the phase page carries %d selectable rows, want its three headers and eight plans", width, len(phaseIDs))
 			}
@@ -5213,9 +5917,14 @@ func TestRecapWrapFollow(t *testing.T) {
 		// where it lives, in columns_test.go.
 		for _, width := range []int{45, 30} {
 			m := wrapModel(t, wrapFixture(wrappedName(120)), width, 6)
-			band := m.recap.vp.Height()
-			if band != 4 {
+			if band := levelBand(m); band != 4 {
 				t.Fatalf("%dx6: the recap's band is %d rows, want 4", width, band)
+			}
+			// The band the row has to fit inside is the drawn block's own: the
+			// border's two rules are not rows the follow can scroll a row through.
+			band := focusedBlock(t, m).vp.Height()
+			if band != 2 {
+				t.Fatalf("%dx6: the focused block's interior is %d rows, want 2", width, band)
 			}
 
 			top, bottom, offset, _ := selectedSpan(t, m)
@@ -5231,9 +5940,13 @@ func TestRecapWrapFollow(t *testing.T) {
 					width, top, offset)
 			}
 
-			// Up one row: the head is what the band aligns to when the movement
-			// comes from below, and its own offset is a wrapped-line sum the row
-			// index could not produce.
+			// Up onto the tall row from below: the head is what the band aligns to
+			// when the movement comes from below, and its own offset is a
+			// wrapped-line sum the row index could not produce. The walk is stated
+			// rather than assumed — the fixture's last phase stands below the tall
+			// one, and stepping onto it first is what makes the press a move from
+			// below.
+			stepTo(t, m, "3")
 			pressKey(m, keyMsg('k'))
 			top, bottom, offset, band = selectedSpan(t, m)
 			if top != offset {
@@ -5244,7 +5957,8 @@ func TestRecapWrapFollow(t *testing.T) {
 					width, bottom-top+1, band)
 			}
 
-			// Down again: the tail comes back into the band.
+			// Down onto the same row from above: the tail comes back into the band.
+			stepTo(t, m, "1")
 			pressKey(m, keyMsg('j'))
 			top, bottom, offset, band = selectedSpan(t, m)
 			if bottom != offset+band-1 || top >= offset {
@@ -5328,14 +6042,38 @@ type levelState struct {
 	slot   string
 }
 
-// snapshotLevel reads the current level's state the way a restore would.
+// levelOffset is the offset the level's body is scrolled to right now: the
+// focused block's own place where the level is drawn as a page, and the shared
+// viewport's at the levels that still ride it. The two halves are named rather
+// than merged because the levels migrate one at a time — the phase, plan and
+// build pages move onto the block path in the tasks that place their blocks.
+func levelOffset(m *model) int {
+	if block, ok := m.recapFocusedBlock(); ok {
+		return block.vp.YOffset()
+	}
+	return m.recap.vp.YOffset()
+}
+
+// storedOffset is the offset a slot holds: the entry's own pair at the levels
+// that ride the shared viewport, and the focused block's place at the levels
+// that are drawn as pages.
+func storedOffset(entry recapOffset) int {
+	if entry.places == nil {
+		return entry.offset
+	}
+	return entry.places[entry.focus].offset
+}
+
+// snapshotLevel reads the current level's state the way a restore would: the
+// cursor as the level resolves it against the rows it walks, and the offset as
+// the drawing path it is on holds it.
 func snapshotLevel(m *model) levelState {
 	return levelState{
 		level:  m.recap.level,
 		phase:  m.recap.phaseID,
 		plan:   m.recap.planID,
-		cursor: m.recapResolved(m.recapBody()),
-		offset: m.recap.vp.YOffset(),
+		cursor: m.recapResolved(m.recapCursorRows()),
+		offset: levelOffset(m),
 		slot:   m.recapSlot(),
 	}
 }
@@ -5359,34 +6097,38 @@ func TestRecapCursorFollow(t *testing.T) {
 	// into its own body. Every level is left at a state its own default is not.
 	walk := func(t *testing.T, width int) (m *model, root, phase, plan levelState) {
 		t.Helper()
-		m = wrapModel(t, followFixture(), width, 8)
-		if got := m.recap.vp.Height(); got != 6 {
-			t.Fatalf("%dx8: the recap's band is %d rows, want 6", width, got)
+		m = wrapModel(t, followFixture(), width, 5)
+		// The root's band is the placement's now; the phase and plan pages below
+		// still ride the shared viewport, whose band the same message sized.
+		if got := m.recap.placement.height; got != 3 {
+			t.Fatalf("%dx5: the root's band is %d rows, want 3", width, got)
+		}
+		if got := m.recap.vp.Height(); got != 3 {
+			t.Fatalf("%dx5: the pages on the shared viewport have a band of %d rows, want 3", width, got)
 		}
 		// The default cursor is the fixture's first phase; the walk moves off it so
-		// a recompute and a restore cannot coincide. The root's scroll position is
-		// established with the fall-through past the cursor path (B-1, WINDOWS
-		// #36) rather than with a cursor move: at 80 cells the root's sections are
-		// two columns, so its phases sit inside the band and no cursor move
-		// reaches the band's edge there.
-		if got := m.recapResolved(m.recapBody()); got != "1" {
-			t.Fatalf("%dx8: the root opens on %q, want the fixture's first phase", width, got)
+		// a recompute and a restore cannot coincide, and at this tier the move is
+		// itself what gives the root a scroll: the band's three rows leave the
+		// Phases block a single interior row against the fixture's three phase
+		// rows, so the follow carries the block's band off its top. Both halves of
+		// the place are the focused block's now (D-06's per-block place).
+		if got := m.recapResolved(m.recapCursorRows()); got != "1" {
+			t.Fatalf("%dx5: the root opens on %q, want the fixture's first phase", width, got)
 		}
-		scrollRecapBand(t, m)
 		stepTo(t, m, "2")
 		root = snapshotLevel(m)
 		if root.offset == 0 {
-			t.Fatalf("%dx8: the root sits at offset 0, so its restore assertion would be vacuous", width)
+			t.Fatalf("%dx5: the root sits at offset 0, so its restore assertion would be vacuous", width)
 		}
 
 		enterFixturePhase(t, m, "2")
 		stepTo(t, m, "02-08")
 		phase = snapshotLevel(m)
 		if phase.offset == 0 {
-			t.Fatalf("%dx8: the phase page sits at offset 0, so its restore assertion would be vacuous", width)
+			t.Fatalf("%dx5: the phase page sits at offset 0, so its restore assertion would be vacuous", width)
 		}
 		if root.offset == phase.offset {
-			t.Fatalf("%dx8: both levels sit at offset %d, so a shared offset could not be told from separate ones", width, root.offset)
+			t.Fatalf("%dx5: both levels sit at offset %d, so a shared offset could not be told from separate ones", width, root.offset)
 		}
 
 		pressKey(m, enterMsg())
@@ -5395,10 +6137,10 @@ func TestRecapCursorFollow(t *testing.T) {
 		}
 		plan = snapshotLevel(m)
 		if plan.offset == 0 {
-			t.Fatalf("%dx8: the plan page sits at offset 0, so its restore assertion would be vacuous", width)
+			t.Fatalf("%dx5: the plan page sits at offset 0, so its restore assertion would be vacuous", width)
 		}
 		if plan.cursor != "" || plan.level != recapLevelPlan {
-			t.Fatalf("%dx8: the plan page came back as %+v, want the reader's level with no cursor", width, plan)
+			t.Fatalf("%dx5: the plan page came back as %+v, want the reader's level with no cursor", width, plan)
 		}
 		return m, root, phase, plan
 	}
@@ -5408,51 +6150,58 @@ func TestRecapCursorFollow(t *testing.T) {
 			m, root, phase, plan := walk(t, width)
 
 			pressKey(m, escMsg())
-			assertLevel(t, m, phase, fmt.Sprintf("%dx8: after the first Esc", width))
+			assertLevel(t, m, phase, fmt.Sprintf("%dx5: after the first Esc", width))
 			pressKey(m, escMsg())
-			assertLevel(t, m, root, fmt.Sprintf("%dx8: after the second Esc", width))
+			assertLevel(t, m, root, fmt.Sprintf("%dx5: after the second Esc", width))
 
 			// The three levels' states live under three slots: the root's, the
 			// phase's and the plan page's.
 			for slot, want := range map[string]levelState{"root": root, "phase:2": phase, "plan:02-08": plan} {
 				got, ok := m.recap.cursors[slot]
 				if !ok {
-					t.Fatalf("%dx8: the recap stored no %q slot: %+v", width, slot, m.recap.cursors)
+					t.Fatalf("%dx5: the recap stored no %q slot: %+v", width, slot, m.recap.cursors)
 				}
-				if got != (recapOffset{cursor: want.cursor, offset: want.offset}) {
-					t.Errorf("%dx8: the %q slot holds %+v, want cursor %q at offset %d", width, slot, got, want.cursor, want.offset)
+				if got.cursor != want.cursor || storedOffset(got) != want.offset {
+					t.Errorf("%dx5: the %q slot holds cursor %q at offset %d, want cursor %q at offset %d",
+						width, slot, got.cursor, storedOffset(got), want.cursor, want.offset)
 				}
 			}
 
 			// Descending again finds the plan page where the reader left it: the
 			// level with no cursor is the one a recompute could only reset.
 			pressKey(m, enterMsg())
-			assertLevel(t, m, phase, fmt.Sprintf("%dx8: descending into the phase again", width))
+			assertLevel(t, m, phase, fmt.Sprintf("%dx5: descending into the phase again", width))
 			pressKey(m, enterMsg())
 			got := snapshotLevel(m)
 			if got.level != recapLevelPlan || got.offset != plan.offset {
-				t.Errorf("%dx8: the plan page came back as %+v, want offset %d", width, got, plan.offset)
+				t.Errorf("%dx5: the plan page came back as %+v, want offset %d", width, got, plan.offset)
 			}
 		}
 	})
 
-	t.Run("the Tab cycle leaves the walked level untouched", func(t *testing.T) {
+	t.Run("the view cycle leaves the walked level untouched", func(t *testing.T) {
 		for _, width := range []int{80, 45, 30} {
-			m, _, phase, _ := walk(t, width)
+			m, root, phase, _ := walk(t, width)
+			// The way out of the recap is the root's Esc — below the root the key
+			// ascends, and Tab cycles the blocks rather than the views — so the walk
+			// climbs back up first and the level the switch must preserve is the
+			// root's, the one place the reader can leave from.
 			pressKey(m, escMsg())
-			want := snapshotLevel(m)
+			assertLevel(t, m, phase, fmt.Sprintf("%dx5: after the first Esc", width))
+			pressKey(m, escMsg())
+			assertLevel(t, m, root, fmt.Sprintf("%dx5: after the second Esc", width))
 
-			pressKey(m, tabMsg())
+			pressKey(m, escMsg())
 			if m.view != viewLog {
-				t.Fatalf("%dx8: Tab left the model on view %v, want the log", width, m.view)
+				t.Fatalf("%dx5: the root's Esc left the model on view %v, want the log", width, m.view)
 			}
 			pressKey(m, tabMsg())
 			if m.view != viewRecap {
-				t.Fatalf("%dx8: the second Tab left the model on view %v, want the recap", width, m.view)
+				t.Fatalf("%dx5: the log's Tab left the model on view %v, want the recap", width, m.view)
 			}
-			assertLevel(t, m, want, fmt.Sprintf("%dx8: after the Tab cycle", width))
-			if want.level != recapLevelPhase || want.cursor != phase.cursor {
-				t.Fatalf("%dx8: the walk did not leave the phase level, so the cycle assertion is about the wrong level: %+v", width, want)
+			assertLevel(t, m, root, fmt.Sprintf("%dx5: after the view cycle", width))
+			if root.offset == 0 || root.cursor == "" {
+				t.Fatalf("%dx5: the walk left the root at its default, so the cycle assertion is vacuous: %+v", width, root)
 			}
 		}
 	})
@@ -5518,9 +6267,11 @@ func TestRecapLifetime(t *testing.T) {
 			t.Fatalf("the retry built %d planning sources in all, want the running one reused", built)
 		}
 
-		pressKey(m, tabMsg())
+		// The recap's own Tab walks the block focus now; the key that leaves the
+		// view is the root's Esc, through the same teardown.
+		pressKey(m, escMsg())
 		if m.view != viewLog {
-			t.Fatalf("Tab left the model on view %v, want the log", m.view)
+			t.Fatalf("Esc left the model on view %v, want the log", m.view)
 		}
 		if _, _, closes := stub.counts(); closes != 1 {
 			t.Fatalf("leaving the recap closed the source %d times, want 1", closes)
@@ -5617,9 +6368,9 @@ func TestRecapLifetime(t *testing.T) {
 
 		// Leaving closes the source: the log view reads nothing, and the tree it
 		// is no longer watching says nothing.
-		pressKey(m, tabMsg())
+		pressKey(m, escMsg())
 		if m.view != viewLog {
-			t.Fatalf("Tab left the model on view %v, want the log", m.view)
+			t.Fatalf("Esc left the model on view %v, want the log", m.view)
 		}
 		if m.planningRunning() != nil {
 			t.Fatal("the planning source outlived the view that owned it")
@@ -5678,12 +6429,13 @@ func TestRecapLifetime(t *testing.T) {
 			t.Fatalf("the banner left the frame after a failed retry:\n%s", frame)
 		}
 
-		// The verdict survives the view switch — it is a fact about the last
+		// The verdict survives the leave — it is a fact about the last
 		// registration — while the log frame, which owns no planning source,
-		// draws no planning banner at all.
-		pressKey(m, tabMsg())
+		// draws no planning banner at all. Esc is the leaving key now: Tab
+		// walks the recap's blocks instead.
+		pressKey(m, escMsg())
 		if !m.planningDegraded {
-			t.Fatal("the view switch cleared the registration verdict")
+			t.Fatal("the leave cleared the registration verdict")
 		}
 		logFrame := strings.TrimSuffix(m.render(), "\n")
 		assertFrameFits(t, logFrame, 80, 24)
