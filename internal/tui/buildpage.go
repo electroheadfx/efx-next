@@ -5,8 +5,10 @@ package tui
 // owns the scrolling, the frame and the keys, and Enter and Escape reach it
 // through the same handlers as every other page.
 //
-// It builds []recapRow through the same helpers the other bodies use, so
-// recapRows, recapPublish and the viewport accept it without knowing it exists.
+// It builds []recapRow through the same helpers the other bodies use, so the
+// page builder, recapPublish and the block viewport accept it without knowing it
+// exists. The command's name is the block's title, so the rows no longer lead
+// with a heading of their own.
 // The retained diagnostics are rendered as they were captured: the runner
 // sanitized each line at the parse boundary, before the classifier and before
 // retention, so Result.Errors is safe by construction and a second pass here
@@ -37,23 +39,23 @@ const (
 )
 
 // buildPageRows is the output page for the command the level is showing: the
-// heading its siblings lead with, the run's outcome, the retained diagnostics,
-// and the two closing notices — how many lines the reader had to shorten, and
-// how many accepted diagnostics did not fit. Both are stated from the result's
-// own tally rather than from a comparison against the retained lines, so neither
-// notice and the capture can disagree about what was cut or dropped.
+// run's outcome, the retained diagnostics, and the two closing notices — how
+// many lines the reader had to shorten, and how many accepted diagnostics did
+// not fit. Both are stated from the result's own tally rather than from a
+// comparison against the retained lines, so neither notice and the capture can
+// disagree about what was cut or dropped.
 //
 // The outcome line is composed from the result alone and carries no age: the
 // page is built when the level is entered and the age lives on the measured line
 // the reader left, which is the line that is recomposed as the instant moves.
 func (m *model) buildPageRows() []recapRow {
-	rows := recapTextRows(m.recapSectionHeader(m.recap.run.label()))
+	var rows []recapRow
 	r := m.measuredRun(m.recap.run)
 	if !r.held {
 		// reachable only if a page were opened with nothing behind it, which the
 		// row's identity rule prevents; it exists so the page states its own
-		// emptiness instead of rendering a heading over nothing.
-		return append(rows, recapTextRows(m.buildPageDim(buildPageNoRun))...)
+		// emptiness instead of rendering an outcome over nothing.
+		return recapTextRows(m.buildPageDim(buildPageNoRun))
 	}
 	rows = append(rows, recapTextRows(m.buildPageDim(m.buildPageOutcome(r.res)))...)
 	if len(r.res.Errors) == 0 {

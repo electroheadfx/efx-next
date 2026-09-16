@@ -151,8 +151,8 @@ func discardRefreshArtifact(t *testing.T, m *model) {
 	// The rows are recomposed and the body is deliberately not rebuilt: the
 	// landing parse republishes the body a moment later, and a second publish
 	// after the cursor has been placed would re-follow a row taller than the band
-	// back to its head — recapFollowCursor's two rules are mutually unsatisfiable
-	// for such a row, so a republish is not idempotent there.
+	// back to its head — the follow's two rules are mutually unsatisfiable for
+	// such a row (recapFollowFocused), so a republish is not idempotent there.
 	m.refreshMeasuredAges(m.now())
 }
 
@@ -1542,11 +1542,15 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// wave blocks now — the flat report's rows are gone, and the page's
 			// footer is task 1's ladder.
 			"golden-recap-phase-80x24.golden": "912691de7557bda10b018acd65d9893dca164b076ad76f20173e7c605ba035e3",
-			// Footer only: the plan page's body is byte-identical, ladder only.
-			"golden-recap-plan-80x24.golden": "864d49e36322bb1fd5cc0511d9aed723e884f3d6a86e95ebfbb9c8a93c3feb00",
-			// Footer only: the build page's body is byte-identical, ladder only —
-			// and the run bindings keep their rungs beside it.
-			"golden-buildoutput-80x24.golden": "f4ce295498749b9e88a8764e82b39397369868e2f3a797c74cdb9c6c1b0b38e6",
+			// Third reason (task 3 placed the page): the 80x24 plan frame is the
+			// identity head, the three-figure band and the two columns of blocks
+			// now — the flat body's rows and its footer are gone, and the page
+			// draws inside boxes the way the phase page above it does.
+			"golden-recap-plan-80x24.golden": "9d52205b233048cb11e46259db8c53d18ac3a998f9505235300b21d630419580",
+			// Third reason (task 3 placed the page): the 80x24 output frame is one
+			// boxed block titled from its command now, its heading row lifted into
+			// the box's top rule, with the footer's ladder beneath it.
+			"golden-buildoutput-80x24.golden": "aefdc1cb773ced5a17126aaa4cc9920393a468316290dda04ef59552d40e0b62",
 			// The stacked root and the new ladder: the blocks stack in the
 			// design's order with the KPI block's window at the band's head.
 			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
@@ -2013,7 +2017,7 @@ func TestGoldenRecapMeasuredBuild(t *testing.T) {
 	page := renderRecapFrame(t, m, 80, 24)
 	goldenBytes(t, "golden-buildoutput-80x24", page, render.Profile{})
 	for _, want := range []string{
-		m.recapSectionHeader(runBuild.label()),
+		recapBuildTitle(runBuild),
 		m.buildPageOutcome(plantedRunResult()),
 		plantedRunResult().Errors[0],
 		plantedRunResult().Errors[1],
@@ -2106,7 +2110,7 @@ func tornFixture() gsd.Model {
 
 // problemFixture is a well-formed parse carrying a structural problem: the
 // vocabulary-drift case D-15 keeps out of the freshness badges, because it rode
-// the ordinary parse and belongs to the Attention section.
+// the ordinary parse and belongs to the Warming section.
 func problemFixture() gsd.Model {
 	m := gsd.Model{
 		Project: gsd.Project{Root: "/tmp/efx-next", HasPlanning: true},
@@ -2165,7 +2169,7 @@ func TestGoldenRecapUpdating(t *testing.T) {
 // read never displaces the model on screen, never blanks it and never passes
 // unnoticed — the badge discloses the lag and only a clean publication clears
 // it. The structural-problem leg pins the decision's other half: trouble inside
-// a well-formed parse is the Attention section's business, not the badge's.
+// a well-formed parse is the Warming section's business, not the badge's.
 func TestTornKeepsLastGood(t *testing.T) {
 	t.Run("a torn parse keeps the good model's frame and raises the badge", func(t *testing.T) {
 		m := switchTestModel(t, 24)
@@ -2255,13 +2259,13 @@ func TestTornKeepsLastGood(t *testing.T) {
 		if zone := footerRow(frame); strings.Contains(zone, staleLabel) || strings.Contains(zone, updatingLabel) {
 			t.Errorf("the frame's state zone carries a freshness literal over a well-formed parse:\n%s", zone)
 		}
-		// The Attention section is the root's second column, and the statement is
+		// The Warming block is the root's second column, and the statement is
 		// wider than that column at 80 cells: it is asserted at logical-line
 		// resolution, where the frame's own cells stitched back give the line the
 		// model composed. The no-badge assertion above stands on the frame's bytes.
 		_, right := foldColumns(t, m)
 		if !strings.Contains(strings.Join(right, "\n"), "parse problems: 1 (0 high, 0 medium, 1 low)") {
-			t.Errorf("the structural problem did not render in the attention section:\n%s", strings.Join(right, "\n"))
+			t.Errorf("the structural problem did not render in the Warming section:\n%s", strings.Join(right, "\n"))
 		}
 	})
 }
@@ -3149,9 +3153,10 @@ func TestRecapKPIRules(t *testing.T) {
 			// The state page: the heading opens the frame's body and the ladder
 			// is its own.
 			"golden-recap-empty-80x24.golden": "a47e3429b0026456280c2c2b128a9aec8aa0f18a3b606b8e3ed2b2df109a9fe2",
-			// The plan page: body byte-identical under the legacy path, the last
-			// row the new ladder.
-			"golden-recap-plan-80x24.golden": "864d49e36322bb1fd5cc0511d9aed723e884f3d6a86e95ebfbb9c8a93c3feb00",
+			// The plan page: a second, distinct reason — task 3 placed the page, so
+			// its body is the identity head, the card band and the two columns of
+			// blocks rather than the legacy path's flat rows.
+			"golden-recap-plan-80x24.golden": "9d52205b233048cb11e46259db8c53d18ac3a998f9505235300b21d630419580",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -3642,15 +3647,14 @@ func TestMeasuredLineShape(t *testing.T) {
 		}
 		// The block's own interior is the width the composer wrapped the rows to:
 		// the arithmetic is read there rather than from a width computed beside
-		// it, and a height of one is "this line did not wrap", measured the way
-		// the wrapping ladder measures it.
+		// it, and a line inside that interior is "this line did not wrap", measured
+		// the way the wrapping ladder measures it.
 		kpi := placedBlock(t, m, recapBlockKPI)
 		interior := kpi.w - render.BoxInset
 		for _, line := range strings.Split(m.measured.buildRow, "\n") {
-			heights := recapWrappedHeights([]string{line}, interior)
-			if len(heights) != 1 || heights[0] != 1 {
-				t.Fatalf("the run's line %q takes %v wrapped rows at %d cells, want the one it states its facts on",
-					line, heights, interior)
+			if got := ansi.StringWidth(line); got > interior {
+				t.Fatalf("the run's line %q measures %d cells at the %d-cell interior, want the one row it states its facts on",
+					line, got, interior)
 			}
 			if got := lipglossWidth(line); got > width {
 				t.Errorf("the run's line is %d cells wide, want it inside the %d-cell tier", got, width)
@@ -3697,8 +3701,14 @@ func TestBuildOutputPage(t *testing.T) {
 				t.Errorf("the page does not carry %q:\n%q", w, texts)
 			}
 		}
-		if got := texts[0]; got != "build" {
-			t.Errorf("the page's first row is %q, want the command's own heading", got)
+		// The command's own heading is the block's title now, so the rows open on
+		// the outcome rather than repeating it: a row reading "build" here would be
+		// the page naming its command twice.
+		if got := texts[0]; got != "exit 1 · 3s · 3 errors · generic" {
+			t.Errorf("the page's first row is %q, want the run's outcome", got)
+		}
+		if got := placedBlock(t, m, recapBlockBuild).spec.title; got != recapBuildTitle(runBuild) {
+			t.Errorf("the page's block is titled %q, want the command's own heading %q", got, recapBuildTitle(runBuild))
 		}
 		// The count and the retained lines disagree on purpose: three counted,
 		// two held, one dropped. A page that derived either from the other would
@@ -3862,8 +3872,11 @@ func TestBuildPageNavigation(t *testing.T) {
 			t.Fatalf("Enter left the recap at level %v run %v, want the build's page",
 				m.recap.level, m.recap.run)
 		}
-		if !m.recapScrollsViewport() {
-			t.Error("the output page does not scroll its viewport, so its keys move a cursor it has none of")
+		// The page is one placed block, which is what makes its movement keys
+		// scroll: they reach this block's viewport and no cursor, because the
+		// block carries no selectable row for a cursor to walk.
+		if block, ok := m.recapFocusedBlock(); !ok || block.spec.id != recapBlockBuild {
+			t.Fatalf("the output page's focused block is %+v, want the page's one output block", block.spec)
 		}
 		if !strings.Contains(m.recapBreadcrumb(), runBuild.label()) {
 			t.Errorf("the breadcrumb %q does not name the page while it is open", m.recapBreadcrumb())
@@ -4472,10 +4485,10 @@ func foldColumns(t *testing.T, m *model) (left, right []string) {
 // clause at logical-line resolution: the interior lines beneath the figure are
 // joined with the single space the block's wrap drops at a break, so the clause
 // is the sentence the model composed rather than the pieces the drawn width made
-// of it. The card is drawn at recapCardWidth — the body in a stacked frame, the
-// left column when the root folds — so a clause that reads as one line in one
-// pane is two in another, and a gate asserting the drawn lines would be
-// asserting the wrap.
+// of it. The card is drawn across the card band — three across when the band
+// opens, stacked below it — so a clause that reads as one line in one pane is
+// two in another, and a gate asserting the drawn lines would be asserting the
+// wrap.
 //
 // It fails when the row is not a card: the figure-less statement a failure arm
 // composes is one plain line, which is the shape measuredCardContent keeps apart.
@@ -4494,9 +4507,9 @@ func enterMsg() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyEnter} }
 func escMsg() tea.KeyPressMsg   { return tea.KeyPressMsg{Code: tea.KeyEsc} }
 
 // cursorOwner names the page block whose rows carry id, or "" when no block
-// does. The cursor walks one block's path at the framed levels, so a leg that
-// reaches for an id outside the focused block has to know which block to hand
-// the keyboard to; the walk between blocks is the Tab cycle, never a jump.
+// does. The cursor walks one block's path — the focused block's — so a leg that
+// reaches for an id outside it has to know which block to hand the keyboard to;
+// the walk between blocks is the Tab cycle, never a jump.
 func cursorOwner(m *model, id string) string {
 	for _, spec := range m.recapLevelPage().blocks {
 		if recapRowIndex(spec.rows, id) >= 0 {
@@ -4510,16 +4523,14 @@ func cursorOwner(m *model, id string) string {
 // movement key — the user's path, never a direct write of recap.selectedID — and
 // fails the test when id is not on the level's cursor path.
 //
-// At the framed levels the id's block is focused first, because the path a
-// movement key walks is the focused block's own: a leg that reaches for a row of
-// another block would otherwise press j inside the block the keyboard is in and
-// land on a row of that block, which is a walk the reader could not make either.
+// The id's block is focused first, because the path a movement key walks is the
+// focused block's own: a leg that reaches for a row of another block would
+// otherwise press j inside the block the keyboard is in and land on a row of
+// that block, which is a walk the reader could not make either.
 func stepTo(t *testing.T, m *model, id string) {
 	t.Helper()
-	if m.recapFramed() {
-		if owner := cursorOwner(m, id); owner != "" && owner != m.recap.focus {
-			focusBlock(t, m, owner)
-		}
+	if owner := cursorOwner(m, id); owner != "" && owner != m.recap.focus {
+		focusBlock(t, m, owner)
 	}
 	rows := m.recapCursorRows()
 	ids := m.recapSelectableIDs(rows)
@@ -4610,6 +4621,70 @@ func rowTexts(rows []recapRow) []string {
 		texts = append(texts, row.text)
 	}
 	return texts
+}
+
+// recapBody is a gate's reader of a level's content rows: the current level's
+// page flattened — every block's rows in stack order, which is exactly what the
+// composer draws inside the band — with the refused configuration's statement
+// above them. The page's head and card band are chrome the composer spends above
+// the band, so they are not rows and are not flattened here.
+//
+// It is a test-side reader and not a production path: production draws the
+// composed frame (recapPublish, recapBodyLines), and this flattens the very page
+// that frame was placed from, so a gate that reads it reads the page's content
+// without measuring the frame's boxes.
+//
+// A state the reader can be in before any model lands — a failed registration, a
+// parse still running, a directory that is not a GSD project — is the view's
+// state and not a level's, so it is answered here as recapPage answers it
+// (rule 11). Without that arm a gate reading a pre-page state would read a
+// report out of a model that never landed.
+//
+// The statement is prepended rather than substituted, and it rides above the rows
+// rather than replacing them: a configuration the loader refused is a fact about
+// the project, not about the page the reader happens to be on, and it disables
+// the feature rather than the dashboard — blanking a working report would trade
+// one silence for another (A-05-18, T-05-43).
+func (m *model) recapBody() []recapRow {
+	var rows []recapRow
+	if m.recapPrePage() {
+		rows = m.recapPrePageRows()
+	} else {
+		rows = m.recapRows()
+	}
+	if m.measured.configErr != nil {
+		rows = append(m.recapStatementRows(), rows...)
+	}
+	return rows
+}
+
+// recapRows is the current level's rows, flat: the level page's blocks
+// concatenated in stack order. It is deliberately the flattening of the very
+// page the placement placed, so a gate that reads it reads the page's own rows
+// rather than a second build of them.
+func (m *model) recapRows() []recapRow {
+	blocks := m.recapLevelPage().blocks
+	rows := make([]recapRow, 0, len(blocks)*4)
+	for i := range blocks {
+		rows = append(rows, blocks[i].rows...)
+	}
+	return rows
+}
+
+// recapMarkerText is a selected row's text with its leading two cells removed:
+// the row's own indent, or the rail of the block it sits inside — the same two
+// cells the marker spends, so the body text keeps its column whichever of the
+// two the row is drawn with. The rail is matched through render.BoxRailPrefix,
+// the exact prefix the block primitive writes, so the two cannot drift.
+//
+// It is the production rule read from the test side: the composer applies it
+// through recapReplaceRail, and the gates compare the drawn line with the text
+// this returns.
+func (m *model) recapMarkerText(text string) string {
+	if body, ok := strings.CutPrefix(text, render.BoxRailPrefix(m.profile)); ok {
+		return body
+	}
+	return strings.TrimPrefix(text, render.RecapIndent)
 }
 
 // strippedRowTexts is a row list's text with the SGR taken back off: the
@@ -5107,7 +5182,7 @@ func TestRecapPhaseBody(t *testing.T) {
 			}
 		}
 		if strings.Contains(got, render.RecapHeadingWarming) {
-			t.Errorf("the frozen phase frame carries the root's Attention section:\n%s", got)
+			t.Errorf("the frozen phase frame carries the root's Warming section:\n%s", got)
 		}
 		// Colour is the designed overlay, never the designed content: a
 		// regeneration cannot write an escape byte into the monochrome fixture
@@ -5270,12 +5345,10 @@ func TestRecapPlanPage(t *testing.T) {
 		m, parsed := recapFixtureModel(t)
 		enterFixturePlan(t, m, "2", "02-01")
 
-		// The page's rows, whole: the frame at 24 rows shows the head of a page
-		// this long, so the sections are asserted where they are all present.
+		// The page's blocks, whole: the frame at 24 rows shows the band's head of a
+		// page this long, so the blocks are asserted where they are all present.
 		body := strings.Join(rowTexts(m.recapBody()), "\n")
 		for _, want := range []string{
-			"Plan 02-01",
-			"file: 02-01-PLAN.md",
 			"status: ",
 			"wave: 2",
 			"depends_on:",
@@ -5299,6 +5372,24 @@ func TestRecapPlanPage(t *testing.T) {
 		if !strings.Contains(body, "status: "+plan.Status) {
 			t.Errorf("the page does not carry the model's derived status %q:\n%s", plan.Status, body)
 		}
+		// The identity is the page's head — the two rows drawn above the band,
+		// unboxed — and the band is the plan's three figures.
+		head := strings.Join(rowTexts(m.recapLevelPage().head), "\n")
+		for _, want := range []string{"Plan 02-01", "file: 02-01-PLAN.md"} {
+			if !strings.Contains(head, want) {
+				t.Errorf("the plan page's head lacks %q:\n%s", want, head)
+			}
+		}
+		for _, card := range []struct{ title, figure string }{
+			{recapCardStatus, plan.Status},
+			{recapCardWave, "2"},
+			{recapCardAutonomy, "human"},
+		} {
+			if got := pageCard(t, m, card.title); got.figure != card.figure {
+				t.Errorf("the band's %s card reads %q, want the figure the model publishes: %q",
+					card.title, got.figure, card.figure)
+			}
+		}
 		// The page restates the root's sections nowhere.
 		if strings.Contains(body, render.RecapHeadingPosition) {
 			t.Errorf("the plan page carries the root's Position section:\n%s", body)
@@ -5309,23 +5400,32 @@ func TestRecapPlanPage(t *testing.T) {
 		m, _ := recapFixtureModel(t)
 		enterFixturePlan(t, m, "2", "02-01")
 
-		// The page is longer than the band, so the tail is reached by scrolling —
-		// and it is reached: nothing on the page is unreachable at 80x24.
-		for i := 0; i < 20 && !m.recap.vp.AtBottom(); i++ {
-			pressKey(m, tea.KeyPressMsg{Code: tea.KeyPgDown})
-		}
-		if !m.recap.vp.AtBottom() {
-			t.Fatal("the plan page never reached its bottom in a 24-row pane")
+		// The page is a band of blocks, each scrolled on its own: the tail of every
+		// block is reached by walking the focus cycle onto it and pressing a
+		// movement key the cursor cannot consume, which is the block's own key. The
+		// page has no selectable row at all, so every movement key is that key.
+		for _, id := range m.recap.placement.order {
+			focusBlock(t, m, id)
+			vp := m.recapFocusedVP()
+			for i := 0; i < 40 && !vp.AtBottom(); i++ {
+				pressKey(m, tea.KeyPressMsg{Code: tea.KeyPgDown})
+			}
+			if !vp.AtBottom() {
+				t.Fatalf("the %q block never reached its bottom in a 24-row pane", id)
+			}
 		}
 		frame := m.render()
-		for _, want := range []string{"prohibitions:", "coverage: 0/1 plan", "summary: " + recapNone} {
+		for _, want := range []string{"autonomous: false", "prohibitions:", "coverage: 0/1 plan", "summary: " + recapNone} {
 			if !strings.Contains(frame, want) {
 				t.Errorf("scrolling to the bottom did not reach %q:\n%s", want, frame)
 			}
 		}
-		// The scroll went through the recap's own viewport and nowhere else (D-04).
-		if m.recap.vp.XOffset() != 0 {
-			t.Errorf("the plan page's viewport carries a horizontal offset %d", m.recap.vp.XOffset())
+		// The scrolls went through the blocks' own viewports and nowhere else (D-04):
+		// no block carries a horizontal offset after them.
+		for _, block := range m.recap.placement.blocks {
+			if block.vp.XOffset() != 0 {
+				t.Errorf("the %q block carries a horizontal offset %d", block.spec.id, block.vp.XOffset())
+			}
 		}
 	})
 
@@ -5336,13 +5436,24 @@ func TestRecapPlanPage(t *testing.T) {
 		got := renderRecapFrame(t, m, 80, 24)
 		goldenBytes(t, "golden-recap-plan-80x24", got, render.Profile{})
 
+		// The page's own shape: the identity head, the three-figure band, and the
+		// two columns — the execution facts and the must-haves on the left, the
+		// summary on the right.
 		for _, want := range []string{
 			"recap > efx-next > 02 Fixture Phase > 02-01",
 			"Plan 02-01",
 			"file: 02-01-PLAN.md",
+			"Status",
+			"Wave",
+			"Autonomy",
+			"Execution",
+			"Must haves",
+			"Summary",
+			"status: ",
 			"wave: 2",
 			"depends_on:",
-			"autonomous: false",
+			"must_haves:",
+			"coverage: 0/1 plan",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("the frozen plan frame lacks %q:\n%s", want, got)
@@ -5351,13 +5462,10 @@ func TestRecapPlanPage(t *testing.T) {
 		if strings.ContainsRune(got, '\x1b') {
 			t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
 		}
-		// The coverage statement this task added sits in the summary block at the
-		// page's tail, below the 80x24 band: the frozen head is byte-identical to
-		// 04-02's frame and the line is reached by scrolling (asserted in the
-		// reachability leg). A frozen head that suddenly carried it would mean the
-		// page's blocks moved, which this plan did not do.
-		if strings.Contains(got, "coverage: 0/1 plan") {
-			t.Errorf("the coverage line reached the frozen page head, which this plan did not move:\n%s", got)
+		// The two columns are the page's own layout, not a wrap artifact: the
+		// composer joined two runs, which the placement's drawn blocks state.
+		if got := placedColumnCount(m.recap.placement); got != 2 {
+			t.Errorf("the plan page joined %d columns at 80 cells, want the two its blocks declare", got)
 		}
 		assertRecapFits(t, m)
 	})
@@ -5521,8 +5629,12 @@ func TestRecapPlanPage(t *testing.T) {
 		if !strings.Contains(frame, "[31m") {
 			t.Errorf("the hostile dependency did not reach the page as text:\n%q", frame)
 		}
-		if !strings.Contains(frame, "tab separated") {
-			t.Errorf("the hostile dependency's tab did not become a space:\n%q", frame)
+		// The second dependency is below the block's window at 80x24, so the tab's
+		// replacement is read from the block's own content — the lines the composer
+		// wrapped — rather than from the frame that shows the window's head.
+		content := placedBlock(t, m, recapBlockExecution).vp.GetContent()
+		if !strings.Contains(content, "tab separated") {
+			t.Errorf("the hostile dependency's tab did not become a space:\n%q", content)
 		}
 	})
 }
@@ -5581,8 +5693,14 @@ func TestRecapPlanPageFallsBack(t *testing.T) {
 		m, _ := recapFixtureModel(t)
 		enterFixturePlan(t, m, "2", "02-01")
 
+		// The identity is the page's head — the rows drawn above the band — and the
+		// blocks are the plan's own sections.
+		head := strings.Join(rowTexts(m.recapLevelPage().head), "\n")
+		if !strings.Contains(head, "Plan 02-01") {
+			t.Errorf("the plan page stopped naming the plan it is on:\n%s", head)
+		}
 		body := strings.Join(rowTexts(m.recapBody()), "\n")
-		if !strings.Contains(body, "Plan 02-01") {
+		if !strings.Contains(body, "must_haves:") {
 			t.Errorf("the plan page stopped rendering the plan it is on:\n%s", body)
 		}
 		if body == rootRows(m) {
@@ -5686,21 +5804,49 @@ func TestRecapRoundTrip(t *testing.T) {
 		frame := m.render()
 		assertFrameFits(t, frame, 45, 24)
 
-		// The tails: a fragment that only survives if the line wrapped. The long
-		// dependency's tail and the summary's longest path both have to be on
-		// screen, at the far end of lines far wider than the pane.
-		for _, want := range []string{"package/file.go", "the page renders every published field"} {
-			if !strings.Contains(frame, want) {
-				t.Errorf("the 45-cell plan frame cut %q:\n%s", want, frame)
+		// Below the shared fold the page stacks its blocks in one column, and the
+		// placement says so rather than a second copy of the rule.
+		if got := placedColumnCount(m.recap.placement); got != 1 {
+			t.Errorf("the plan page joined %d columns at 45 cells, want the one the fold leaves", got)
+		}
+
+		// The tails: fragments that only survive if the line wrapped rather than being
+		// cut. Each is read from the block that carries it, with the wrap the composer
+		// drew squeezed back out, so the assertion is about the text surviving and not
+		// about where the pane's fold happens to fall.
+		for _, want := range []struct{ block, text string }{
+			{recapBlockExecution, "package/file.go"},
+			{recapBlockMustHaves, "the page renders every published field"},
+		} {
+			block := placedBlock(t, m, want.block)
+			content := strings.Join(strings.Fields(stripSGR(block.vp.GetContent())), " ")
+			if !strings.Contains(content, want.text) {
+				t.Errorf("the %q block cut %q at 45 cells:\n%s", want.block, want.text, block.vp.GetContent())
+			}
+			// The tail sits on a wrapped line and not on a line the block lets through
+			// wide: a row wider than the block's own interior would pan rather than
+			// wrap, and the ceiling is how that shows.
+			if ceiling := blockPanCeiling(t, m, want.block); ceiling != 0 {
+				t.Errorf("the %q block has a %d-cell pan ceiling at 45 cells, want its content wrapped inside it",
+					want.block, ceiling)
 			}
 		}
-		// Nothing panned at this level yet: the plan page still rides the shared
-		// viewport, whose soft wrap leaves it no horizontal offset to move — a
-		// panned block is exactly what the redesign allows, and task 3 rewrites
-		// this leg to read the page's own block XOffset once the page migrates.
-		if got := m.recap.vp.XOffset(); got != 0 {
-			t.Errorf("the plan page panned to %d at 45 cells", got)
+		// The pan key addresses the focused block alone and moves nothing but it:
+		// the composer wraps each row to its block's own interior, so the block's
+		// content is no wider than the block and `l` lands exactly on the clamp —
+		// while the cursor, which the page has none of, stays where it was.
+		focus := m.recap.focus
+		before := m.recap.selectedID
+		ceiling := min(panStep, blockPanCeiling(t, m, focus))
+		pressKey(m, keyMsg('l'))
+		if got := blockPan(m, focus); got != ceiling {
+			t.Errorf("one `l` panned the %q block to %d, want the cell its own content allows: %d", focus, got, ceiling)
 		}
+		if m.recap.selectedID != before {
+			t.Errorf("the pan key moved the cursor from %q to %q, want the reader's key to move no selection",
+				before, m.recap.selectedID)
+		}
+		assertFrameFits(t, m.render(), 45, 24)
 	})
 }
 
@@ -5914,10 +6060,8 @@ func wrapModel(t *testing.T, fixture gsd.Model, width, height int) *model {
 }
 
 // levelRows is the rows the current level's cursor walks: the focused block's
-// own at the levels drawn as pages, and the body at the levels that ride the
-// shared viewport. It is levelOffset's sibling, so a leg that reads the
-// selection asks the level it is on rather than a field only one kind of level
-// fills.
+// own. At a pre-page state the page draws no block and the answer is the state's
+// rows, which is what a leg driving a state page reads.
 func levelRows(m *model) []recapRow {
 	if block, ok := m.recapFocusedBlock(); ok {
 		return block.spec.rows
@@ -5926,24 +6070,22 @@ func levelRows(m *model) []recapRow {
 }
 
 // levelBand is the current level's band height in the layout's sense: the band
-// the page divided among its blocks at the levels drawn as pages, and the shared
-// viewport's height at the levels that ride it. The two are the same number at
-// the same pane, which is what keeps a leg written against "the band" true of
-// either — but they are read from the level's own place rather than assumed.
+// the page divided among its blocks. At a pre-page state no block is drawn and
+// the answer is the body band the state's head is padded to.
 func levelBand(m *model) int {
 	if _, ok := m.recapFocusedBlock(); ok {
 		return m.recap.placement.height
 	}
-	return m.recap.vp.Height()
+	return m.recapBodyRows()
 }
 
-// selectedSpan is the selected row's place in the viewport's own unit: the
-// wrapped lines it covers, the band the viewport is showing and the offset in
-// between. It is measured with the very helpers the follow uses — the composer's
-// own row-to-line table and the viewport's parsed lines at the levels drawn as
-// pages, and recapWrappedHeights over the lines the viewport received at the
-// levels that ride the shared viewport — so the assertion reports on what the
-// follow measured rather than on a second arithmetic written beside it.
+// selectedSpan is the selected row's place in the block viewport's own unit: the
+// lines it covers, the band the viewport is showing and the offset in between.
+// It is measured with the very table the follow uses — the composer's own
+// row-to-line table, read as the follow reads it: the row's first line is its
+// start entry and its last the entry before the next — so the assertion reports
+// on what the follow measured rather than on a second arithmetic written beside
+// it.
 //
 // It fails the test when the level has no selectable row: a vacuous span would
 // make every assertion below pass for the wrong reason.
@@ -5954,18 +6096,12 @@ func selectedSpan(t *testing.T, m *model) (top, bottom, offset, band int) {
 	if index < 0 {
 		t.Fatalf("the cursor sits on no row of the level (selected %q):\n%q", m.recap.selectedID, rowTexts(rows))
 	}
-	if block, ok := m.recapFocusedBlock(); ok {
-		// The composer's table, read exactly as the follow reads it: the row's
-		// first line is its start entry and its height is the distance to the next.
-		top = block.starts[index]
-		return top, block.starts[index+1] - 1, block.vp.YOffset(), block.vp.Height()
+	block, ok := m.recapFocusedBlock()
+	if !ok {
+		t.Fatalf("the level draws no block for the cursor to be in (selected %q):\n%q", m.recap.selectedID, rowTexts(rows))
 	}
-	heights := recapWrappedHeights(m.recapLines(rows, m.recap.selectedID), recapBodyWidth(m.recap.vp))
-	top = 0
-	for i := 0; i < index; i++ {
-		top += heights[i]
-	}
-	return top, top + heights[index] - 1, m.recap.vp.YOffset(), m.recap.vp.VisibleLineCount()
+	top = block.starts[index]
+	return top, block.starts[index+1] - 1, block.vp.YOffset(), block.vp.Height()
 }
 
 // assertSelectedVisible is D-04's contract at the cursor levels: the selected
@@ -6320,24 +6456,18 @@ type levelState struct {
 }
 
 // levelOffset is the offset the level's body is scrolled to right now: the
-// focused block's own place where the level is drawn as a page, and the shared
-// viewport's at the levels that still ride it. The two halves are named rather
-// than merged because the levels migrate one at a time — the phase, plan and
-// build pages move onto the block path in the tasks that place their blocks.
+// focused block's own place. It fails the test at a pre-page state, where the
+// page draws no block and there is no offset for the snapshot to hold.
 func levelOffset(m *model) int {
 	if block, ok := m.recapFocusedBlock(); ok {
 		return block.vp.YOffset()
 	}
-	return m.recap.vp.YOffset()
+	return 0
 }
 
-// storedOffset is the offset a slot holds: the entry's own pair at the levels
-// that ride the shared viewport, and the focused block's place at the levels
-// that are drawn as pages.
+// storedOffset is the offset a slot holds: the focused block's place, which is
+// where every level's scroll now lives.
 func storedOffset(entry recapOffset) int {
-	if entry.places == nil {
-		return entry.offset
-	}
 	return entry.places[entry.focus].offset
 }
 
@@ -6380,13 +6510,10 @@ func TestRecapCursorFollow(t *testing.T) {
 		// the root band's six interior rows, and eight plans against the phase
 		// block's — so both levels are left scrolled rather than at their defaults.
 		m = wrapModel(t, followFixture(), width, 10)
-		// The root's band is the placement's now; the phase and plan pages below
-		// still ride the shared viewport, whose band the same message sized.
+		// Every level's band is the placement's now: a page is placed at the pane's
+		// body band whatever level it is, so one reading covers the walk below.
 		if got := m.recap.placement.height; got != 8 {
 			t.Fatalf("%dx10: the root's band is %d rows, want 8", width, got)
-		}
-		if got := m.recap.vp.Height(); got != 8 {
-			t.Fatalf("%dx10: the pages on the shared viewport have a band of %d rows, want 8", width, got)
 		}
 		// The default cursor is the fixture's first phase; the walk moves off it so
 		// a recompute and a restore cannot coincide, and at this tier the move is

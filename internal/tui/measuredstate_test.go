@@ -129,10 +129,10 @@ func measuredRowMatching(m *model, want string) (string, bool) {
 // The clause comes back at logical-line resolution: the lines beneath the figure
 // are joined with the single space the block's wrap drops at a break, so the
 // clauses are the sentence the model composed rather than the pieces the drawn
-// width made of it. A card is drawn at recapCardWidth — the body in a stacked
-// frame, the left column when the root folds — so the loc card's clause is one
-// line at some tiers and two at others, and a gate asserting the age's place in
-// the sentence would otherwise be asserting the wrap.
+// width made of it. A card is drawn across the card band — three across when
+// the band opens, stacked below it — so the loc card's clause is one line at
+// some tiers and two at others, and a gate asserting the age's place in the
+// sentence would otherwise be asserting the wrap.
 func measuredCardParts(t *testing.T, content, want string) (figure, clauses string) {
 	t.Helper()
 	figure, rest, ok := strings.Cut(content, "\n")

@@ -41,7 +41,7 @@ const (
 	// and its padding. It is exported because the recap's cursor marker
 	// replaces exactly these two cells when a selectable line inside a card is
 	// selected, which is what keeps the line's body text in its own column
-	// (recapLines).
+	// (recapReplaceRail).
 	BoxRail = BoxVertical + " "
 )
 
@@ -54,7 +54,7 @@ const BoxInset = 4
 // and the one cell of padding behind it. It is exported because the recap's
 // cursor marker replaces exactly these cells — the rail of a selected row
 // inside a card, or the two plain cells of a row outside one — so the row's
-// body text keeps its column however the row is drawn (recapLines).
+// body text keeps its column however the row is drawn (recapReplaceRail).
 func BoxRailPrefix(p Profile) string {
 	return Style(BoxVertical, SGRDim, p.Enabled) + " "
 }

@@ -180,23 +180,14 @@ func (m *model) body() []string {
 	return strings.Split(m.vp.View(), "\n")
 }
 
-// recapBodyLines is the recap's body band: the composed frame for every level
-// drawn as a page — the root, the phase level, and every pre-page state at any
-// level — and the legacy viewport's lines for the levels that have not migrated
-// yet.
+// recapBodyLines is the recap's body band: the composed frame, whatever level
+// or state it is showing.
 //
 // The frame is a cache: recapPublish composes it once per event, exactly the
 // pane's width and exactly the band's height, and this function returns it as
 // it stands. Nothing is composed while a frame is being drawn, which is what
 // keeps View() a slice and the idle cost at zero (T-260916bej-03).
-//
-// The legacy arm is the plan and build level pages, which task 3 moves onto the
-// page mechanism: when the last of them is placed as blocks, this branch and
-// the viewport it reads are deleted together.
 func (m *model) recapBodyLines() []string {
-	if !m.recapFramed() {
-		return strings.Split(m.recap.vp.View(), "\n")
-	}
 	if len(m.recap.frame) == 0 {
 		// A pane narrower than the composition floor (or a frame not yet placed):
 		// the band is the blanks the frame would have been, so the frame around it

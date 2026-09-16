@@ -295,10 +295,11 @@ func recapCount(ph *gsd.Phase) string {
 	return fmt.Sprintf("%d/%d plans", ph.SummaryCount, ph.PlanCount)
 }
 
-// recapProblemsLine is the Attention section's parse-problem line: `none` when
-// the model reports nothing, otherwise the total with the severity ladder's
-// counts in parentheses, worst first. The counts come off Totals, so a consumer
-// reading the text and a consumer reading the envelope read one reduction.
+// recapProblemsLine is the figure the Warming section's parse-problems bullet
+// leads with: `none` when the model reports nothing, otherwise the total with
+// the severity ladder's counts in parentheses, worst first. The counts come off
+// Totals, so a consumer reading the text and a consumer reading the envelope
+// read one reduction.
 func recapProblemsLine(m gsd.Model) string {
 	if len(m.Problems) == 0 {
 		return "none"

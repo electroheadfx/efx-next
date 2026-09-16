@@ -1135,18 +1135,16 @@ func (m *model) syncBody() {
 	m.syncHelp()
 }
 
-// syncRecap keeps the recap's viewports in step with the frame: the legacy
-// viewport's band, and — while the recap is on screen — the body re-placed and
-// re-published. The block viewports are not sized here: the placement builds
-// them from the pane the page is placed in, so a viewport built here would be a
-// second, disagreeing answer to a question the placement owns.
+// syncRecap keeps the recap's body in step with the frame: while the recap is
+// on screen the body is re-placed and re-published. Nothing is sized here — the
+// placement builds every block's viewport from the pane the page is placed in,
+// so a viewport built here would be a second, disagreeing answer to a question
+// the placement owns.
 //
 // The content is deliberately not built while the log is on screen (entering
 // the view syncs it, and every event that can move the band routes through
 // syncBody), so nothing rebuilds the report on a path no one is looking at.
 func (m *model) syncRecap() {
-	m.recap.vp.SetWidth(max(1, m.width))
-	m.recap.vp.SetHeight(m.recapBodyRows())
 	if m.view == viewRecap {
 		// The recap's body is published through its own single write path, which
 		// re-applies each block's stored cursor, scroll and pan: a resize or a

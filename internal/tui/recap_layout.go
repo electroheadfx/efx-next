@@ -52,11 +52,17 @@ const (
 	recapBlockWavesLeft  = "waves-left"
 	recapBlockWavesRight = "waves-right"
 	recapBlockWaves      = "waves"
-	// recapFlatBlock is the one-block page's id: a level that has not migrated
-	// to its designed page yet renders its whole body through a single untitled
-	// block, and the block still needs a name (its place is stored under it) even
-	// though nothing draws its title.
-	recapFlatBlock = "flat"
+	// The plan page's three blocks: the execution facts, the declared must-haves
+	// and the paired summary. Each is a named destination for the Tab cycle and a
+	// slot of its own in the per-block store, so walking off the page and back
+	// restores the block the reader was in (D-06).
+	recapBlockExecution = "execution"
+	recapBlockMustHaves = "must-haves"
+	recapBlockSummary   = "summary"
+	// recapBlockBuild is the output page's one block — one output, one block,
+	// whatever command produced it. The block's place is keyed together with the
+	// level's slot, so the build's and the test's places stay distinct.
+	recapBlockBuild = "output"
 )
 
 // The colour map's registers, spelled once. Each is one of the shipping
@@ -138,6 +144,73 @@ func recapBlockedUATTone(f gsd.Flags) string {
 		return toneOK
 	}
 	return toneBad
+}
+
+// recapPlanStatusFigure is the plan page's Status card figure: the status the
+// plan's own frontmatter publishes, or the absence. The figure is never
+// defaulted — a plan whose status is unread says so rather than reading as
+// planned (T-04-07).
+func recapPlanStatusFigure(plan gsd.Plan) string {
+	if plan.Status == "" {
+		return recapAbsent
+	}
+	return plan.Status
+}
+
+// recapPlanStatusTone reads a plan's status: an absent status is dim — nothing
+// was claimed — complete is green, the planned state is amber because the plan
+// is in progress by definition, and every other non-empty reading is red. The
+// register answers what the word means, so a status the model has never seen
+// still lands on the loud end rather than on the quiet one.
+func recapPlanStatusTone(status string) string {
+	switch status {
+	case "":
+		return toneDim
+	case "complete":
+		return toneOK
+	case "planned":
+		return toneWarn
+	}
+	return toneBad
+}
+
+// recapPlanWaveTone reads a plan's wave: dim while none is declared, neutral
+// otherwise. A wave number is a position rather than a reading, so it carries no
+// judgement — the neutral register is the row's own claim that the cell says
+// what it says and no more.
+func recapPlanWaveTone(wave *int) string {
+	if wave == nil {
+		return toneDim
+	}
+	return toneNeutral
+}
+
+// recapPlanAutonomyFigure is the Autonomy card's figure: `auto` or `human` from
+// the plan's pointer, or the absence. An absent autonomy keeps its absent
+// spelling rather than defaulting to a value that would read as a claim
+// (T-04-07).
+func recapPlanAutonomyFigure(autonomous *bool) string {
+	if autonomous == nil {
+		return recapAbsent
+	}
+	if *autonomous {
+		return "auto"
+	}
+	return "human"
+}
+
+// recapPlanAutonomyTone reads a plan's autonomy: dim while none is declared,
+// green for auto, amber for human. A human checkpoint is the warn tier and not a
+// failure — someone must look, which is a state to notice rather than a fault —
+// and the red register stays spent on the readings that name one.
+func recapPlanAutonomyTone(autonomous *bool) string {
+	if autonomous == nil {
+		return toneDim
+	}
+	if *autonomous {
+		return toneOK
+	}
+	return toneWarn
 }
 
 // recapBlockSpec is one block of a level's page, before placement. id is the
@@ -276,17 +349,15 @@ func recapSpansFullWidth(specs []recapBlockSpec) bool {
 //
 // The wide layout folds at the shared two-column threshold; below it, on a page
 // whose blocks span a row, and on a page that populates a single column, the
-// page is one full-width column.
+// page is one full-width column. A page with more columns than the arithmetic
+// can open — it is asked for only what the page builders declare — falls back to
+// that same single column rather than drawing cells nobody can read.
 func recapColumns(specs []recapBlockSpec, width int) (columns [][]int, widths, xs []int) {
 	all := make([]int, len(specs))
 	for i := range specs {
 		all[i] = i
 	}
 	if width < twoColumnWidth || recapSpansFullWidth(specs) {
-		return [][]int{all}, []int{width}, []int{0}
-	}
-	left, right, ok := columnWidths(width, columnGap)
-	if !ok {
 		return [][]int{all}, []int{width}, []int{0}
 	}
 	keys := make([]int, 0, 2)
@@ -307,7 +378,15 @@ func recapColumns(specs []recapBlockSpec, width int) (columns [][]int, widths, x
 		// that column, and the split would leave three fifths of the pane empty.
 		return columns, []int{width}, []int{0}
 	}
-	return columns, []int{left, right}, []int{0, left + ansi.StringWidth(columnGap)}
+	widths, ok := columnWidthsN(width, columnGap, len(columns))
+	if !ok {
+		return [][]int{all}, []int{width}, []int{0}
+	}
+	xs = make([]int, len(widths))
+	for i := 1; i < len(widths); i++ {
+		xs[i] = xs[i-1] + widths[i-1] + ansi.StringWidth(columnGap)
+	}
+	return columns, widths, xs
 }
 
 // recapAllocate divides a band of rows over one column's blocks by weight: every
@@ -637,6 +716,13 @@ func recapColumnRun(column []recapPlacedBlock, band int, profile render.Profile,
 // the line the cursor's row starts at — or nothing at all when that line is
 // outside the block's window, because a marker for a row the reader cannot see
 // would be a signal about nothing.
+//
+// Identity rides the left block of a row and only the left: the marker replaces
+// a row's leading cells, which are the left column's own, so a block the
+// composer draws in a later column carries no marker however the mark was
+// derived. The rule is enforced here rather than assumed from the pages the
+// builders happen to declare, which is what keeps a second column's gutter from
+// ever borrowing the first's cursor.
 func recapBlockLines(block recapPlacedBlock, profile render.Profile, focused bool, marked recapMarkedLine) []string {
 	content := recapViewportLines(block.vp)
 	if block.h < recapBlockMinRows {
@@ -646,7 +732,7 @@ func recapBlockLines(block recapPlacedBlock, profile render.Profile, focused boo
 	lines := render.BoxTitled(
 		recapFitLines(content, max(0, block.h-2), max(1, block.w-render.BoxInset)),
 		block.w, render.BoxTitle{Text: block.spec.title, Focused: focused}, profile)
-	if marked.block != block.spec.id {
+	if marked.block != block.spec.id || block.x != 0 {
 		return lines
 	}
 	if at := 1 + marked.line - block.vp.YOffset(); at >= 1 && at < len(lines)-1 {

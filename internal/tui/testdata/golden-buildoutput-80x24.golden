@@ -1,24 +1,24 @@
 recap > efx-next > build · milestone v0.1.0
-build                                                                           
-exit 1 · 3s · 3 errors · generic                                                
-  internal/tui/recap.go:412:3: undefined: missingHelper                         
-  internal/tui/live.go:88:7: declared and not used: staleRow                    
-1 more error not shown                                                          
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
-                                                                                
+┌─ ◆ Build ────────────────────────────────────────────────────────────────────┐
+│ exit 1 · 3s · 3 errors · generic                                             │
+│   internal/tui/recap.go:412:3: undefined: missingHelper                      │
+│   internal/tui/live.go:88:7: declared and not used: staleRow                 │
+│ 1 more error not shown                                                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
 j/k move  B run build  T run tests  tab next block  esc back  ? help
