@@ -24,9 +24,9 @@ package tui
 // scrolls inside them, and soft wrap is off inside a block, which is what gives
 // the focused block's pan keys something to move.
 //
-// The phase, plan and build levels still ride the shipping single-viewport path
-// in this task (recapLegacyLevel); tasks 2 and 3 move them onto the same page
-// mechanism and delete that path, viewport included.
+// The root and the phase level are drawn through that mechanism; the plan and
+// build levels still ride the shipping single-viewport path until task 3 moves
+// them onto the same pages and deletes that path, viewport included.
 //
 // The cursor is an identity, never an offset — the anchor Phase 2 D-10
 // established. Every level's selection is the entity's own key, so a level
@@ -233,9 +233,9 @@ type recapState struct {
 	// vp is the legacy levels' body band, and it is deliberately separate from
 	// the log's — two viewports, one owner each (Pitfall 8). Soft wrap is on for
 	// its whole life: under it a long line wraps instead of being cut, which is
-	// the shipping D-04 behaviour the phase, plan and build levels keep until
-	// tasks 2 and 3 move them onto the block path, after which this field and
-	// its readers are deleted.
+	// the shipping D-04 behaviour the plan and build levels keep until task 3
+	// moves them onto the block path, after which this field and its readers are
+	// deleted.
 	vp viewport.Model
 	// focus is the id of the block the keyboard is in. Tab walks the placement's
 	// focus order and every movement key acts on this block alone (Pitfall 8's
@@ -854,9 +854,9 @@ func (m *model) recapPublish() {
 //
 // The body and not the level's rows: the cursor is resolved against exactly the
 // lines the viewport received, which is what keeps a selection from pointing at
-// a row that is not on screen. It is the shipping path, kept for the phase,
-// plan and build levels until tasks 2 and 3 move them onto the page mechanism
-// and delete it — this viewport included.
+// a row that is not on screen. It is the shipping path, kept for the plan and
+// build levels until task 3 moves them onto the page mechanism and deletes it —
+// this viewport included.
 func (m *model) recapPublishLegacy() {
 	rows := m.recapBody()
 	m.recap.selectedID = m.recapResolved(rows)
@@ -896,13 +896,21 @@ func (m *model) recapPublishFrame() {
 }
 
 // recapFramed reports whether the current body is drawn through the frame path:
-// true at the root, and true at every pre-page state however it was reached — a
-// level that has no model to show is drawn as a page whose head is its whole
-// body (rule 11), because the state is the view's and not the level's, and the
-// state arm has to land once for all four levels. Every other level rides the
-// legacy viewport until tasks 2 and 3 migrate it.
+// true at the root and at the phase level, and true at every pre-page state
+// however it was reached — a level that has no model to show is drawn as a page
+// whose head is its whole body (rule 11), because the state is the view's and
+// not the level's, and the state arm has to land once for all four levels. The
+// plan and build levels ride the legacy viewport until task 3 migrates them and
+// deletes it.
 func (m *model) recapFramed() bool {
-	return m.recap.level == recapLevelRoot || m.recapPrePage()
+	if m.recapPrePage() {
+		return true
+	}
+	switch m.recap.level {
+	case recapLevelRoot, recapLevelPhase:
+		return true
+	}
+	return false
 }
 
 // recapPrePage reports whether the body is one of the view's before-a-model
@@ -1227,10 +1235,11 @@ func (m *model) recapPage() recapPage {
 
 // recapRows is the current level's rows, flat: the level pages' blocks
 // concatenated in stack order. It is what the levels that still ride the shared
-// viewport draw — the phase, plan and build pages until tasks 2 and 3 move them
-// onto the block path — and it is deliberately the flattening of the very pages
-// those tasks will place, so the level switch has one owner and the two paths
-// cannot name two different pages.
+// viewport draw — the plan and build pages until task 3 moves them onto the
+// block path — and it is deliberately the flattening of the very pages that
+// task will place, so the level switch has one owner and the two paths cannot
+// name two different pages. A page's head and card band are not rows: they are
+// chrome the composer spends above the band, so they are not flattened here.
 func (m *model) recapRows() []recapRow {
 	blocks := m.recapLevelPage().blocks
 	rows := make([]recapRow, 0, len(blocks)*4)
@@ -1249,7 +1258,7 @@ func (m *model) recapLevelPage() recapPage {
 	switch m.recap.level {
 	case recapLevelPhase:
 		if i := m.recapPhaseIndex(); i >= 0 {
-			return m.recapFlatPage(m.recapPhaseBody(m.recap.model, &m.recap.model.Phases[i], m.recap.collapsed))
+			return m.recapPhaseBody(m.recap.model, &m.recap.model.Phases[i], m.recap.collapsed)
 		}
 	case recapLevelPlan:
 		// The phase is resolved once and the plan lookup is justified by that
@@ -1284,8 +1293,8 @@ func (m *model) recapLevelPage() recapPage {
 
 // recapFlatPage is a level that has not migrated to its designed page yet: its
 // whole body as one untitled block, spanning the band. The page is real — it is
-// what recapRows flattens — but nothing draws it as a block yet: the legacy
-// levels keep drawing through the shared viewport until tasks 2 and 3 place
+// what recapRows flattens — but nothing draws it as a block yet: the plan and
+// build levels keep drawing through the shared viewport until task 3 places
 // their own blocks. The id is stable so a block place stored under it survives
 // the migration.
 func (m *model) recapFlatPage(rows []recapRow) recapPage {
@@ -1661,32 +1670,121 @@ func (m *model) recapProgressRow(mdl gsd.Model) string {
 // every block's width, and none of them can measure against a different pane.
 func (m *model) recapPaneWidth() int { return max(0, m.width) }
 
-// recapPhaseBody is the phase level: the phase's own row — the mirror's, so the
-// page opens on the same line the root showed, followed by its own inline dim
-// annotations when the ROADMAP's declared counts disagree with its artifacts —
-// then the phase's own figures, and then its plans grouped by the wave their own
-// frontmatter declares (D-02). Each wave header is a selectable row carrying the
-// phase-scoped wave key as its identity; each plan row carries the plan's ID.
+// recapPhaseBody is the phase level's page (rule 7): one chrome row — the
+// phase's own identity row, the mirror's, so the page opens on the same line
+// the root showed, followed by its own inline dim annotations when the
+// ROADMAP's declared counts disagree with its artifacts — then its three-figure
+// band, then its plans grouped by the wave their own frontmatter declares
+// (D-02), split across two wave blocks.
 //
-// The figures block is this phase's own: its coverage line and its three
-// attention roll-ups, read from Phase.Coverage and Phase.Flags and spelled by
-// the same two formatters the root uses, so one form carries both levels. They
-// live here because a phase can be in trouble while the project total reads
-// zero — a reader on the phase's page must not have to ascend to learn it.
+// The band is this phase's own figures: Coverage, Verification and Blocked UAT,
+// each a card whose figure is the shared helper the mirror's line composes from
+// (render.RecapCoverageFigure and its two neighbours), so the line and the card
+// cannot spell one reading twice. They live here because a phase can be in
+// trouble while the project total reads zero — a reader on the phase's page
+// must not have to ascend to learn it.
 //
 // The grouping reads Plan.Wave and nothing else: never a re-parse of the
 // ROADMAP's prose, never a plan's position in the list. Groups ascend by wave
 // number and the plans inside a group keep the model's canonical order, because
-// a stable order is what makes cursor-follow predictable across refreshes.
-func (m *model) recapPhaseBody(mdl gsd.Model, phase *gsd.Phase, collapsed map[string]bool) []recapRow {
+// a stable order is what makes cursor-follow predictable across refreshes. The
+// groups are then split ceil(g/2) into the left block and the rest into the
+// right, each block titled from its own groups; a page with at most one group
+// carries one block spanning the full width instead, and a phase with no plans
+// at all gets that lone block titled `Waves` carrying the dim no-plans line.
+func (m *model) recapPhaseBody(mdl gsd.Model, phase *gsd.Phase, collapsed map[string]bool) recapPage {
 	identity := m.recapPhaseRow(phase, render.RecapCountColumn(mdl)) + m.recapAnnotations(phase.Divergences)
-	rows := recapTextRows(identity, "")
-	rows = append(rows, recapTextRows(render.RecapIndent+recapCoverageLine(phase.Coverage))...)
-	rows = append(rows, recapTextRows(recapAttentionLine(phase.Flags)...)...)
-	if len(phase.Plans) == 0 {
-		return append(rows, recapTextRows(render.Style(recapNoPlans, render.SGRDim, m.profile.Enabled))...)
+	page := recapPage{
+		head: recapTextRows(identity),
+		cards: []recapCardSpec{
+			{
+				title:  recapCardCoverage,
+				figure: render.RecapCoverageFigure(phase.Coverage),
+				tone:   recapCoverageTone(phase.Coverage),
+			},
+			{
+				title:  recapCardVerification,
+				figure: render.RecapVerificationFigure(phase.Flags),
+				tone:   recapVerificationTone(phase.Flags),
+			},
+			{
+				title:  recapCardBlockedUAT,
+				figure: render.RecapBlockedUATFigure(phase.Flags),
+				tone:   recapBlockedUATTone(phase.Flags),
+			},
+		},
 	}
-	for _, group := range recapWaves(phase.Plans) {
+	if len(phase.Plans) == 0 {
+		page.blocks = []recapBlockSpec{{
+			id:      recapBlockWaves,
+			title:   recapWavesHeading,
+			rows:    recapTextRows(render.Style(recapNoPlans, render.SGRDim, m.profile.Enabled)),
+			weight:  1,
+			stack:   0,
+			span:    2,
+			primary: true,
+		}}
+		return page
+	}
+	groups := recapWaves(phase.Plans)
+	if len(groups) <= 1 {
+		page.blocks = []recapBlockSpec{{
+			id:      recapBlockWaves,
+			title:   recapWavesTitle(groups),
+			rows:    m.recapWaveRows(phase, groups, collapsed),
+			weight:  1,
+			stack:   0,
+			span:    2,
+			primary: true,
+		}}
+		return page
+	}
+	half := (len(groups) + 1) / 2
+	left, right := groups[:half], groups[half:]
+	page.blocks = []recapBlockSpec{
+		{
+			id:      recapBlockWavesLeft,
+			title:   recapWavesTitle(left),
+			rows:    m.recapWaveRows(phase, left, collapsed),
+			weight:  1,
+			column:  0,
+			stack:   0,
+			primary: true,
+		},
+		{
+			id:     recapBlockWavesRight,
+			title:  recapWavesTitle(right),
+			rows:   m.recapWaveRows(phase, right, collapsed),
+			weight: 1,
+			column: 1,
+			stack:  1,
+		},
+	}
+	return page
+}
+
+// The phase band's three card labels, in the fixed order the band draws them.
+// The words are the section's own: the same nouns the mirror's Warming line
+// carries, which is what lets a reader who learned the line read the band.
+const (
+	recapCardCoverage     = "Coverage"
+	recapCardVerification = "Verification"
+	recapCardBlockedUAT   = "Blocked UAT"
+)
+
+// recapWavesHeading titles the phase page's lone block when the page has no
+// wave to name: a phase with no plans at all states the zero under this title
+// rather than under a wave number it does not have.
+const recapWavesHeading = "Waves"
+
+// recapWaveRows is one wave block's body: the groups' own header rows and the
+// plan rows beneath them, built exactly as the phase's single body built them
+// before the split — a re-grouping, not a re-derivation. Each wave header stays
+// a selectable row carrying the phase-scoped wave key; each plan row carries
+// the plan's ID; the fold state is read, never written, here.
+func (m *model) recapWaveRows(phase *gsd.Phase, groups []recapWaveGroup, collapsed map[string]bool) []recapRow {
+	rows := make([]recapRow, 0, len(groups)*2)
+	for _, group := range groups {
 		key := recapWaveKey(phase.ID, group.wave)
 		folded := collapsed[key]
 		rows = append(rows, recapWaveHeader(key, group, folded))
@@ -1698,6 +1796,27 @@ func (m *model) recapPhaseBody(mdl gsd.Model, phase *gsd.Phase, collapsed map[st
 		}
 	}
 	return rows
+}
+
+// recapWavesTitle names a wave block from its own groups: a lone group by its
+// own wave number, a run by its first and last, and a run that reaches the
+// undeclared group with a trailing `?` — the group whose plans declared no wave
+// is named rather than numbered (D-02's flagged assumption), and a block that
+// holds nothing but it falls back to the heading the planless page uses.
+func recapWavesTitle(groups []recapWaveGroup) string {
+	if len(groups) == 0 || groups[0].wave == nil {
+		return recapWavesHeading
+	}
+	first := *groups[0].wave
+	last := groups[len(groups)-1].wave
+	switch {
+	case len(groups) == 1:
+		return fmt.Sprintf("Wave %d", first)
+	case last == nil:
+		return fmt.Sprintf("Waves %d–?", first)
+	default:
+		return fmt.Sprintf("Waves %d–%d", first, *last)
+	}
 }
 
 // recapWaveHeader is the wave group's own selectable row: the fold glyph in the
@@ -2058,34 +2177,6 @@ func recapDivergenceSource(source string) string {
 // the one-grammar leg of TestRecapKPIRules asserts the delegation itself.
 func (m *model) recapWarmingBody(mdl gsd.Model) []string {
 	return render.RecapWarmingLines(mdl)
-}
-
-// recapAttentionLine is the three KPI-03 roll-ups in their fixed order —
-// verification failures, human checkpoints, blocked UAT — each printed at zero
-// when it is zero, so a line that vanishes at zero can never be mistaken for a
-// computation that failed. The order is fixed rather than magnitude-sorted, so
-// the line's shape is stable across refreshes and a reader learns where each
-// figure lives (T-04-24). The phase level renders this same line from the
-// phase's own flags, so one form carries both levels' figures.
-func recapAttentionLine(flags gsd.Flags) []string {
-	return []string{
-		fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints", render.RecapIndent,
-			flags.VerificationFailures, flags.HumanCheckpoints),
-		fmt.Sprintf("%s- blocked UAT: %d", render.RecapIndent, flags.BlockedUAT),
-	}
-}
-
-// recapCoverageLine is the coverage line the phase level reads: the derived
-// percentage leading, the exact fraction behind it in parentheses, so a reader
-// scanning the left edge meets the figure first (D-11). Both numbers arrive on
-// the model's published Coverage — settled once by RecomputeTotals — and this
-// function divides nothing (D-12); a phase with no plans publishes the
-// zero-plan figure by construction rather than being guarded here. The root
-// renders the mirror's own spelling of the same line
-// (render.RecapCoverageLine); TestRecapKPIRules asserts the two agree, so this
-// one cannot drift from it.
-func recapCoverageLine(c gsd.Coverage) string {
-	return fmt.Sprintf("coverage %d%% (%d/%d plans)", c.Percent, c.Summaries, c.Plans)
 }
 
 // The KPI block's title. It is a constant of this package rather than of

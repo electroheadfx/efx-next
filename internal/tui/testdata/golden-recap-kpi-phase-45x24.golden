@@ -1,24 +1,24 @@
 recap > efx-next > 02 Fixture Phase
   ○ 02 Fixture Phase      0/1 plans          
-                                             
-  coverage 0% (0/1 plans)                    
-  - verification: 1 gaps, 1 human checkpoints
-  - blocked UAT: 1                           
-> ▾ Wave 2 · 1 plan                          
-    02-01  planned                           
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
+Coverage  0% (0/1 plans)                     
+Verification  1 gaps, 1 human checkpoints    
+Blocked UAT  1                               
+┌─ ◆ Wave 2 ────────────────────────────────┐
+>   ▾ Wave 2 · 1 plan                       │
+│     02-01  planned                        │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+│                                           │
+└───────────────────────────────────────────┘
 j/k move  tab next block  esc back  ? help

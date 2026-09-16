@@ -45,6 +45,13 @@ const (
 	recapBlockPosition = "position"
 	recapBlockPhases   = "phases"
 	recapBlockWarming  = "warming"
+	// The phase page's wave blocks: the left and right halves of the wave list,
+	// and the lone block a page carries when it has at most one group — where it
+	// spans the full width and the first two ids are not spent, because a page of
+	// one block has one place to store rather than two.
+	recapBlockWavesLeft  = "waves-left"
+	recapBlockWavesRight = "waves-right"
+	recapBlockWaves      = "waves"
 	// recapFlatBlock is the one-block page's id: a level that has not migrated
 	// to its designed page yet renders its whole body through a single untitled
 	// block, and the block still needs a name (its place is stored under it) even
@@ -110,6 +117,27 @@ func recapCompleteTone(done, total int) string {
 		return toneOK
 	}
 	return toneWarn
+}
+
+// recapVerificationTone reads a phase's verification figures: green while there
+// is nothing to report — no gaps and no human checkpoint — and amber above it.
+// Amber and never red: a phase holding failures is in progress, not blocked, and
+// the red register is spent on the figure that does name a block.
+func recapVerificationTone(f gsd.Flags) string {
+	if f.VerificationFailures == 0 && f.HumanCheckpoints == 0 {
+		return toneOK
+	}
+	return toneWarn
+}
+
+// recapBlockedUATTone reads the blocked-UAT figure: green at zero, red above it.
+// A blocked item is a stop rather than a warning, which is what makes this the
+// one phase figure the red register names.
+func recapBlockedUATTone(f gsd.Flags) string {
+	if f.BlockedUAT == 0 {
+		return toneOK
+	}
+	return toneBad
 }
 
 // recapBlockSpec is one block of a level's page, before placement. id is the

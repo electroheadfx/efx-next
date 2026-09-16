@@ -116,9 +116,8 @@ func RecapWarmingLines(m gsd.Model) []string {
 	for _, blocker := range m.State.Blockers {
 		entries = append(entries, RecapIndent+RecapBullet+" blocker: "+blocker)
 	}
-	entries = append(entries, fmt.Sprintf("%s%s verification: %d gaps, %d human checkpoints",
-		RecapIndent, RecapBullet, m.Totals.Flags.VerificationFailures, m.Totals.Flags.HumanCheckpoints))
-	entries = append(entries, fmt.Sprintf("%s%s blocked UAT: %d", RecapIndent, RecapBullet, m.Totals.Flags.BlockedUAT))
+	entries = append(entries, RecapIndent+RecapBullet+" verification: "+RecapVerificationFigure(m.Totals.Flags))
+	entries = append(entries, RecapIndent+RecapBullet+" blocked UAT: "+RecapBlockedUATFigure(m.Totals.Flags))
 	entries = append(entries, RecapIndent+RecapBullet+" parse problems: "+recapProblemsLine(m))
 
 	lines := make([]string, 0, len(entries)*2)
@@ -192,9 +191,41 @@ func RecapPositionLine(m gsd.Model) string {
 // settled once by RecomputeTotals; this function divides nothing (D-12), and a
 // project with no plans publishes the zero-plan figure of 100% over `(0/0
 // plans)` rather than vanishing.
+//
+// It is the label plus the figure and nothing else, so the line and the phase
+// band's Coverage card — which reads the figure alone — are one spelling of the
+// same reading (the card cannot drift from the line it mirrors).
 func RecapCoverageLine(m gsd.Model) string {
-	c := m.Totals.Coverage
-	return fmt.Sprintf("coverage %d%% (%d/%d plans)", c.Percent, c.Summaries, c.Plans)
+	return "coverage " + RecapCoverageFigure(m.Totals.Coverage)
+}
+
+// RecapCoverageFigure is the coverage reading as one figure: the derived
+// percentage, the summaries-over-plans fraction it came from in parentheses,
+// and no label — the caller supplies the label, so the Position line and the
+// phase band's Coverage card compose the same bytes from the same numbers. A
+// coverage with no plans publishes the zero-plan figure rather than vanishing
+// (the model's Coverage is settled by RecomputeTotals, and this divides
+// nothing, D-12).
+func RecapCoverageFigure(c gsd.Coverage) string {
+	return fmt.Sprintf("%d%% (%d/%d plans)", c.Percent, c.Summaries, c.Plans)
+}
+
+// RecapVerificationFigure is the verification roll-up as one figure: the gaps
+// and the human checkpoints, both printed at zero when they are zero, so a
+// figure that vanishes at zero can never be mistaken for a computation that
+// failed (KPI-03). The separator is the comma the section has always carried, so
+// the Warming line the mirror writes and the phase band's Verification card are
+// byte-identical under the label.
+func RecapVerificationFigure(f gsd.Flags) string {
+	return fmt.Sprintf("%d gaps, %d human checkpoints", f.VerificationFailures, f.HumanCheckpoints)
+}
+
+// RecapBlockedUATFigure is the blocked-UAT roll-up as one figure: the count
+// alone, printed at zero when it is zero, exactly as RecapVerificationFigure's
+// two figures are (KPI-03). The bare count is what lets the card's label carry
+// the noun.
+func RecapBlockedUATFigure(f gsd.Flags) string {
+	return fmt.Sprintf("%d", f.BlockedUAT)
 }
 
 // RecapStatusLine is the Position section's status line: STATE.md's own status

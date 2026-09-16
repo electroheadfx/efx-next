@@ -1537,9 +1537,11 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// root with no blocks to draw, and `? help` is the ladder's whole
 			// tail at that width.
 			"golden-recap-empty-80x24.golden": "a47e3429b0026456280c2c2b128a9aec8aa0f18a3b606b8e3ed2b2df109a9fe2",
-			// Footer only: the phase page's body is byte-identical under the
-			// legacy path, and the new ladder rewires its last row.
-			"golden-recap-phase-80x24.golden": "de49c608b3d5ceb86b38992096c6390b3cbdd8015f7b1c1e2178cb341f07bbe3",
+			// Second reason (task 2 moved the body, not just the footer): the
+			// 80x24 phase page is the identity row, the three-card band and the
+			// wave blocks now — the flat report's rows are gone, and the page's
+			// footer is task 1's ladder.
+			"golden-recap-phase-80x24.golden": "912691de7557bda10b018acd65d9893dca164b076ad76f20173e7c605ba035e3",
 			// Footer only: the plan page's body is byte-identical, ladder only.
 			"golden-recap-plan-80x24.golden": "864d49e36322bb1fd5cc0511d9aed723e884f3d6a86e95ebfbb9c8a93c3feb00",
 			// Footer only: the build page's body is byte-identical, ladder only —
@@ -1548,9 +1550,11 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// The stacked root and the new ladder: the blocks stack in the
 			// design's order with the KPI block's window at the band's head.
 			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
-			// Footer only: the phase page's 45-cell frame is byte-identical, and
-			// its last row is the new ladder.
-			"golden-recap-kpi-phase-45x24.golden": "9d4b0deb781e8cdd9ae53017b35a49e659bec3a41735dff26131b8e14be21743",
+			// Second reason (task 2 moved the body): the 45-cell phase frame is
+			// the stacked card band and its wave blocks now, so it leaves the
+			// legacy path's bytes behind rather than keeping them under a new
+			// last row.
+			"golden-recap-kpi-phase-45x24.golden": "16a5556b864f505a09af213193224f341db81b2449e8857b6d0a575b2beba2f2",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -1638,13 +1642,20 @@ func TestRecapFoldBoundary(t *testing.T) {
 
 	t.Run("the stacked tiers keep their recorded bytes", func(t *testing.T) {
 		// The recap's two narrow band frames moved in task 1 (the stacked root
-		// and the ladder, in that order of size), so their digests are this
-		// task's; the log's own 30x10 frame is the canary beside them and keeps
-		// the digest it carried into the plan — anything it says is a leak.
+		// and the ladder, in that order of size), and the phase frame moved a
+		// second time in task 2 when its body left the legacy path; the log's own
+		// 30x10 frame is the canary beside them and keeps the digest it carried
+		// into the plan — anything it says is a leak.
 		frozen := map[string]string{
-			"golden-recap-measured-45x24.golden":  "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
-			"golden-recap-kpi-phase-45x24.golden": "9d4b0deb781e8cdd9ae53017b35a49e659bec3a41735dff26131b8e14be21743",
-			"compact-30x10.golden":                "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
+			// Task 1's reason stands alone: the stacked root and the ladder moved
+			// these bytes, and the phase page's redesign reaches none of them.
+			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
+			// Second reason (task 2 moved the body): the 45-cell phase frame's
+			// cards stack and its wave blocks draw now, so it no longer carries
+			// the legacy path's bytes under a new last row.
+			"golden-recap-kpi-phase-45x24.golden": "16a5556b864f505a09af213193224f341db81b2449e8857b6d0a575b2beba2f2",
+			// The canary: the log's own frame, untouched by both tasks.
+			"compact-30x10.golden": "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -2774,23 +2785,25 @@ func TestRecapKPILevels(t *testing.T) {
 			t.Fatal("the fixture's diverging phase publishes no divergence, so the assertion would be vacuous")
 		}
 		enterFixturePhase(t, m, "1")
-		body := strings.Join(rowTexts(m.recapBody()), "\n")
+		// The annotations ride the page's head — the identity row, unboxed chrome
+		// above the band — which is where the mirror's row went.
+		head := strings.Join(rowTexts(m.recapPage().head), "\n")
 
 		for _, d := range parsed.Phases[0].Divergences {
-			if annotation := m.recapDivergenceAnnotation(d); !strings.Contains(body, annotation) {
-				t.Errorf("the phase's page lacks the annotation %q for %+v:\n%s", annotation, d, body)
+			if annotation := m.recapDivergenceAnnotation(d); !strings.Contains(head, annotation) {
+				t.Errorf("the phase's page lacks the annotation %q for %+v:\n%s", annotation, d, head)
 			}
 		}
 		// The declaring source is named, and both of the phase's divergences are
 		// the ROADMAP's: the phase-level half of the rule the project level proves
 		// against STATE.md.
 		for _, want := range []string{"(ROADMAP: 2/2)", "(ROADMAP: 1/1)"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("the phase's page lacks the ROADMAP-sourced annotation %q:\n%s", want, body)
+			if !strings.Contains(head, want) {
+				t.Errorf("the phase's page lacks the ROADMAP-sourced annotation %q:\n%s", want, head)
 			}
 		}
-		if strings.Contains(body, "(state: ") {
-			t.Errorf("the phase's page names STATE.md, which publishes no phase-level divergence:\n%s", body)
+		if strings.Contains(head, "(state: ") {
+			t.Errorf("the phase's page names STATE.md, which publishes no phase-level divergence:\n%s", head)
 		}
 
 		// The agreeing phase: same tree, no annotation anywhere on its page.
@@ -2799,10 +2812,10 @@ func TestRecapKPILevels(t *testing.T) {
 			t.Fatalf("the fixture's agreeing phase publishes %d divergences", len(agreeingModel.Phases[1].Divergences))
 		}
 		enterFixturePhase(t, agreeing, "2")
-		agreeingBody := strings.Join(rowTexts(agreeing.recapBody()), "\n")
+		agreeingHead := strings.Join(rowTexts(agreeing.recapPage().head), "\n")
 		for _, absent := range []string{"(ROADMAP: ", "(state: "} {
-			if strings.Contains(agreeingBody, absent) {
-				t.Errorf("the agreeing phase's page carries annotation copy %q:\n%s", absent, agreeingBody)
+			if strings.Contains(agreeingHead, absent) {
+				t.Errorf("the agreeing phase's page carries annotation copy %q:\n%s", absent, agreeingHead)
 			}
 		}
 	})
@@ -2814,32 +2827,35 @@ func TestRecapKPILevels(t *testing.T) {
 			t.Fatalf("the fixture's phase 2 no longer carries all three facts: %+v", flags)
 		}
 		enterFixturePhase(t, m, "2")
-		body := strings.Join(rowTexts(m.recapBody()), "\n")
 
-		for _, want := range []string{
-			recapCoverageLine(parsed.Phases[1].Coverage),
-			"- verification: 1 gaps, 1 human checkpoints",
-			"- blocked UAT: 1",
+		// The band's cards carry the phase's own figures, each through the helper
+		// the mirror's line composes from: the phase-level figures are read from
+		// Phase.Coverage and Phase.Flags, so a phase can be in trouble while the
+		// project total reads zero.
+		for _, want := range []struct{ title, figure string }{
+			{recapCardCoverage, render.RecapCoverageFigure(parsed.Phases[1].Coverage)},
+			{recapCardVerification, render.RecapVerificationFigure(flags)},
+			{recapCardBlockedUAT, render.RecapBlockedUATFigure(flags)},
 		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("the phase's page lacks its own figure %q:\n%s", want, body)
+			if card := pageCard(t, m, want.title); card.figure != want.figure {
+				t.Errorf("the %q card reads %q, want the phase's own figure %q", want.title, card.figure, want.figure)
 			}
 		}
 
 		// The other direction: the fixture's phase 1 carries no facts at all, and
-		// its page prints all three zeros rather than an empty figures block.
+		// its page prints all three zeros rather than an empty band.
 		zero, zeroModel := recapFixtureModel(t)
 		if zf := zeroModel.Phases[0].Flags; zf != (gsd.Flags{}) {
 			t.Fatalf("the fixture's zero phase no longer carries zero flags: %+v", zf)
 		}
 		enterFixturePhase(t, zero, "1")
-		zeroBody := strings.Join(rowTexts(zero.recapBody()), "\n")
-		for _, want := range []string{
-			"- verification: 0 gaps, 0 human checkpoints",
-			"- blocked UAT: 0",
+		for _, want := range []struct{ title, figure string }{
+			{recapCardCoverage, render.RecapCoverageFigure(zeroModel.Phases[0].Coverage)},
+			{recapCardVerification, render.RecapVerificationFigure(gsd.Flags{})},
+			{recapCardBlockedUAT, render.RecapBlockedUATFigure(gsd.Flags{})},
 		} {
-			if !strings.Contains(zeroBody, want) {
-				t.Errorf("the zero phase's page lacks %q:\n%s", want, zeroBody)
+			if card := pageCard(t, zero, want.title); card.figure != want.figure {
+				t.Errorf("the zero phase's %q card reads %q, want %q", want.title, card.figure, want.figure)
 			}
 		}
 	})
@@ -2869,13 +2885,13 @@ func TestRecapKPILevels(t *testing.T) {
 
 		phase := renderRecapModel(t, seam)
 		enterFixturePhase(t, phase, "2")
-		phaseBody := strings.Join(rowTexts(phase.recapBody()), "\n")
-		for _, want := range []string{
-			"- verification: 1 gaps, 1 human checkpoints",
-			"- blocked UAT: 1",
+		for _, want := range []struct{ title, figure string }{
+			{recapCardVerification, render.RecapVerificationFigure(parsed.Phases[1].Flags)},
+			{recapCardBlockedUAT, render.RecapBlockedUATFigure(parsed.Phases[1].Flags)},
 		} {
-			if !strings.Contains(phaseBody, want) {
-				t.Errorf("the phase's page lost its own figure %q behind the zeroed project total:\n%s", want, phaseBody)
+			if card := pageCard(t, phase, want.title); card.figure != want.figure {
+				t.Errorf("the phase's page lost its own %q figure behind the zeroed project total: %q, want %q",
+					want.title, card.figure, want.figure)
 			}
 		}
 	})
@@ -2898,25 +2914,35 @@ func TestRecapKPIRules(t *testing.T) {
 			t.Fatalf("the fixture's phase 2 does not carry all three facts at once: %+v", flags)
 		}
 
-		// The same entity, on its own page: the phase's line carries all three
+		// The same entity, on its own page: the phase's band carries all three
 		// figures, so the adjacency is visible at the level where a single entity
 		// holding all three can be told from three separate phases.
 		enterFixturePhase(t, m, "2")
-		body := strings.Join(rowTexts(m.recapBody()), "\n")
-		for _, want := range []string{
-			fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints",
-				render.RecapIndent, flags.VerificationFailures, flags.HumanCheckpoints),
-			fmt.Sprintf("%s- blocked UAT: %d", render.RecapIndent, flags.BlockedUAT),
+		for _, want := range []struct{ title, figure string }{
+			{recapCardVerification, render.RecapVerificationFigure(flags)},
+			{recapCardBlockedUAT, render.RecapBlockedUATFigure(flags)},
 		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("the phase's line lacks %q:\n%s", want, body)
+			if card := pageCard(t, m, want.title); card.figure != want.figure {
+				t.Errorf("the phase's %q card reads %q, want %q", want.title, card.figure, want.figure)
+			}
+		}
+		// And on the frame the reader has, not only on the page model: one entity,
+		// both readings on its own page at once. The band's cards wrap a figure
+		// wider than their interior, so the reading tolerates the wrap.
+		frame := renderRecapFrame(t, m, 80, 24)
+		for _, want := range []string{
+			render.RecapVerificationFigure(flags),
+			render.RecapBlockedUATFigure(flags),
+		} {
+			if !frameCarriesText(frame, want) {
+				t.Errorf("the phase's frame lacks %q:\n%s", want, frame)
 			}
 		}
 	})
 
 	t.Run("empty: every figure prints its zero", func(t *testing.T) {
 		// Asserted on a frame, not on the model: the guarantee is about what a
-		// reader meets, and a line that vanished at zero would be
+		// reader meets, and a card that vanished at zero would be
 		// indistinguishable from a computation that never ran. The fixture's
 		// phase 1 carries no facts at all.
 		m, parsed := recapFixtureModel(t)
@@ -2924,21 +2950,32 @@ func TestRecapKPIRules(t *testing.T) {
 			t.Fatalf("the fixture's phase 1 no longer carries zero facts: %+v", flags)
 		}
 		enterFixturePhase(t, m, "1")
+		for _, want := range []struct{ title, figure string }{
+			{recapCardCoverage, render.RecapCoverageFigure(parsed.Phases[0].Coverage)},
+			{recapCardVerification, render.RecapVerificationFigure(gsd.Flags{})},
+			{recapCardBlockedUAT, render.RecapBlockedUATFigure(gsd.Flags{})},
+		} {
+			if card := pageCard(t, m, want.title); card.figure != want.figure {
+				t.Errorf("the zero phase's %q card reads %q, want %q", want.title, card.figure, want.figure)
+			}
+		}
 		frame := renderRecapFrame(t, m, 80, 24)
 		for _, want := range []string{
-			"- verification: 0 gaps, 0 human checkpoints",
-			"- blocked UAT: 0",
+			render.RecapCoverageFigure(parsed.Phases[0].Coverage),
+			render.RecapVerificationFigure(gsd.Flags{}),
+			render.RecapBlockedUATFigure(gsd.Flags{}),
 		} {
-			if !strings.Contains(frame, want) {
+			if !frameCarriesText(frame, want) {
 				t.Errorf("the zero frame lacks %q:\n%s", want, frame)
 			}
 		}
 	})
 
 	t.Run("ordering: the figures hold their fixed order on every frame", func(t *testing.T) {
-		// By position in the body, not by the line's exact bytes, so a future
-		// re-spacing cannot move a figure out from under the reader's "the third
-		// number is checkpoints" knowledge.
+		// The band's order is fixed at the page level — Coverage, then
+		// Verification, then Blocked UAT — so a reader learns where each figure
+		// lives; the root's Warming entries are asserted by position in the body,
+		// which is the same claim on the other surface.
 		ordered := func(t *testing.T, name, body string) {
 			t.Helper()
 			verification := strings.Index(body, "verification:")
@@ -2956,13 +2993,36 @@ func TestRecapKPIRules(t *testing.T) {
 		root, _ := recapFixtureModel(t)
 		ordered(t, "the project frame", strings.Join(rowTexts(root.recapBody()), "\n"))
 
-		phase, _ := recapFixtureModel(t)
-		enterFixturePhase(t, phase, "2")
-		ordered(t, "the phase frame", strings.Join(rowTexts(phase.recapBody()), "\n"))
-
-		zero, _ := recapFixtureModel(t)
-		enterFixturePhase(t, zero, "1")
-		ordered(t, "the zero frame", strings.Join(rowTexts(zero.recapBody()), "\n"))
+		for _, tc := range []struct{ name, phase string }{{"the phase page", "2"}, {"the zero phase page", "1"}} {
+			m, _ := recapFixtureModel(t)
+			enterFixturePhase(t, m, tc.phase)
+			coverage := pageCardIndex(m, recapCardCoverage)
+			verification := pageCardIndex(m, recapCardVerification)
+			blocked := pageCardIndex(m, recapCardBlockedUAT)
+			if coverage < 0 || verification < 0 || blocked < 0 {
+				t.Fatalf("%s: the band is missing a card (%d, %d, %d)", tc.name, coverage, verification, blocked)
+			}
+			if !(coverage < verification && verification < blocked) {
+				t.Errorf("%s: the cards are out of order (coverage %d, verification %d, blocked UAT %d)",
+					tc.name, coverage, verification, blocked)
+			}
+			// The order is what the reader sees, so it is asserted on the frame
+			// too: the three labels are met in the band's fixed order, left to
+			// right when the cards sit across and top to bottom when they stack.
+			body := stripSGR(renderRecapFrame(t, m, 80, 24))
+			labels := []int{
+				strings.Index(body, recapCardCoverage),
+				strings.Index(body, recapCardVerification),
+				strings.Index(body, recapCardBlockedUAT),
+			}
+			if labels[0] < 0 || labels[1] < 0 || labels[2] < 0 {
+				t.Fatalf("%s: the frame is missing a card label (%v):\n%s", tc.name, labels, body)
+			}
+			if !(labels[0] < labels[1] && labels[1] < labels[2]) {
+				t.Errorf("%s: the frame's cards are out of order (coverage %d, verification %d, blocked UAT %d):\n%s",
+					tc.name, labels[0], labels[1], labels[2], body)
+			}
+		}
 	})
 
 	t.Run("one grammar, two surfaces: the block's rows are the mirror's own lines", func(t *testing.T) {
@@ -2988,6 +3048,40 @@ func TestRecapKPIRules(t *testing.T) {
 			t.Errorf("the Position block lacks the mirror's coverage line %q:\n%q",
 				coverage, strippedRowTexts(position.spec.rows))
 		}
+		// The phase band's three cards are the same grammar on the other
+		// level: each figure is the mirror's own helper applied to the phase's
+		// numbers, never a second Sprintf written beside it, so a reader who
+		// learned the mirror's line reads the band without relearning a
+		// figure (D-10). The mirror's own lines end with the same helpers'
+		// bytes — the figure is the helper's output on both surfaces.
+		enterFixturePhase(t, m, "2")
+		phase := parsed.Phases[1]
+		for _, want := range []struct{ title, figure string }{
+			{recapCardCoverage, render.RecapCoverageFigure(phase.Coverage)},
+			{recapCardVerification, render.RecapVerificationFigure(phase.Flags)},
+			{recapCardBlockedUAT, render.RecapBlockedUATFigure(phase.Flags)},
+		} {
+			if got := pageCard(t, m, want.title).figure; got != want.figure {
+				t.Errorf("the phase band's %q card spells %q; the mirror's helper spells %q for the same phase",
+					want.title, got, want.figure)
+			}
+		}
+		for _, want := range []struct{ prefix, figure string }{
+			{"verification: ", render.RecapVerificationFigure(parsed.Totals.Flags)},
+			{"blocked UAT: ", render.RecapBlockedUATFigure(parsed.Totals.Flags)},
+		} {
+			line := ""
+			for _, entry := range render.RecapWarmingLines(parsed) {
+				if strings.HasSuffix(entry, want.prefix+want.figure) {
+					line = entry
+					break
+				}
+			}
+			if line == "" {
+				t.Errorf("the mirror's Warming lines carry no %q ending in %q:\n%q",
+					want.prefix, want.figure, render.RecapWarmingLines(parsed))
+			}
+		}
 	})
 
 	t.Run("the narrow-tier phase frame is frozen at 45x24", func(t *testing.T) {
@@ -2998,20 +3092,19 @@ func TestRecapKPIRules(t *testing.T) {
 		goldenBytes(t, "golden-recap-kpi-phase-45x24", got, render.Profile{})
 
 		// The width a herdr pane actually is, and the figures are all readable in
-		// it: nothing was cut to fit (T-04-25).
-		flags := parsed.Phases[1].Flags
-		for _, want := range []string{
-			"coverage 0% (0/1 plans)",
-			// The phase body keeps the dash-form literals in this task: its own
-			// spelling is what task 2 replaces with the band's cards, and the
-			// root's Warming block — a different surface, migrated here — carries
-			// the bullet form the mirror publishes.
-			fmt.Sprintf("%s- verification: %d gaps, %d human checkpoints", render.RecapIndent, flags.VerificationFailures, flags.HumanCheckpoints),
-			fmt.Sprintf("%s- blocked UAT: %d", render.RecapIndent, flags.BlockedUAT),
-		} {
-			if !strings.Contains(got, want) {
-				t.Errorf("the 45-cell phase frame lacks %q:\n%s", want, got)
+		// it: nothing was cut to fit (T-04-25). The band stacks at this tier, so
+		// each card is its label and figure on one line and both are read off the
+		// frame the reader has; the labels and figures are the page's own, so a
+		// respelling in the composer would fail here.
+		for _, title := range []string{recapCardCoverage, recapCardVerification, recapCardBlockedUAT} {
+			card := pageCard(t, m, title)
+			if want := card.title + "  " + card.figure; !strings.Contains(got, want) {
+				t.Errorf("the 45-cell phase frame lacks the %q card's line %q:\n%s", title, want, got)
 			}
+		}
+		if flags := parsed.Phases[1].Flags; !strings.Contains(got, render.RecapVerificationFigure(flags)) {
+			t.Errorf("the 45-cell phase frame lacks the phase's own verification figure %q:\n%s",
+				render.RecapVerificationFigure(flags), got)
 		}
 		if strings.ContainsRune(got, '\x1b') {
 			t.Errorf("the frozen 45-cell frame carries an ESC byte under the monochrome profile:\n%s", got)
@@ -3843,6 +3936,25 @@ func containsLine(texts []string, want string) bool {
 	return false
 }
 
+// frameCarriesText reports whether a frame carries want's words in order,
+// allowing the frame's own line breaks and padding between them. A figure wider
+// than its card's interior wraps at a word boundary inside the band (T-04-25
+// tolerates the wrap and forbids only a cut), so a figure's presence in a frame
+// is the words in order rather than one contiguous run. The frame's own glyphs
+// are ignored — the reading is the words, not the column they landed in.
+func frameCarriesText(frame, want string) bool {
+	words := strings.Fields(want)
+	rest := strings.Join(strings.Fields(stripSGR(frame)), " ")
+	for _, word := range words {
+		at := strings.Index(rest, word)
+		if at < 0 {
+			return false
+		}
+		rest = rest[at+len(word):]
+	}
+	return true
+}
+
 // lineIndex is containsLine's positional sibling, for the assertion that is about
 // the order two rows are met in rather than about their presence.
 func lineIndex(texts []string, want string) int {
@@ -4512,6 +4624,61 @@ func strippedRowTexts(rows []recapRow) []string {
 	return texts
 }
 
+// pageCard returns the current page's band card carrying a title, failing when
+// the page carries none. The phase band's cards are read by their title rather
+// than by their index, so a leg asserting a figure says which reading it is
+// about and the band's order is asserted where the order is the claim.
+func pageCard(t *testing.T, m *model, title string) recapCardSpec {
+	t.Helper()
+	page := m.recapPage()
+	for _, card := range page.cards {
+		if card.title == title {
+			return card
+		}
+	}
+	titles := make([]string, 0, len(page.cards))
+	for _, card := range page.cards {
+		titles = append(titles, card.title)
+	}
+	t.Fatalf("the page carries no %q card; it carries %v", title, titles)
+	return recapCardSpec{}
+}
+
+// blockRow returns the page's row carrying an id — a wave header, a plan row —
+// failing when no block draws one. Which block a row landed in is not the claim
+// under test, so the lookup spans the page's blocks: an assertion phrased on a
+// row's identity reads the same whether the split put it on the left or the
+// right.
+func blockRow(t *testing.T, m *model, id string) recapRow {
+	t.Helper()
+	page := m.recapPage()
+	for _, row := range page.head {
+		if row.id == id {
+			return row
+		}
+	}
+	for _, block := range page.blocks {
+		for _, row := range block.rows {
+			if row.id == id {
+				return row
+			}
+		}
+	}
+	t.Fatalf("the page draws no row with id %q", id)
+	return recapRow{}
+}
+
+// pageCardIndex is a card's place in the band, or -1: the band's fixed order —
+// Coverage, then Verification, then Blocked UAT — is asserted through it.
+func pageCardIndex(m *model, title string) int {
+	for i, card := range m.recapPage().cards {
+		if card.title == title {
+			return i
+		}
+	}
+	return -1
+}
+
 // measuredCardLines returns the interior lines of the card carrying want, found
 // by that text: it is how the gates read a measured figure that is no longer a
 // row of its own — the figure line is what the reader scans for, the clause line
@@ -4695,63 +4862,81 @@ func TestRecapPhaseBody(t *testing.T) {
 
 	t.Run("the groups ascend by declared wave and keep the model's order", func(t *testing.T) {
 		m := phaseLevelModel(t)
-		rows := m.recapBody()
-		assertRows(t, rows, []wantRow{
-			{recapRowText, ""}, // the mirror's phase row
-			{recapRowText, ""}, // the blank separator under it
-			{recapRowText, ""}, // the phase's own coverage line
-			{recapRowText, ""}, // the phase's own attention roll-ups
-			{recapRowText, ""}, // ...
+		page := m.recapPage()
+
+		// The head is the mirror's phase row, glyph and all, so the page opens on
+		// the line the root showed.
+		if len(page.head) != 1 || !strings.Contains(page.head[0].text, render.GlyphCurrent+" 01 Waves") {
+			t.Errorf("the page's identity row is not the mirror's phase row: %q", rowTexts(page.head))
+		}
+		// The band's three cards read the phase's own fields. This hand-built
+		// fixture sets no per-phase Flags and derives no coverage (the parse path
+		// writes it; this model skips the parse), so the figures read the zero
+		// forms here — the non-zero phase-level figures are asserted against the
+		// real fixture parse in TestRecapKPILevels.
+		for _, want := range []struct{ title, figure string }{
+			{recapCardCoverage, "0% (0/5 plans)"},
+			{recapCardVerification, "0 gaps, 0 human checkpoints"},
+			{recapCardBlockedUAT, "0"},
+		} {
+			if got := pageCard(t, m, want.title).figure; got != want.figure {
+				t.Errorf("the %q card reads %q, want %q", want.title, got, want.figure)
+			}
+		}
+
+		// Four wave groups split into two blocks — the first half on the left, the
+		// rest beside it — each keeping the model's own order, the waves ascending
+		// within the block and the plans in the order the model lists them.
+		if len(page.blocks) != 2 {
+			t.Fatalf("the phase page holds %d blocks, want the two the split makes", len(page.blocks))
+		}
+		left, right := page.blocks[0], page.blocks[1]
+		if left.id != recapBlockWavesLeft || right.id != recapBlockWavesRight {
+			t.Fatalf("the phase page's blocks are %q and %q, want the wave halves", left.id, right.id)
+		}
+		assertRows(t, left.rows, []wantRow{
 			{recapRowWave, "1/wave:1"},
 			{recapRowPlan, "01-02"},
 			{recapRowPlan, "01-01"},
 			{recapRowWave, "1/wave:2"},
 			{recapRowPlan, "01-05"},
+		})
+		assertRows(t, right.rows, []wantRow{
 			{recapRowWave, "1/wave:3"},
 			{recapRowPlan, "01-03"},
 			{recapRowWave, "1/wave:none"},
 			{recapRowPlan, "01-04"},
 		})
-		// The blank row is the layout's own separator, never a stray line.
-		if rows[1].text != "" {
-			t.Errorf("the separator row under the identity row reads %q, want a blank line", rows[1].text)
-		}
-		// The phase's own figures sit between the separator and its plans: its
-		// coverage line and its three roll-ups, read from the phase's own fields.
-		// This hand-built fixture sets no per-phase Flags (the parse path writes
-		// them; this model skips the parse), so all three figures read zero here —
-		// the non-zero phase-level figures are asserted against the real fixture
-		// parse in TestRecapKPILevels.
-		for i, want := range map[int]string{
-			2: "coverage 0% (0/5 plans)",
-			3: "- verification: 0 gaps, 0 human checkpoints",
-			4: "- blocked UAT: 0",
-		} {
-			if text := rows[i].text; !strings.Contains(text, want) {
-				t.Errorf("the phase's figure row %d reads %q, want it to state %q", i, text, want)
-			}
-		}
 		// Each header states its own wave and its own magnitude, and the plans that
 		// declared no wave are named rather than folded into wave 0 or wave 1.
 		for i, want := range map[int]string{
-			5:  "Wave 1 · 2 plans",
-			8:  "Wave 2 · 1 plan",
-			10: "Wave 3 · 1 plan",
-			12: "Wave not declared · 1 plan",
+			0: "Wave 1 · 2 plans",
+			3: "Wave 2 · 1 plan",
 		} {
-			if text := rows[i].text; !strings.Contains(text, want) {
-				t.Errorf("the header at row %d reads %q, want it to state %q", i, text, want)
+			if text := left.rows[i].text; !strings.Contains(text, want) {
+				t.Errorf("the left block's header at row %d reads %q, want it to state %q", i, text, want)
+			}
+		}
+		for i, want := range map[int]string{
+			0: "Wave 3 · 1 plan",
+			2: "Wave not declared · 1 plan",
+		} {
+			if text := right.rows[i].text; !strings.Contains(text, want) {
+				t.Errorf("the right block's header at row %d reads %q, want it to state %q", i, text, want)
 			}
 		}
 		// The plan rows carry the status the model derived and the ID the model
 		// published, in the order the model lists them.
-		if text := rows[6].text; !strings.Contains(text, "01-02") {
+		if text := left.rows[1].text; !strings.Contains(text, "01-02") {
 			t.Errorf("wave 1's first plan row reads %q", text)
 		}
-		// The identity row is the mirror's phase row, glyph and all, so the page
-		// opens on the line the root showed.
-		if !strings.Contains(rows[0].text, render.GlyphCurrent+" 01 Waves") {
-			t.Errorf("the page's identity row is not the mirror's phase row: %q", rows[0].text)
+		// The titles name the runs the split made, and the run that reaches the
+		// undeclared group is named rather than numbered.
+		if left.title != "Waves 1–2" {
+			t.Errorf("the left block is titled %q, want the run it holds", left.title)
+		}
+		if right.title != "Waves 3–?" {
+			t.Errorf("the right block is titled %q, want the run it holds with the undeclared group flagged", right.title)
 		}
 	})
 
@@ -4765,11 +4950,12 @@ func TestRecapPhaseBody(t *testing.T) {
 
 		pressKey(m, enterMsg())
 		after := m.recapBody()
-		// The two plans under wave 1 are gone and nothing else moved.
+		// The two plans under wave 1 are gone and nothing else moved, the
+		// header's own block included.
 		if len(after) != len(before)-2 {
 			t.Fatalf("folding wave 1 left %d rows, want %d:\n%q", len(after), len(before)-2, rowTexts(after))
 		}
-		folded := after[5]
+		folded := blockRow(t, m, header.id)
 		if !strings.Contains(folded.text, recapFoldClosed) {
 			t.Errorf("the folded header does not show the closed fold glyph: %q", folded.text)
 		}
@@ -4840,9 +5026,22 @@ func TestRecapPhaseBody(t *testing.T) {
 			t.Fatalf("Enter left the recap at level %v phase %q, want the empty phase's page",
 				m.recap.level, m.recap.phaseID)
 		}
-		rows := m.recapBody()
-		if len(rows) != 6 || rows[5].text != recapNoPlans {
-			t.Fatalf("the empty phase's page is %q, want the identity row, the separator, the figures and the zero in one line", rowTexts(rows))
+		// The page is the identity row, the band and one full-width block: a
+		// phase with no plans has no waves to split, so it states the zero under
+		// the wave heading rather than under a wave number it does not have.
+		page := m.recapPage()
+		if len(page.head) != 1 || !strings.Contains(page.head[0].text, render.GlyphCurrent+" 02") {
+			t.Errorf("the empty phase's head is %q, want the mirror's phase row", rowTexts(page.head))
+		}
+		if len(page.blocks) != 1 {
+			t.Fatalf("the empty phase's page draws %d blocks, want the one the zero lives in", len(page.blocks))
+		}
+		block := page.blocks[0]
+		if block.title != recapWavesHeading {
+			t.Errorf("the empty phase's block is titled %q, want %q", block.title, recapWavesHeading)
+		}
+		if len(block.rows) != 1 || block.rows[0].text != recapNoPlans {
+			t.Fatalf("the empty phase's block is %q, want the zero in one line", rowTexts(block.rows))
 		}
 		if frame := m.render(); !strings.Contains(frame, recapNoPlans) {
 			t.Errorf("the empty phase's frame does not state the zero:\n%s", frame)
@@ -4899,7 +5098,7 @@ func TestRecapPhaseBody(t *testing.T) {
 		for _, want := range []string{
 			"recap > efx-next > 02 Fixture Phase",
 			identity,
-			gutterMarker + " " + recapFoldOpen + " Wave " + wave,
+			gutterMarker + "   " + recapFoldOpen + " Wave " + wave,
 			"1 plan",
 			plan.ID,
 		} {
@@ -4943,11 +5142,14 @@ func TestRecapPhaseBody(t *testing.T) {
 		}
 		// The header the user folded is the row the marker sits on in both frames,
 		// so the fold is visible as the same row folding rather than a row moving.
-		marked := gutterMarker + " " + recapFoldOpen + " Wave 2"
+		// Inside a box the marker replaces the rail's two cells, so the marked row
+		// is the marker and a space over the row's own text — the row keeps the
+		// column it had whether the block is boxed or not.
+		marked := gutterMarker + " " + header.text
 		if !strings.Contains(expanded, marked) {
 			t.Errorf("the expanded phase frame does not mark the wave header:\n%s", expanded)
 		}
-		if !strings.Contains(collapsed, gutterMarker+" "+recapFoldClosed+" Wave 2") {
+		if !strings.Contains(collapsed, strings.Replace(marked, recapFoldOpen, recapFoldClosed, 1)) {
 			t.Errorf("the collapsed phase frame does not mark the folded header:\n%s", collapsed)
 		}
 		// Collapsing hides the plans and nothing else.
@@ -5247,9 +5449,10 @@ func TestRecapPlanPage(t *testing.T) {
 		if m.recap.level != recapLevelPhase {
 			t.Fatalf("Esc left the recap at level %v, want the phase page", m.recap.level)
 		}
-		phaseBody := strings.Join(rowTexts(m.recapBody()), "\n")
-		if !strings.Contains(phaseBody, "coverage 0% (0/1 plans)") {
-			t.Errorf("the phase page disagrees with the plan page below it:\n%s", phaseBody)
+		// The band reads the same zero the plan page's own coverage line stated,
+		// so the two adjacent pages cannot name different numerators.
+		if got, want := pageCard(t, m, recapCardCoverage).figure, "0% (0/1 plans)"; got != want {
+			t.Errorf("the phase band reads %q, want the zero the plan page below it stated: %q", got, want)
 		}
 	})
 
@@ -5445,11 +5648,19 @@ func TestRecapRoundTrip(t *testing.T) {
 		}
 		wantFrame := strings.TrimSuffix(m.render(), "\n")
 
+		// The descent needs a taller pane than the walk's own tier: at five rows
+		// the phase page spends five on its head and card band and cannot draw a
+		// block at all, so the plan row would be unreachable. The window is put
+		// back before the ascent, which is what makes the restore a claim about
+		// the place the store kept (D-06) rather than about a frame the resize
+		// would have had to recompose anyway.
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 10})
 		enterFixturePlan(t, m, "2", "02-01")
-		assertFrameFits(t, m.render(), 80, 5)
+		assertFrameFits(t, m.render(), 80, 10)
 
 		pressKey(m, escMsg())
 		pressKey(m, escMsg())
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 5})
 		if m.recap.level != recapLevelRoot {
 			t.Fatalf("the ascent left the recap at level %v, want the root", m.recap.level)
 		}
@@ -5773,6 +5984,25 @@ func assertSelectedVisible(t *testing.T, m *model, label string) {
 	}
 }
 
+// assertRowFollowed is assertSelectedVisible for a walk that can meet a row
+// taller than the window it is scrolled through: a row the window can hold is
+// asserted inside it as before, and one taller than the window — the wide
+// undeclared header in a one-line window at the narrow tier — is asserted
+// tail-aligned, which is the end a follower can promise and the one it chooses
+// on a downward walk.
+func assertRowFollowed(t *testing.T, m *model, label string) {
+	t.Helper()
+	top, bottom, offset, band := selectedSpan(t, m)
+	if bottom-top+1 <= band {
+		assertSelectedVisible(t, m, label)
+		return
+	}
+	if bottom != offset+band-1 {
+		t.Errorf("%s: the row ends at wrapped line %d, want the window's last line %d (row %d..%d, window %d..%d): the tail is the aligned end",
+			label, bottom, offset+band-1, top, bottom, offset, offset+band-1)
+	}
+}
+
 // keyStep is one movement press with the name it is reported under.
 type keyStep struct {
 	name string
@@ -5817,12 +6047,26 @@ func TestRecapWrapFollow(t *testing.T) {
 	t.Run("the selected row stays inside the band at every tier width", func(t *testing.T) {
 		for _, width := range []int{80, 45, 30} {
 			for _, level := range []string{"root", "phase"} {
-				m := wrapModel(t, wrapFixture(wrappedName(20)), width, height)
+				// The phase page spends its head and card band above the blocks,
+				// and the long-named fixture's identity row wraps to more lines
+				// than that leaves at the narrow tiers — a page whose band holds
+				// no block has no cursor path at all. So the phase level takes a
+				// short-named fixture: the rows under test there are the blocks'
+				// own, and the wrapped rows' claims are the root's, which still
+				// runs over the long name.
+				fixture := wrapFixture(wrappedName(20))
+				if level == "phase" {
+					fixture = wrapFixture("Two")
+				}
+				m := wrapModel(t, fixture, width, height)
 				if got := levelBand(m); got != 10 {
 					t.Fatalf("%dx%d: the %s level's band is %d rows, want 10", width, height, level, got)
 				}
 				if level == "phase" {
 					enterFixturePhase(t, m, "2")
+					// The page must draw a block: a band with no block in it has
+					// no cursor path, and every assertion below would be vacuous.
+					focusedBlock(t, m)
 				}
 				// The visibility contract holds while the cursor can consume the
 				// press. Past the end of its path the reader is asking to see
@@ -5890,14 +6134,17 @@ func TestRecapWrapFollow(t *testing.T) {
 				t.Errorf("%d cells: the root walk reached %d of %d phases: %v", width, len(seen), len(rootIDs), seen)
 			}
 
-			enterFixturePhase(t, m, "2")
-			phaseIDs := m.recapSelectableIDs(levelRows(m))
-			if len(phaseIDs) != 11 {
-				t.Fatalf("%d cells: the phase page carries %d selectable rows, want its three headers and eight plans", width, len(phaseIDs))
-			}
-			for _, id := range phaseIDs {
-				stepTo(t, m, id)
-				assertSelectedVisible(t, m, fmt.Sprintf("%d cells, phase, %s", width, id))
+			// The phase page is walked over the short-named fixture for the same
+			// reason as above: its page has to draw its blocks for the rows under
+			// test to exist at all.
+			phaseModel := wrapModel(t, wrapFixture("Two"), width, height)
+			enterFixturePhase(t, phaseModel, "2")
+			// The page's blocks are walked whole: every block's own rows are on
+			// the level's path, the wave headers and the plans under them alike,
+			// and the walk crosses from one to the next with the Tab cycle.
+			for _, id := range selectableIDs(phaseModel.recapLevelPage().blocks) {
+				stepTo(t, phaseModel, id)
+				assertRowFollowed(t, phaseModel, fmt.Sprintf("%d cells, phase, %s", width, id))
 			}
 		}
 	})
@@ -5968,36 +6215,60 @@ func TestRecapWrapFollow(t *testing.T) {
 		}
 	})
 
-	t.Run("the phase page opens with the offset past the wrapped identity row", func(t *testing.T) {
-		// The exact arithmetic, at the narrowest tier: the identity row wraps to
-		// more lines than the band holds, so the first wave header can only be in
-		// the band if the follow counted those lines. The expected offset is the
-		// sum of the wrapped heights above the header, less the band.
-		m := wrapModel(t, wrapFixture(wrappedName(25)), 30, 6)
-		band := m.recap.vp.Height()
+	t.Run("the wrapped undeclared header is followed in wrapped lines", func(t *testing.T) {
+		// The exact arithmetic, at the narrowest tier: the page's second block —
+		// the one the plans that declared no wave landed in — opens on a header
+		// wider than the block's interior, so the header occupies two wrapped
+		// lines of a one-line window and the follow has to choose the line to
+		// show. It aligns the row's tail, and the offset that does it is the
+		// header's second line: a follow that counted rows would have computed
+		// the header's row index — the block's own first row, zero — and left
+		// the offset there, with the row's tail off screen.
+		m := wrapModel(t, wrapFixture("Two"), 30, height)
 		enterFixturePhase(t, m, "2")
+		focusBlock(t, m, recapBlockWavesRight)
 
-		rows := m.recapBody()
-		if index := recapRowIndex(rows, m.recap.selectedID); index != 5 {
-			t.Fatalf("the phase page's cursor is on row %d, want the first wave header at row 5", index)
+		rows := levelRows(m)
+		if index := recapRowIndex(rows, m.recap.selectedID); index != 0 {
+			t.Fatalf("the right block's cursor is on row %d, want its first row, the undeclared header", index)
 		}
-		heights := recapWrappedHeights(m.recapLines(rows, m.recap.selectedID), recapBodyWidth(m.recap.vp))
-		if heights[0] <= band {
-			t.Fatalf("the identity row occupies %d wrapped lines, so a %d-row band makes the wrap arithmetic unobservable",
-				heights[0], band)
+		block := focusedBlock(t, m)
+		top, bottom := block.starts[0], block.starts[1]-1
+		if lines := bottom - top + 1; lines <= block.vp.Height() {
+			t.Fatalf("the header is %d wrapped lines in a %d-line window, so the wrapped arithmetic is unobservable",
+				lines, block.vp.Height())
 		}
-		want := heights[0] + heights[1] + heights[2] + heights[3] + heights[4] - band + 1
-		if got := m.recap.vp.YOffset(); got != want {
-			t.Errorf("the phase page opened at offset %d, want %d: the identity row's %d wrapped lines, its separator and the phase's figure rows, less the %d-row band",
-				got, want, heights[0], band)
+		want := bottom - block.vp.Height() + 1
+		if got := block.vp.YOffset(); got != want {
+			t.Errorf("the block opened at offset %d, want %d: the header's tail is the line a row taller than the window aligns",
+				got, want)
 		}
-		// The discriminator, stated: a follow counting rows would have computed
-		// the header's row index against the band and left the offset at zero.
-		if want <= 2 {
-			t.Fatalf("the wrapped arithmetic yields offset %d, which a row count could also produce: the case is not discriminating", want)
+		// The discriminator, stated: the row's own index is zero, so an offset of
+		// zero is exactly what a follow counting rows would have produced.
+		if want == 0 {
+			t.Fatalf("the wrapped arithmetic yields offset 0, which a row count could also produce: the case is not discriminating")
 		}
-		assertSelectedVisible(t, m, "30 cells, phase page's opening header")
+		if bottom != block.vp.YOffset()+block.vp.Height()-1 {
+			t.Errorf("the header's tail ends at wrapped line %d, want the window's last line %d: the tail is the aligned end",
+				bottom, block.vp.YOffset()+block.vp.Height()-1)
+		}
 	})
+}
+
+// selectableIDs is every block's selectable rows in page order: the ids the
+// level's cursor can reach — block by block, the order the Tab cycle hands the
+// keyboard to them in — which is what makes a walk over it a sweep of the whole
+// page rather than of the block the keyboard happens to open in.
+func selectableIDs(blocks []recapBlockSpec) []string {
+	ids := make([]string, 0, len(blocks)*4)
+	for _, block := range blocks {
+		for _, row := range block.rows {
+			if row.id != "" {
+				ids = append(ids, row.id)
+			}
+		}
+	}
+	return ids
 }
 
 // followFixture is the per-level-state fixture: three phases and no current one,
@@ -6013,19 +6284,25 @@ func followFixture() gsd.Model {
 		State:   gsd.State{Status: "executing"},
 		Phases: []gsd.Phase{
 			{ID: "1", Num: "01", Name: "Alpha", PlanCount: 2, SummaryCount: 2, Complete: true},
-			{ID: "2", Num: "02", Name: "Bravo", PlanCount: 8},
+			{ID: "2", Num: "02", Name: "Bravo"},
 			{ID: "3", Num: "03", Name: "Charlie"},
+			{ID: "4", Num: "04", Name: "Delta"},
+			{ID: "5", Num: "05", Name: "Echo"},
+			{ID: "6", Num: "06", Name: "Foxtrot"},
+			{ID: "7", Num: "07", Name: "Golf"},
+			{ID: "8", Num: "08", Name: "Hotel"},
+			{ID: "9", Num: "09", Name: "India", PlanCount: 8},
 		},
 	}
-	m.Phases[1].Plans = []gsd.Plan{
-		{ID: "02-01", Wave: &one, Status: "complete"},
-		{ID: "02-02", Wave: &one, Status: "planned"},
-		{ID: "02-03", Wave: &one, Status: "planned"},
-		{ID: "02-04", Wave: &two, Status: "planned"},
-		{ID: "02-05", Wave: &two, Status: "planned"},
-		{ID: "02-06", Wave: &two, Status: "planned"},
-		{ID: "02-07", Status: "planned"},
-		{ID: "02-08", Status: "planned"},
+	m.Phases[8].Plans = []gsd.Plan{
+		{ID: "09-01", Wave: &one, Status: "complete"},
+		{ID: "09-02", Wave: &one, Status: "planned"},
+		{ID: "09-03", Wave: &one, Status: "planned"},
+		{ID: "09-04", Wave: &two, Status: "planned"},
+		{ID: "09-05", Wave: &two, Status: "planned"},
+		{ID: "09-06", Wave: &two, Status: "planned"},
+		{ID: "09-07", Status: "planned"},
+		{ID: "09-08", Status: "planned"},
 	}
 	m.RecomputeTotals()
 	return m
@@ -6092,43 +6369,48 @@ func assertLevel(t *testing.T, m *model, want levelState, label string) {
 // than recomputing it, re-entering a page finds the reader's place, and the Tab
 // cycle touches nothing.
 func TestRecapCursorFollow(t *testing.T) {
-	// The walk both legs are made over: the root moved onto its second phase,
-	// that phase's page walked to its last plan, and that plan's page scrolled
+	// The walk both legs are made over: the root moved onto its last phase, that
+	// phase's page walked into its second wave, and that plan's page scrolled
 	// into its own body. Every level is left at a state its own default is not.
 	walk := func(t *testing.T, width int) (m *model, root, phase, plan levelState) {
 		t.Helper()
-		m = wrapModel(t, followFixture(), width, 5)
+		// Ten rows is the tier the walk needs now: the phase page spends its head
+		// and card band above the blocks, and a pane shorter than this cannot draw
+		// one at all. The fixture is sized to overflow at it — nine phases against
+		// the root band's six interior rows, and eight plans against the phase
+		// block's — so both levels are left scrolled rather than at their defaults.
+		m = wrapModel(t, followFixture(), width, 10)
 		// The root's band is the placement's now; the phase and plan pages below
 		// still ride the shared viewport, whose band the same message sized.
-		if got := m.recap.placement.height; got != 3 {
-			t.Fatalf("%dx5: the root's band is %d rows, want 3", width, got)
+		if got := m.recap.placement.height; got != 8 {
+			t.Fatalf("%dx10: the root's band is %d rows, want 8", width, got)
 		}
-		if got := m.recap.vp.Height(); got != 3 {
-			t.Fatalf("%dx5: the pages on the shared viewport have a band of %d rows, want 3", width, got)
+		if got := m.recap.vp.Height(); got != 8 {
+			t.Fatalf("%dx10: the pages on the shared viewport have a band of %d rows, want 8", width, got)
 		}
 		// The default cursor is the fixture's first phase; the walk moves off it so
 		// a recompute and a restore cannot coincide, and at this tier the move is
-		// itself what gives the root a scroll: the band's three rows leave the
-		// Phases block a single interior row against the fixture's three phase
-		// rows, so the follow carries the block's band off its top. Both halves of
-		// the place are the focused block's now (D-06's per-block place).
+		// itself what gives the root a scroll: the band's eight rows leave the
+		// Phases block six interior rows against the fixture's nine phase rows, so
+		// the follow carries the block's band off its top. Both halves of the place
+		// are the focused block's now (D-06's per-block place).
 		if got := m.recapResolved(m.recapCursorRows()); got != "1" {
-			t.Fatalf("%dx5: the root opens on %q, want the fixture's first phase", width, got)
+			t.Fatalf("%dx10: the root opens on %q, want the fixture's first phase", width, got)
 		}
-		stepTo(t, m, "2")
+		stepTo(t, m, "9")
 		root = snapshotLevel(m)
 		if root.offset == 0 {
-			t.Fatalf("%dx5: the root sits at offset 0, so its restore assertion would be vacuous", width)
+			t.Fatalf("%dx10: the root sits at offset 0, so its restore assertion would be vacuous", width)
 		}
 
-		enterFixturePhase(t, m, "2")
-		stepTo(t, m, "02-08")
+		enterFixturePhase(t, m, "9")
+		stepTo(t, m, "09-06")
 		phase = snapshotLevel(m)
 		if phase.offset == 0 {
-			t.Fatalf("%dx5: the phase page sits at offset 0, so its restore assertion would be vacuous", width)
+			t.Fatalf("%dx10: the phase page sits at offset 0, so its restore assertion would be vacuous", width)
 		}
 		if root.offset == phase.offset {
-			t.Fatalf("%dx5: both levels sit at offset %d, so a shared offset could not be told from separate ones", width, root.offset)
+			t.Fatalf("%dx10: both levels sit at offset %d, so a shared offset could not be told from separate ones", width, root.offset)
 		}
 
 		pressKey(m, enterMsg())
@@ -6137,10 +6419,10 @@ func TestRecapCursorFollow(t *testing.T) {
 		}
 		plan = snapshotLevel(m)
 		if plan.offset == 0 {
-			t.Fatalf("%dx5: the plan page sits at offset 0, so its restore assertion would be vacuous", width)
+			t.Fatalf("%dx10: the plan page sits at offset 0, so its restore assertion would be vacuous", width)
 		}
 		if plan.cursor != "" || plan.level != recapLevelPlan {
-			t.Fatalf("%dx5: the plan page came back as %+v, want the reader's level with no cursor", width, plan)
+			t.Fatalf("%dx10: the plan page came back as %+v, want the reader's level with no cursor", width, plan)
 		}
 		return m, root, phase, plan
 	}
@@ -6156,7 +6438,7 @@ func TestRecapCursorFollow(t *testing.T) {
 
 			// The three levels' states live under three slots: the root's, the
 			// phase's and the plan page's.
-			for slot, want := range map[string]levelState{"root": root, "phase:2": phase, "plan:02-08": plan} {
+			for slot, want := range map[string]levelState{"root": root, "phase:9": phase, "plan:09-06": plan} {
 				got, ok := m.recap.cursors[slot]
 				if !ok {
 					t.Fatalf("%dx5: the recap stored no %q slot: %+v", width, slot, m.recap.cursors)
@@ -6577,7 +6859,11 @@ func TestRecapReanchor(t *testing.T) {
 		m := reanchorModel(t, reanchorPlanFixture(ids...))
 		enterFixturePhase(t, m, "1")
 		stepTo(t, m, ids[len(ids)-1])
-		offset := m.recap.vp.YOffset()
+		// The phase page draws through the block path now, so the scroll under
+		// test is the focused block's own (D-06's per-block place) — the shared
+		// viewport belongs to the levels that still ride it.
+		focus := m.recap.focus
+		offset := blockOffset(m, focus)
 		if offset <= 0 {
 			t.Fatalf("the fixture does not overflow the band (offset %d), so the preservation assertion has no teeth", offset)
 		}
@@ -6591,7 +6877,7 @@ func TestRecapReanchor(t *testing.T) {
 		if m.recap.selectedID != ids[len(ids)-1] {
 			t.Fatalf("the refresh moved the selection to %q, want %q", m.recap.selectedID, ids[len(ids)-1])
 		}
-		if got := m.recap.vp.YOffset(); got != offset {
+		if got := blockOffset(m, focus); got != offset {
 			t.Fatalf("the kept level's scroll moved from %d to %d", offset, got)
 		}
 		assertSelectedVisible(t, m, "after an appending refresh")
