@@ -91,7 +91,7 @@ covered_files:
   - "test/orphan_test.go"
   - "test/readonly_test.go"
   - "test/worktree_root_test.go"
-covered_digest: "v1:sha256:dc92657dc8a0967c4a1cda25fb4a5d105965fe8d455544c2e70334282857c239"
+covered_digest: "v1:sha256:585d0c2a02c6f6602708813d87f138738ecf373d610a92f99dce7fe9f8ab2f61"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -158,7 +158,7 @@ human_verification:
     expected: "Either the guard (return nil, false when len(rows) == 0) is added, or the unreachability argument is accepted as the contract."
     why_human: "Unreachable through the traced production orderings today; the invariant that saves it lives in syncRecap, so it is a code-quality decision rather than a reached defect."
 gaps: []
-------
+---
 
 # Phase 5: Measured KPIs & Hardening Verification Report
 
