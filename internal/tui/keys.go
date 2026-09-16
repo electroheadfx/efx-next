@@ -63,7 +63,7 @@ type KeyMap struct {
 	// Switch is D-05's `tab`, and its meaning is the drawing view's: in the log
 	// it cycles to the recap, and while the recap is drawn it walks the block
 	// focus cycle — one key, one binding, and updateKey's Switch branch routes
-	// it. The help text carried here is the log's (`tab recap`); the recap's own
+	// it. The help text carried here is the log's (`tab OpenGSD-core`); the recap's own
 	// wording is focusHint's, chosen at the render site.
 	Switch key.Binding
 	// FocusPrev is the focus cycle's other direction: `shift+tab` walks the
@@ -108,7 +108,7 @@ func defaultKeyMap() KeyMap {
 		Enter:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "run")),
 		Copy:      key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
 		Refresh:   key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
-		Switch:    key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "recap")),
+		Switch:    key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "OpenGSD-core")),
 		FocusPrev: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "prev block")),
 		Help:      key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
 		Esc:       key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),

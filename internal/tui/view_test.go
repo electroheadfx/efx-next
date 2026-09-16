@@ -20,12 +20,12 @@ func TestFooterZones(t *testing.T) {
 	ladder := defaultKeyMap().hintLadder(viewLog)
 
 	t.Run("a wide pane composes all three zones", func(t *testing.T) {
-		// 88 is the first width at which the log's widest rung — which now
+		// 95 is the first width at which the log's widest rung — which now
 		// carries the switch, D-08 — still fits beside the whole state and the
-		// counter: 10 counter + 2 gap + 29 state + 2 gap + 45 hints. Below it
+		// counter: 10 counter + 2 gap + 29 state + 2 gap + 52 hints. Below it
 		// the ladder outranks the state and the state tail-truncates into what
 		// is left instead (the subtest below).
-		got := footerZones(88, "[ ]0/52[>]", headNotLoaded, ladder, h)
+		got := footerZones(95, "[ ]0/52[>]", headNotLoaded, ladder, h)
 		for _, want := range []string{"[ ]0/52[>]", headNotLoaded, "j/k move", "? help"} {
 			if !strings.Contains(got, want) {
 				t.Fatalf("the footer lost %q: %q", want, got)
@@ -38,17 +38,17 @@ func TestFooterZones(t *testing.T) {
 
 	t.Run("the switch rides the widest rung where the state truncates", func(t *testing.T) {
 		// The deliberate cost of D-08 at the 80-cell pane: the ladder outranks
-		// the state, so the widest rung (which carries `tab recap`) is kept and
-		// the state tail-truncates into the 21 cells left of it — never the
+		// the state, so the widest rung (which carries `tab OpenGSD-core`) is kept
+		// and the state tail-truncates into the 14 cells left of it — never the
 		// other way round, and never at the counter's or `? help`'s expense.
 		got := footerZones(80, "[ ]0/52[>]", headNotLoaded, ladder, h)
-		if !strings.Contains(got, "tab recap") || !strings.Contains(got, "? help") {
+		if !strings.Contains(got, "tab OpenGSD-core") || !strings.Contains(got, "? help") {
 			t.Fatalf("the switch or `? help` was dropped: %q", got)
 		}
 		if !strings.HasPrefix(got, "[ ]0/52[>]"+zoneGap) {
 			t.Fatalf("the counter was truncated: %q", got)
 		}
-		if want := truncateCells(headNotLoaded, 21); !strings.Contains(got, want) {
+		if want := truncateCells(headNotLoaded, 14); !strings.Contains(got, want) {
 			t.Fatalf("the state zone is not the truncated %q: %q", want, got)
 		}
 		if w := lipgloss.Width(got); w != 80 {
@@ -135,10 +135,10 @@ func TestHintLadder(t *testing.T) {
 	}{
 		// The switch rides the widest rung, so 80 names it and every narrower
 		// sweep below is the UI-SPEC's own rung, untouched.
-		{80, []string{"j/k move", "/ search", "y copy", "tab recap", "? help"}, nil},
-		{44, []string{"/ search", "y copy", "? help"}, []string{"j/k move", "tab recap"}},
-		{30, []string{"/ search", "? help"}, []string{"j/k move", "y copy", "tab recap"}},
-		{24, []string{"? help"}, []string{"j/k move", "y copy", "/ search", "tab recap"}},
+		{80, []string{"j/k move", "/ search", "y copy", "tab OpenGSD-core", "? help"}, nil},
+		{44, []string{"/ search", "y copy", "? help"}, []string{"j/k move", "tab OpenGSD-core"}},
+		{30, []string{"/ search", "? help"}, []string{"j/k move", "y copy", "tab OpenGSD-core"}},
+		{24, []string{"? help"}, []string{"j/k move", "y copy", "/ search", "tab OpenGSD-core"}},
 	}
 	for _, tc := range cases {
 		t.Run(strconv.Itoa(tc.width), func(t *testing.T) {
@@ -163,9 +163,10 @@ func TestHintLadder(t *testing.T) {
 	}
 
 	t.Run("each ladder names its own switch and keeps help last", func(t *testing.T) {
-		// D-08, re-aimed for the focus model: the log's ladder says `tab recap`
-		// and `? help` ends every rung of both, so the rung the width ladder
-		// keeps is the one that still names its view's way out. The recap's
+		// D-08, re-aimed for the focus model: the log's ladder says
+		// `tab OpenGSD-core`, and `? help` ends every rung of both, so the rung
+		// the width ladder keeps is the one that still names its view's way out.
+		// The recap's
 		// switch no longer leaves — Tab walks the block focus — so what its
 		// ladder must name is the focus cycle and the key that does leave, Esc
 		// worded `back`.
@@ -174,7 +175,7 @@ func TestHintLadder(t *testing.T) {
 			ladder [][]key.Binding
 			want   [][2]string // key/description pairs the ladder must carry
 		}{
-			{"log", km.hintLadder(viewLog), [][2]string{{"tab", "recap"}}},
+			{"log", km.hintLadder(viewLog), [][2]string{{"tab", "OpenGSD-core"}}},
 			{"recap", km.hintLadder(viewRecap), [][2]string{{"tab", "next block"}, {"esc", "back"}}},
 		}
 		for _, tc := range ladders {

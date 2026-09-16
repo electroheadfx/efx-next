@@ -230,7 +230,7 @@ func TestViewSwitchState(t *testing.T) {
 		}
 		// The breadcrumb band names the view and the project; the log's pan
 		// counter is nowhere in a view that cannot pan (D-04).
-		if !strings.Contains(frame, "recap > efx-next") {
+		if !strings.Contains(frame, "OpenGSD-core > efx-next") {
 			t.Errorf("the recap frame lost its breadcrumb band:\n%s", frame)
 		}
 		if counter := m.counterZone(); strings.Contains(frame, counter) {
@@ -245,7 +245,7 @@ func TestViewSwitchState(t *testing.T) {
 			t.Fatalf("`?` left the model in mode %v, want help", m.mode)
 		}
 		helpFrame := m.render()
-		if !strings.Contains(helpFrame, "recap > efx-next") {
+		if !strings.Contains(helpFrame, "OpenGSD-core > efx-next") {
 			t.Errorf("the overlay left the recap view:\n%s", helpFrame)
 		}
 		// The overlay lists the recap's own keys: the focus cycle and the way out
@@ -668,7 +668,7 @@ func TestGoldenRecapRoot(t *testing.T) {
 		render.RecapHeadingWarming,
 		"Fixture Diverging",
 		"Fixture Phase",
-		"recap > efx-next",
+		"OpenGSD-core > efx-next",
 		"parse problems: none",
 	} {
 		if !strings.Contains(got, want) {
@@ -1656,15 +1656,17 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 		frozen := map[string]string{
 			// The state page and the new ladder: the heading opens the body of a
 			// root with no blocks to draw, and `? help` is the ladder's whole
-			// tail at that width.
-			"golden-recap-empty-80x24.golden": "a47e3429b0026456280c2c2b128a9aec8aa0f18a3b606b8e3ed2b2df109a9fe2",
+			// tail at that width. Re-recorded 260916-vj2: the breadcrumb crumb
+			// reads OpenGSD-core.
+			"golden-recap-empty-80x24.golden": "6d9f48a3e590b3741575476cb402779cbb6ee8566f35f694d4cfcc3e9dc11a81",
 			// Second reason (task 2 moved the body, not just the footer): the
 			// 80x24 phase page is the identity row, the three-card band and the
 			// wave blocks now — the flat report's rows are gone, and the page's
 			// footer is task 1's ladder. Third reason (this quick's task 3): the
 			// plan row under its wave header carries the status's own glyph, so the
 			// one plan row this fixture draws moved.
-			"golden-recap-phase-80x24.golden": "f844eefdc6af0826d6700aae4d952e15f3e4d9e2bb9648b1a4eadffed0252305",
+			// Eighth (260916-vj2): the breadcrumb crumb reads OpenGSD-core.
+			"golden-recap-phase-80x24.golden": "bcd384480de875fca856106e422d94f65d4d14a74000a00bfbfdda7ff5b4f49a",
 			// Third reason (task 3 placed the page), fourth (round 2), fifth (this
 			// quick's task 2): the 80x24 plan frame is two bands — the Execution pair
 			// beside the merged Status box on the first, the must-haves beside the
@@ -1676,7 +1678,8 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// second, so the Execution box is 39 cells beside the Status box rather
 			// than 58 beside 20 — and the Execution pair no longer seats in the
 			// narrower box, drawing one fact per line where it drew one line.
-			"golden-recap-plan-80x24.golden": "6c4a87d75ef119bc5c5a0ec5423e94a3cb81b5a8e1e7c4f916a69bf562e9f6fd",
+			// Eighth (260916-vj2): the breadcrumb crumb reads OpenGSD-core.
+			"golden-recap-plan-80x24.golden": "7550858e2fb19f3cc996f796d60488421d146901da4d6735f2e6eec4ba9c1a5c",
 			// The plan page's short-pane frame: 112x18 is the pane the pre-fix
 			// allocation collapsed to the focused block alone, frozen at the whole
 			// page the minimum-seating repair draws — Execution beside the Status
@@ -1685,26 +1688,30 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// digest because the size it pins had no frame before it moved. Its
 			// second reason (this quick's task 1): the first band's 3/4 became 1/2,
 			// so the Execution box matches the Status box at 55 cells each and the
-			// frame's band-0 rows moved.
-			"golden-recap-plan-112x18.golden": "3649c7e70a0dfa6b44703a74bd1a3b9201d29435c473119e23f7c48f4e326ff7",
+			// frame's band-0 rows moved. Third (260916-vj2): the breadcrumb crumb
+			// reads OpenGSD-core.
+			"golden-recap-plan-112x18.golden": "d2054a2761bbecc8e80251b698936ab9505a4f8973036f1d2cdebf6af8e31fe5",
 			// Third reason (task 3 placed the page): the 80x24 output frame is one
 			// boxed block titled from its command now, its heading row lifted into
-			// the box's top rule, with the footer's ladder beneath it.
-			"golden-buildoutput-80x24.golden": "aefdc1cb773ced5a17126aaa4cc9920393a468316290dda04ef59552d40e0b62",
+			// the box's top rule, with the footer's ladder beneath it. Fourth
+			// (260916-vj2): the breadcrumb crumb reads OpenGSD-core.
+			"golden-buildoutput-80x24.golden": "95a4dd81efe4a8b968f62c1102f8948493286b6912f9d58426382f7d58c740c5",
 			// The stacked root and the new ladder: the blocks stack in the
 			// design's order with the KPI block's window at the band's head.
 			// Round 2's reason (kept, not moved): the figure groups abut now,
 			// but this tier's KPI window is the block's first two drawn lines
 			// and the separator was its fourth, so the grouping change never
 			// reached these bytes — the digest stands rather than being
-			// re-recorded.
-			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
+			// re-recorded. Third (260916-vj2): the breadcrumb crumb reads
+			// OpenGSD-core.
+			"golden-recap-measured-45x24.golden": "83c51607d3f2781bfeb869be0681e3669f3932efb34c3f9eb2373c453c8da42d",
 			// Second reason (task 2 moved the body): the 45-cell phase frame is
 			// the stacked card band and its wave blocks now, so it leaves the
 			// legacy path's bytes behind rather than keeping them under a new
 			// last row. Third (this quick's task 3): the one plan row this tier
-			// draws carries the status glyph its status earns.
-			"golden-recap-kpi-phase-45x24.golden": "312351d9f9cb3d45059deff5dde0db85628f496568050667b388fdf48b681ef7",
+			// draws carries the status glyph its status earns. Fourth
+			// (260916-vj2): the breadcrumb crumb reads OpenGSD-core.
+			"golden-recap-kpi-phase-45x24.golden": "bb5699af808b74917c8d153bee51dac5e04614e42a1f0a2df0cfc2afd1c92433",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -1803,14 +1810,16 @@ func TestRecapFoldBoundary(t *testing.T) {
 			// this tier's KPI window is the block's first two drawn lines and the
 			// separator was its fourth, so the grouping change never reached
 			// these bytes — the digest stands, and re-recording it would only
-			// claim a move that did not happen.
-			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
+			// claim a move that did not happen. Third (260916-vj2): the breadcrumb
+			// crumb reads OpenGSD-core.
+			"golden-recap-measured-45x24.golden": "83c51607d3f2781bfeb869be0681e3669f3932efb34c3f9eb2373c453c8da42d",
 			// Second reason (task 2 moved the body): the 45-cell phase frame's
 			// cards stack and its wave blocks draw now, so it no longer carries
 			// the legacy path's bytes under a new last row. Third (this quick's
 			// task 3): its one drawn plan row is marked with the status glyph now,
-			// and nothing else on this frame moved.
-			"golden-recap-kpi-phase-45x24.golden": "312351d9f9cb3d45059deff5dde0db85628f496568050667b388fdf48b681ef7",
+			// and nothing else on this frame moved. Fourth (260916-vj2): the
+			// breadcrumb crumb reads OpenGSD-core.
+			"golden-recap-kpi-phase-45x24.golden": "bb5699af808b74917c8d153bee51dac5e04614e42a1f0a2df0cfc2afd1c92433",
 			// The canary: the log's own frame, untouched by both tasks.
 			"compact-30x10.golden": "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
 		}
@@ -3288,12 +3297,17 @@ func TestRecapKPIRules(t *testing.T) {
 
 	t.Run("the frames this plan did not move are byte-identical", func(t *testing.T) {
 		// The log view's frames are the phase's regression net: each is asserted
-		// against its pre-plan digest rather than regenerated, so a stray byte
-		// anywhere in this plan's reach fails here. The two recap entries are the
-		// plan's own exception list — the state page and the plan page, whose
-		// frames this task moves on purpose — recorded at the bytes this task
-		// leaves so a later regeneration cannot pass off a second move as this
-		// one's.
+		// against a recorded digest rather than regenerated, so a stray byte
+		// anywhere in this plan's reach fails here. The six canaries above the
+		// exception list keep the digests they carried into the plan; the
+		// exceptions are recorded at the bytes they leave so a later regeneration
+		// cannot pass off a second move as this one's. Two log frames are
+		// exceptions now (260916-vj2): the switch's help text widened the log
+		// hint ladder by seven cells, so `live-log-80x24` and
+		// `search-zero-matches` move by design — the latter in its marker's
+		// truncation as well as the hint. The two recap entries are the plan's
+		// own exception list — the state page and the plan page, whose frames an
+		// earlier task moved on purpose.
 		frozen := map[string]string{
 			"compact-30x10.golden":       "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
 			"compact-44x20.golden":       "ed53473c6fb28f27addd12f7628e5cf17d8abbb92747faa24ec437b4c067425b",
@@ -3301,11 +3315,12 @@ func TestRecapKPIRules(t *testing.T) {
 			"guard-10x2.golden":          "89f9bbad27230982251287585a96e5bcf90e63fccd5e82b537a60f66063f038e",
 			"guard-20x3.golden":          "eb22deec2e85fd4c9ba20eb47c9f3972c931c6909991714b020b5c977e0c8dda",
 			"live-log-24x4.golden":       "a7da2368456fdcc81b073ad9217b493bf4e93a37450b85453479eab5300650af",
-			"live-log-80x24.golden":      "fa7e68509d05e4deee5d003eb3e455ba60fa11f55dd9af1503179d8e76e83850",
-			"search-zero-matches.golden": "d26677402ee0449896783f25eb1b5b680aa2cfb59874f0b723b3e4c09cde6683",
+			"live-log-80x24.golden":      "07e7da6b8a1dceb08ab992910f15303f5b1c925ab8c080c7fe006344b9c984ce",
+			"search-zero-matches.golden": "6d76ea2ce35148d997482b4ed394f153e916ba6201b608f30f624d83c629dd6e",
 			// The state page: the heading opens the frame's body and the ladder
-			// is its own.
-			"golden-recap-empty-80x24.golden": "a47e3429b0026456280c2c2b128a9aec8aa0f18a3b606b8e3ed2b2df109a9fe2",
+			// is its own. Re-recorded 260916-vj2: the breadcrumb crumb reads
+			// OpenGSD-core.
+			"golden-recap-empty-80x24.golden": "6d9f48a3e590b3741575476cb402779cbb6ee8566f35f694d4cfcc3e9dc11a81",
 			// The plan page: a second, distinct reason — task 3 placed the page, so
 			// its body is the identity head, the card band and the two columns of
 			// blocks rather than the legacy path's flat rows. Round 2's reason
@@ -3320,8 +3335,9 @@ func TestRecapKPIRules(t *testing.T) {
 			// wrapped line in the same window. This quick's task 1 (moved again):
 			// the first band's 3/4 became 1/2, so the Execution box is as wide as
 			// the Status box beside it and its pair — 40 cells against the box's
-			// 35-cell content column — draws one fact per line.
-			"golden-recap-plan-80x24.golden": "6c4a87d75ef119bc5c5a0ec5423e94a3cb81b5a8e1e7c4f916a69bf562e9f6fd",
+			// 35-cell content column — draws one fact per line. This quick's
+			// rename (moved again): the breadcrumb crumb reads OpenGSD-core.
+			"golden-recap-plan-80x24.golden": "7550858e2fb19f3cc996f796d60488421d146901da4d6735f2e6eec4ba9c1a5c",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -5239,7 +5255,7 @@ func TestRecapPhaseBody(t *testing.T) {
 		enterFixturePhase(t, m, "2")
 		// The breadcrumb names the path, and the body is the phase's own page: the
 		// root's sections are gone (D-01's level replacement).
-		if frame := m.render(); !strings.Contains(frame, "recap > efx-next > 02 Fixture Phase") {
+		if frame := m.render(); !strings.Contains(frame, "OpenGSD-core > efx-next > 02 Fixture Phase") {
 			t.Errorf("the phase frame's breadcrumb does not name the path:\n%s", frame)
 		} else if strings.Contains(frame, render.RecapHeadingPosition) {
 			t.Errorf("the root report is still on screen below the phase page:\n%s", frame)
@@ -5484,7 +5500,7 @@ func TestRecapPhaseBody(t *testing.T) {
 			t.Fatalf("Enter on the plan row left the recap at level %v phase %q plan %q",
 				m.recap.level, m.recap.phaseID, m.recap.planID)
 		}
-		if frame := m.render(); !strings.Contains(frame, "recap > efx-next > 02 Fixture Phase > 02-01") {
+		if frame := m.render(); !strings.Contains(frame, "OpenGSD-core > efx-next > 02 Fixture Phase > 02-01") {
 			t.Errorf("the plan frame's breadcrumb does not name the whole path:\n%s", frame)
 		}
 
@@ -5595,7 +5611,7 @@ func TestRecapPhaseBody(t *testing.T) {
 		// once and rendered by both surfaces — not a second layout of it.
 		identity := render.RecapPhaseLine(parsed, &parsed.Phases[1], render.RecapCountColumn(parsed), render.Profile{})
 		for _, want := range []string{
-			"recap > efx-next > 02 Fixture Phase",
+			"OpenGSD-core > efx-next > 02 Fixture Phase",
 			identity,
 			gutterMarker + "   " + recapFoldOpen + " Wave " + wave,
 			"1 plan",
@@ -5926,7 +5942,7 @@ func TestRecapPlanPage(t *testing.T) {
 		// Execution facts beside the Status box on the first, the must-haves beside
 		// the summary on the second.
 		for _, want := range []string{
-			"recap > efx-next > 02 Fixture Phase > 02-01",
+			"OpenGSD-core > efx-next > 02 Fixture Phase > 02-01",
 			"Plan 02-01",
 			"file: 02-01-PLAN.md",
 			"Status",

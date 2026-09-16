@@ -1,4 +1,4 @@
-recap > efx-next > build · milestone v0.1.0
+OpenGSD-core > efx-next > build · milestone v0.1.0
 ┌─ ◆ Build ────────────────────────────────────────────────────────────────────┐
 │ exit 1 · 3s · 3 errors · generic                                             │
 │   internal/tui/recap.go:412:3: undefined: missingHelper                      │

@@ -1154,7 +1154,7 @@ func (m *model) recapEmptyState() []string {
 // of the line that is not the path — and only then is the line cut, which is
 // the frame chrome's rule and not the body's (D-04).
 func (m *model) recapBreadcrumb() string {
-	line := "recap"
+	line := "OpenGSD-core"
 	if m.recap.valid {
 		if root := m.recap.model.Project.Root; root != "" {
 			// The directory name is a filesystem string, not an artifact: it

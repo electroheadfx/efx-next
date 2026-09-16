@@ -1,4 +1,4 @@
-recap > efx-next
+OpenGSD-core > efx-next
 no .planning/ found                                                             
 reads .planning/ROADMAP.md, .planning/STATE.md and the phase directories -      
 create them with the GSD commands (/gsd-new-project, /gsd-plan-phase)           

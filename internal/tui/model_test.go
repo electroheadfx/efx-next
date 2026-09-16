@@ -1112,11 +1112,11 @@ func TestHeadJump(t *testing.T) {
 		if got, want := m.state, headNotLoaded; got != want {
 			t.Fatalf("footer state = %q, want %q", got, want)
 		}
-		// The 80-cell footer spends 45 cells on the ladder's widest rung (which
+		// The 80-cell footer spends 52 cells on the ladder's widest rung (which
 		// now carries the switch, D-08) and 9 on the counter, so the state
-		// tail-truncates into the 22 cells between them — the state zone is what
+		// tail-truncates into the 15 cells between them — the state zone is what
 		// gives way, never the counter or the hints.
-		if want := truncateCells(headNotLoaded, 22); !strings.Contains(m.render(), want) {
+		if want := truncateCells(headNotLoaded, 15); !strings.Contains(m.render(), want) {
 			t.Fatalf("the footer does not show the truncated state %q:\n%s", want, m.render())
 		}
 
@@ -1698,9 +1698,9 @@ func TestPrompt(t *testing.T) {
 			t.Fatalf("the arrival changed the marker to %q", got)
 		}
 		// At 80 cells the ladder's widest rung (the one carrying the switch,
-		// D-08) leaves the state zone 22 cells, so the marker shows its head and
+		// D-08) leaves the state zone 15 cells, so the marker shows its head and
 		// the lens stays legible — the settled frame proves the filter is on.
-		if want := truncateCells(filterPrefix+"path:internal/log fix", 22); !strings.Contains(m.render(), want) {
+		if want := truncateCells(filterPrefix+"path:internal/log fix", 15); !strings.Contains(m.render(), want) {
 			t.Fatalf("the settled frame lacks the filter marker %q:\n%s", want, m.render())
 		}
 	})
@@ -1744,11 +1744,11 @@ func TestFilterMarker(t *testing.T) {
 		// The marker is fitted twice on purpose: fitMarker bounds it to the
 		// state zone's budget, then footerZones' own zone algebra (02-04) re-cuts
 		// it into whatever the widest surviving hint ladder leaves. Since D-08
-		// that widest rung carries the switch, so 22 cells remain at 80 and the
+		// that widest rung carries the switch, so 15 cells remain at 80 and the
 		// surviving head is the prefix plus the query's first characters. What
 		// must survive is the prefix and the head, so the view never looks
 		// unfiltered.
-		if want := truncateCells(filterPrefix+long, 22); !strings.Contains(frame, want) {
+		if want := truncateCells(filterPrefix+long, 15); !strings.Contains(frame, want) {
 			t.Fatalf("the frame lacks the marker's head %q:\n%s", want, frame)
 		}
 		if !strings.Contains(frame, "? help") {
@@ -2023,8 +2023,13 @@ func TestCopyHash(t *testing.T) {
 		if got, want := m.copyConfirm, c.ShortHash; got != want {
 			t.Fatalf("confirmation = %q, want the short hash %q", got, want)
 		}
-		if frame := m.render(); !strings.Contains(frame, copiedPrefix+c.ShortHash) {
-			t.Fatalf("the frame lacks the confirmation %q:\n%s", copiedPrefix+c.ShortHash, frame)
+		// The confirmation is the state zone's own literal, so it pays the same
+		// budget the filter marker does: at 80 cells the widest rung (52 with the
+		// switch's `tab OpenGSD-core`, 260916-vj2) leaves 13 cells beside this
+		// frame's 11-cell counter, and the 14-cell confirmation truncates into
+		// them — the whole short hash no longer fits at this width.
+		if want := truncateCells(copiedPrefix+c.ShortHash, 13); !strings.Contains(m.render(), want) {
+			t.Fatalf("the frame lacks the confirmation %q:\n%s", want, m.render())
 		}
 	})
 
@@ -2035,7 +2040,10 @@ func TestCopyHash(t *testing.T) {
 		c := m.win.Commits[0]
 		pressKey(m, keyMsg('y'))
 
-		want := render.SGRBoldYellow + copiedPrefix + c.ShortHash + render.SGRReset
+		// Same measurement as the subtest above, with the accent style on: the
+		// marker is cut ANSI-aware, so the reset closes the styled head before the
+		// ellipsis rather than being severed.
+		want := truncateCells(m.stateStyle(copiedPrefix+c.ShortHash), 13)
 		if frame := m.render(); !strings.Contains(frame, want) {
 			t.Fatalf("the frame lacks the accent confirmation %q:\n%q", want, frame)
 		}
