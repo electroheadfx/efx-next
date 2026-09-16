@@ -4,10 +4,10 @@ milestone: v1.0.0
 current_phase: 05
 status: completed
 stopped_at: Phase 05 complete — all phases complete
-last_updated: "2026-09-16T19:46:50.448Z"
+last_updated: "2026-09-16T21:01:42.192Z"
 last_activity: 2026-09-16
-last_activity_desc: "Completed quick task 260916-sex: the plan page's first band splits in half — Execution beside Status"
-state_head: f8888df78e0f72d835bce746dd6332ef04115552
+last_activity_desc: "Completed quick task 260916-vj2: the pane's view name reads OpenGSD-core"
+state_head: 2e03895e4a1f81d8b8074419d8a142ddee4279c3
 progress:
   total_phases: 5
   completed_phases: 5
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-16)
 Phase: 05
 Plan: Not started
 Status: All phases complete
-Last activity: 2026-09-16 — Completed quick task 260916-sex: the plan page's first band splits in half — Execution beside Status
+Last activity: 2026-09-16 — Completed quick task 260916-vj2: the pane's view name reads OpenGSD-core
 
 Progress: [██████████] 100%
 
@@ -295,6 +295,7 @@ None yet.
 | 260916-oil | Design polish round 3 — the block band becomes per-band ratios (the waves page's two boxes go 1/2–1/2), the plan page re-cuts into [Execution 3/4 \| merged Status box 1/4] over [Must haves 1/2 \| Summary 1/2] with human labels and tone-coded values (Depends on:, Truths/Artifacts/Key links/Prohibitions, autonomous gone, single-width status glyphs) | 2026-09-16 | ff36ee9 | [260916-oil-design-polish-on-the-phase-page-and-the-](./quick/260916-oil-design-polish-on-the-phase-page-and-the-/) |
 | 260916-rxc | Fix the plan page's short-pane collapse — band minimums seat before the weight split | 2026-09-16 | 91ecda0 | [260916-rxc-fix-the-plan-page-collapses-to-single-bl](./quick/260916-rxc-fix-the-plan-page-collapses-to-single-bl/) |
 | 260916-sex | Set the plan page's first band to 1/2 — Execution beside Status | 2026-09-16 | f8888df | [260916-sex-follow-up-to-quick-260916-rxc-head-aad43](./quick/260916-sex-follow-up-to-quick-260916-rxc-head-aad43/) |
+| 260916-vj2 | Rename the TUI's view label from 'recap' to 'OpenGSD-core' | 2026-09-16 | 2e03895 | [260916-vj2-rename-the-tui-s-user-visible-view-name-](./quick/260916-vj2-rename-the-tui-s-user-visible-view-name-/) |
 
 ## Deferred Items
 

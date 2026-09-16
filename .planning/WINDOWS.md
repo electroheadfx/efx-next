@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 38
+open_count: 39
 waived_count: 1
 fixed_count: 2
-total_count: 41
-last_updated: 2026-09-16T10:00:28.170Z
+total_count: 42
+last_updated: 2026-09-16T20:57:25.617Z
 ---
 
 # Broken Windows Ledger
@@ -56,6 +56,7 @@ last_updated: 2026-09-16T10:00:28.170Z
 | 39 | 05 | deviation | internal/tui/recap_test.go |  | Rule 1: TestRecapWrapFollow's 80-tier leg was removed rather than repaired — at 80 cells the root folds, so the single-column follow premise that leg asserted no longer describes the shipped shape; the joined frame's own follow/reach gates cover it in TestJoinedFrameIntegrity | open |  | 2026-09-15T21:23:16.448Z |  |
 | 40 | 05 | deviation | internal/tui/testdata/golden-recap-kpi-clear-80x24.golden |  | 05-12 regenerated six 80x24 root-level goldens deliberately (root, measured, measured-build, stale, updating, kpi-clear); the four band-free frames and the 45x24/30x10 stacked frames are pinned byte-identical by digest in TestJoinedFrameIntegrity and TestRecapFoldBoundary | open |  | 2026-09-15T21:23:16.556Z |  |
 | 41 | quick-260916-bej | deviation | internal/tui/testdata/planning-fixture/STATE.md | 33 | The old section name survives in fixture prose (STATE.md blocker text + 02-UAT.md heading) and in the 7 goldens that render it; the quick task's Attention audit cannot reach zero without moving goldens the plan forbids moving | open |  | 2026-09-16T10:00:28.170Z |  |
+| 42 | quick-260916-vj2 | deviation | internal/tui/model_test.go | 2031 | Rule 1: TestCopyHash's two assertions re-aimed off the plan's list — the copy confirmation is the state zone's own literal, so the +7-cell switch hint at 80 cells leaves it 13 cells beside the fixture's 11-cell counter and the 14-cell 'copied aaa1111' now truncates to 'copied aaa...'; the whole short hash no longer fits at that width, a cost the plan's measurement did not name | open |  | 2026-09-16T20:57:25.617Z |  |
 
 ````json
 [
@@ -580,6 +581,19 @@ last_updated: 2026-09-16T10:00:28.170Z
     "recorded_at": "2026-09-16T10:00:28.170Z",
     "resolved_at": null,
     "milestone": "v2.0.5"
+  },
+  {
+    "id": 42,
+    "kind": "deviation",
+    "phase": "quick-260916-vj2",
+    "file": "internal/tui/model_test.go",
+    "line": 2031,
+    "description": "Rule 1: TestCopyHash's two assertions re-aimed off the plan's list — the copy confirmation is the state zone's own literal, so the +7-cell switch hint at 80 cells leaves it 13 cells beside the fixture's 11-cell counter and the 14-cell 'copied aaa1111' now truncates to 'copied aaa...'; the whole short hash no longer fits at that width, a cost the plan's measurement did not name",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-09-16T20:57:25.617Z",
+    "resolved_at": null,
+    "milestone": "v1.0.0"
   }
 ]
 ````
