@@ -15,8 +15,8 @@ package tui
 // The ratio is a parameter rather than a constant because it is the band's own
 // property: the recap root's left column is its published budget (three fifths,
 // pinned by its frozen frames), the waves page splits its two boxes evenly, and
-// the plan page's two rows split at three quarters and one half. What is stated
-// once here is the arithmetic, not the number.
+// the plan page's two rows both split in half. What is stated once here is the
+// arithmetic, not the number.
 
 import (
 	"strings"

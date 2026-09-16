@@ -106,10 +106,13 @@ const (
 	// cell, not the page's columnGap. A paired row is a table's two cells, not
 	// the page's two columns — the two cells are one fact row read left to
 	// right, and the page's wider gap would read them as two columns. The number
-	// is what the plan page's Execution grid spends: its interior is 54 cells at
-	// the 80-cell layout, splitting 31 and 22, and the two facts the box carries
-	// — the fixture's joined dependencies at 24 cells and its status at 15 — fill
-	// their cells without the page's wider gap ever being needed.
+	// is what the plan page's Execution grid spends: the box's content column is
+	// 51 cells at the 112-cell layout, splitting 30 and 20, and the two facts the
+	// box carries — the fixture's joined dependencies at 24 cells and its status
+	// at 15 — fill their cells there. At the 80-cell layout that column is 35 and
+	// the pair's 40 cells do not fit, so the block draws one fact per line: the
+	// grid's ratio and this one-cell gap earn their keep even in a tier that
+	// cannot seat a pair, because they are what a tier that can reads.
 	// Do not "fix" it to columnGap.
 	recapFactGap = " "
 )

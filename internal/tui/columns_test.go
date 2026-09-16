@@ -13,8 +13,10 @@ import (
 // recap root read as one number.
 //
 // The ratio is asserted beside the 3/5 the root keeps: 1/2 is the waves page's
-// band and 3/4 the plan page's first row, and both are read here off the same
-// helper the placement reads rather than off a constant restated per page.
+// band and both of the plan page's rows, read here off the same helper the
+// placement reads rather than off a constant restated per page; the third
+// ratio the legs below carry — three quarters — is one no page declares, kept
+// so the floor is exercised away from the two the pages actually use.
 func TestColumnWidths(t *testing.T) {
 	for _, body := range []int{60, 61, 79, 80, 100, 200} {
 		left, right, ok := columnWidths(body, columnGap)
@@ -43,9 +45,10 @@ func TestColumnWidths(t *testing.T) {
 
 	// The ratio legs: the cells spend the body exactly at every tier and ratio,
 	// and the left cell is the floored share of the free cells. The 80-cell row is
-	// the frozen pane — 1/2 is the waves page's 39/39 and 3/4 the plan page's
-	// first row's 58/20 — and the other tiers are the odd bodies a floor has to
-	// round.
+	// the frozen pane — 1/2 is the waves page's 39/39 and now both of the plan
+	// page's rows — and the other tiers are the odd bodies a floor has to round.
+	// The three-quarters legs are a third ratio no page declares, kept so the
+	// floor is exercised away from the two the pages actually use.
 	for _, leg := range []struct {
 		body, num, den int
 		left, right    int
