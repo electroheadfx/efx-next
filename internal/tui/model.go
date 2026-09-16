@@ -339,6 +339,13 @@ type model struct {
 	// manual UAT item in 02-VALIDATION.md (Pitfall 3).
 	copyConfirm string
 
+	// mouse is the synthesized double click's memory: the instant, the cell
+	// and the button of the last left click (mouse.go). It sits with the rest
+	// of the transient input state because that is what it is — one gesture's
+	// record, read through the clock seam above so a test plants the instant
+	// rather than sleeping through the window.
+	mouse mouseState
+
 	// anchor is the identity of the commit the cursor sits on (D-10). A window
 	// replacement re-resolves it against the new commit list, so the marker
 	// stays on the same commit while commits arrive and only falls back to a
@@ -868,6 +875,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.promptUpdate(msg)
+
+	case tea.MouseMsg:
+		// Every pointer message lands in one place (mouse.go): a left click, the
+		// Enter a second click inside the window synthesizes, and the wheel. No
+		// other file reads a cell, and the case is placed beside the key case
+		// because the two are the model's only input paths.
+		return m, m.updateMouse(msg)
 
 	case tea.KeyPressMsg:
 		return m.updateKey(msg)

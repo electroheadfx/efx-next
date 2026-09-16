@@ -97,11 +97,25 @@ const (
 
 // View returns the frame. AltScreen is a View field in bubbletea v2, not a
 // program option, so no code path can render a frame outside the alternate
-// screen. MouseMode is deliberately left at its zero value (MouseModeNone):
-// mouse reporting would break herdr's drag-select-to-copy.
+// screen.
+//
+// MouseMode is CellMotion: the terminal reports presses, releases and the wheel,
+// and nothing else. Hover reporting is deliberately NOT asked for — all-motion
+// would stream a report per cell crossed, which is traffic the product has no
+// answer for and which captures the pointer for hovers — so the field is set to
+// the level the pointer's own grammar needs and not one step further
+// (T-260916il5-03, and CLAUDE.md's re-aimed row records the reasoning).
+//
+// The keyboard stays primary everywhere and the pointer is additive on every
+// screen: the click, the synthesized double click and the wheel live in mouse.go
+// and move only what the keys could have moved. The cost is recorded rather than
+// hidden: herdr's drag-select-to-copy now needs the terminal's own modifier, a
+// trade the product decision of 2026-09-16 (quick 260916-il5) took knowingly
+// against the earlier refusal of any reporting.
 func (m *model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 

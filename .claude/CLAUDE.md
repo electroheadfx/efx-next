@@ -14,7 +14,7 @@ The recap answers the question "where is this project and what's next?" — wave
 
 - **Tech stack**: Go single binary. TUI = bubbletea + lipgloss + glamour (markdown) + bubbles (viewport/list/key). Syntax highlighting = chroma. File watching = fsnotify. Git access = shell-out to `git` (not go-git) to keep semantics identical to the user's existing tooling.
 - **Environment**: must work in narrow herdr panes — horizontal scroll instead of truncation; must also run in any terminal (no herdr dependency).
-- **Interaction**: keyboard-first; no mouse capture; English UI labels (the content of `.planning/` files is displayed as-is, whatever language it is written in).
+- **Interaction**: keyboard-first, with the mouse additive — cell-motion reporting only (`MouseModeCellMotion`: a left click focuses the block under the pointer and selects the row it lands on, a second click inside the window is the view's Enter, the wheel scrolls what is under the pointer, and there is no hover); the keys stay authoritative and a pane with no mouse loses nothing; drag-select-to-copy in herdr now needs the terminal's own modifier; English UI labels (the content of `.planning/` files is displayed as-is, whatever language it is written in).
 - **Performance**: zero polling; redraw only on filesystem events; near-zero idle CPU (the gitlglive promise).
 - **Read-only**: v1 never modifies the repository or `.planning/`.
 - **Maintainability**: single maintainer; Go chosen for small static binary and low upkeep versus Tauri/Rust.
@@ -103,7 +103,7 @@ The recap answers the question "where is this project and what's next?" — wave
 | `glow` as a library | It is an application, not a library | glamour v2 |
 | `termenv` directly | Superseded in the v2 stack; color profile handling is built into Bubble Tea via `colorprofile` | `tea.RequestBackgroundColor` / `tea.BackgroundColorMsg` |
 | `go-runewidth` for styled text measurement | Not ANSI-aware; will mis-measure colored strings in a narrow pane | `github.com/charmbracelet/x/ansi` (or lipgloss width helpers) |
-| Enabling mouse mode (`view.MouseMode`) | Product constraint: mouse capture would break herdr drag-select-to-copy | Leave `MouseMode` unset; keyboard-only bindings |
+| All-motion mouse reporting (`MouseModeAllMotion`) | A report per cell the pointer crosses is traffic the product has no answer for — it spends the zero-idle-CPU promise and captures the pointer for hovers, which is the reason the mouse row exists at all | `MouseModeCellMotion`: press, release and wheel only, with the mouse additive on every screen and the keyboard primary |
 | cobra for two subcommands | Boilerplate (global state, init-style tree) with no payoff at this size | stdlib `flag`; `urfave/cli` v3 if it grows |
 
 ## Stack Patterns by Variant

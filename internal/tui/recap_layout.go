@@ -545,7 +545,8 @@ func recapPlaceBlock(spec recapBlockSpec, x, y, w, h int) recapPlacedBlock {
 // returns the content lines with the line index each row starts at. The table is
 // what the cursor's follow reads: with soft wrap off the viewport's offset is a
 // line index, so a row's top and bottom are two table lookups and the follow
-// never measures a cell.
+// never measures a cell. Its inverse is recapRowAtLine, which is the one place a
+// line is turned back into a row.
 func recapBlockContent(rows []recapRow, interior int) ([]string, []int) {
 	lines := make([]string, 0, len(rows))
 	starts := make([]int, 0, len(rows)+1)
@@ -555,6 +556,29 @@ func recapBlockContent(rows []recapRow, interior int) ([]string, []int) {
 	}
 	starts = append(starts, len(lines))
 	return lines, starts
+}
+
+// recapRowAtLine is the starts table's inverse: the row of the block's own rows
+// that carries content line, or false for a line past the content's end. It is
+// the one place a line becomes a row, read by every caller that has to name the
+// row a drawn line belongs to — the cursor's follow reads the table forwards,
+// the pointer's hit test reads it backwards, and neither derives the mapping
+// again.
+//
+// The table's contract is one entry per row, non-decreasing: a row whose text
+// wrapped to nothing (only reachable at a zero-width interior, which the
+// placement floors away) contributes a start equal to its successor's and is
+// simply not reachable by a line, which is what the strict upper bound says.
+func recapRowAtLine(starts []int, line int) (int, bool) {
+	if line < 0 {
+		return 0, false
+	}
+	for i := 0; i+1 < len(starts); i++ {
+		if starts[i] <= line && line < starts[i+1] {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // recapCardLines composes a page's KPI band: the cards across at the band's
@@ -740,6 +764,25 @@ func recapBlockLines(block recapPlacedBlock, profile render.Profile, focused boo
 		lines[at] = recapReplaceRail(lines[at], profile)
 	}
 	return lines
+}
+
+// recapBlockContentLine maps a block-local drawn row to the content line it
+// draws, or false for every local row that draws chrome rather than content:
+// a boxed block's top rule and bottom rule, an unboxed block's title row, and
+// every row past the window the block was given.
+//
+// It is the draw's own arithmetic, and it is stated once for exactly that
+// reason: recapBlockLines below is the one function that knows the two shapes a
+// block is drawn in, so the one function that has to map a drawn row back to a
+// line reads it here rather than restating the shapes beside it. The mapping is
+// the same in both shapes — the visible window's local row n-1 is the content
+// line the viewport's offset was moved to — which is why the box's inset cancels
+// out and no cell measurement is involved.
+func recapBlockContentLine(block recapPlacedBlock, local int) (int, bool) {
+	if block.vp == nil || local < 1 || local > block.vp.Height() {
+		return 0, false
+	}
+	return block.vp.YOffset() + local - 1, true
 }
 
 // recapBlockTitle is an unboxed block's title line: the accent text, behind the
