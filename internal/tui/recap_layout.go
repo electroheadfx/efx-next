@@ -717,12 +717,13 @@ func recapColumnRun(column []recapPlacedBlock, band int, profile render.Profile,
 // outside the block's window, because a marker for a row the reader cannot see
 // would be a signal about nothing.
 //
-// Identity rides the left block of a row and only the left: the marker replaces
-// a row's leading cells, which are the left column's own, so a block the
-// composer draws in a later column carries no marker however the mark was
-// derived. The rule is enforced here rather than assumed from the pages the
-// builders happen to declare, which is what keeps a second column's gutter from
-// ever borrowing the first's cursor.
+// The mark is local to the block's own lines, wherever the composer places the
+// block: recapColumnRun concatenates each block's own lines and the runs are
+// joined only afterwards, so the rail cells rewritten here belong to this block
+// and to no other. A block in a later column therefore draws the marker for its
+// own cursor — the phase page's right-hand wave block carries selectable rows
+// and takes the keyboard like every other block, and its selection must be as
+// visible as the one it would draw in the first column.
 func recapBlockLines(block recapPlacedBlock, profile render.Profile, focused bool, marked recapMarkedLine) []string {
 	content := recapViewportLines(block.vp)
 	if block.h < recapBlockMinRows {
@@ -732,7 +733,7 @@ func recapBlockLines(block recapPlacedBlock, profile render.Profile, focused boo
 	lines := render.BoxTitled(
 		recapFitLines(content, max(0, block.h-2), max(1, block.w-render.BoxInset)),
 		block.w, render.BoxTitle{Text: block.spec.title, Focused: focused}, profile)
-	if marked.block != block.spec.id || block.x != 0 {
+	if marked.block != block.spec.id {
 		return lines
 	}
 	if at := 1 + marked.line - block.vp.YOffset(); at >= 1 && at < len(lines)-1 {

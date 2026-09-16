@@ -1155,6 +1155,26 @@ func placedColumnCount(pl recapPlacement) int {
 // inside the band and the frame's own row is that offset below.
 func bandRow(pl recapPlacement, y int) int { return len(pl.head) + len(pl.cards) + y }
 
+// blockMarkerCells counts the cursor markers a drawn block's own lines carry:
+// the two cells the marker spends, read at the block's own first cell from the
+// composed frame — the exact cells recapReplaceRail rewrites — so the count
+// reports on the drawn line rather than on a second marker pass written beside
+// it. It counts over the block's whole box, rules included, because the claim
+// is “on the selected row and nowhere else”, not “somewhere in the block”.
+func blockMarkerCells(m *model, block recapPlacedBlock) int {
+	marked := 0
+	for line := 0; line < block.h; line++ {
+		row := bandRow(m.recap.placement, block.y+line)
+		if row < 0 || row >= len(m.recap.frame) {
+			continue
+		}
+		if stripSGR(ansi.Cut(m.recap.frame[row], block.x, block.x+2)) == gutterMarker+" " {
+			marked++
+		}
+	}
+	return marked
+}
+
 // titleInset is the cells a block spends before its title's first glyph: the
 // corner, the rule cell and the space BoxTitled opens the text with. A block's
 // title is inside its top rule, so a test asking where a title opens is asking
@@ -1457,6 +1477,77 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 		if cell := stripSGR(ansi.Cut(strings.Split(after, "\n")[row], block.x, block.x+2)); cell != gutterMarker+" " {
 			t.Errorf("the selected composed row carries %q at its block's first cell, want the marker %q: %q",
 				cell, gutterMarker+" ", strings.Split(after, "\n")[row])
+		}
+	})
+
+	t.Run("the cursor marker is drawn inside a right-hand column block", func(t *testing.T) {
+		// The phase page splits its wave groups across the left and right wave
+		// blocks above the shared two-column threshold, and the Tab cycle hands
+		// the keyboard to both: the right block's rows are selectable exactly as
+		// the left's are, its cursor walks them, and Enter opens a plan from one.
+		// The marker is therefore as much a signal inside the right column as
+		// inside the left, and this leg pins that pair — the marker on the
+		// cursor's own row, read at the block's own cells of the composed frame,
+		// and on that row only. It runs at 80 cells because below the threshold
+		// the page stacks and every block's x is zero, where a marker hidden by a
+		// column test is indistinguishable from a marker drawn (the wrapped
+		// follow's right-block leg is the stacked case and cannot gate this).
+		m := wrapModel(t, wrapFixture("Two"), width, height)
+		enterFixturePhase(t, m, "2")
+		focusBlock(t, m, recapBlockWavesRight)
+
+		// The premise, asserted rather than assumed: the right block drew in a
+		// column of its own, so the case under test is the one the gate is for.
+		right := focusedBlock(t, m)
+		left := placedBlock(t, m, recapBlockWavesLeft)
+		if right.spec.id != recapBlockWavesRight || right.x == 0 || left.x != 0 {
+			t.Fatalf("the page drew %q at cell %d and %q at cell %d, want the right block in a non-zero column",
+				left.spec.id, left.x, right.spec.id, right.x)
+		}
+
+		ids := m.recapSelectableIDs(m.recapCursorRows())
+		if len(ids) < 2 {
+			t.Fatalf("the right block carries %d selectable rows (%q), so no cursor move can be made in it", len(ids), ids)
+		}
+		if got := m.recap.selectedID; got != ids[0] {
+			t.Fatalf("the keyboard entered the block on %q, want the block's first selectable row %q", got, ids[0])
+		}
+
+		// The move the marker has to keep up with, and the property a marker
+		// suppressed by the block's column fails: after it, the selected row's own
+		// drawn line carries the cursor in the block's leading cells, and no other
+		// line of the box does.
+		pressKey(m, keyMsg('j'))
+		if got := m.recap.selectedID; got != ids[1] {
+			t.Fatalf("j left the cursor on %q, want the next selectable row %q", got, ids[1])
+		}
+		block := focusedBlock(t, m)
+		index := recapRowIndex(block.spec.rows, m.recap.selectedID)
+		if index < 0 {
+			t.Fatalf("the cursor sits on no row of the %q block: %q", block.spec.id, rowTexts(block.spec.rows))
+		}
+		// The line the marker pass derives, stated the way the pass derives it:
+		// the row's first wrapped line, one row below the box's top rule, in the
+		// block's own window arithmetic.
+		at := 1 + block.starts[index] - block.vp.YOffset()
+		if at < 1 || at >= block.h-1 {
+			t.Fatalf("the selected row's line %d falls outside the %q block's %d drawn rows, so the marker has no line to replace",
+				at, block.spec.id, block.h)
+		}
+		row := bandRow(m.recap.placement, block.y+at)
+		if cell := stripSGR(ansi.Cut(m.recap.frame[row], block.x, block.x+2)); cell != gutterMarker+" " {
+			t.Errorf("the selected row of the %q block (composed row %d, the block's cells %d..%d) carries %q, want the cursor marker %q:\n%q",
+				block.spec.id, row, block.x, block.x+2, cell, gutterMarker+" ", m.recap.frame[row])
+		}
+		if marked := blockMarkerCells(m, block); marked != 1 {
+			t.Errorf("the %q block's drawn lines carry %d cursor markers, want exactly the selected row's",
+				block.spec.id, marked)
+		}
+		// The neighbouring column draws the same kinds of selectable rows and
+		// must not borrow the focused block's cursor: one keyboard, one mark.
+		if marked := blockMarkerCells(m, placedBlock(t, m, recapBlockWavesLeft)); marked != 0 {
+			t.Errorf("the unfocused %q block carries %d cursor markers, want the focused block's mark only",
+				recapBlockWavesLeft, marked)
 		}
 	})
 
