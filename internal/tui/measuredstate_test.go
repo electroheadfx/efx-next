@@ -109,13 +109,14 @@ func withMeasuredLoc(m *model) *model {
 // are read from the block and not from recapBody's flattened body, because the
 // body stacks the four root blocks with no separator between them and a
 // figure-less statement would extend into the Position block's rows. A figure's
-// rows are its figure line followed by the clause lines beneath it, which is the
-// expansion measuredCardContent performs.
+// rows are its figure line followed by the clause lines beneath it, up to the
+// end of the model's own group for it — the expansion measuredCardContent
+// performs, and the boundary recapKPIGroups owns.
 func measuredRowMatching(m *model, want string) (string, bool) {
 	rows := m.recapKPIRows()
 	for i, row := range rows {
 		if strings.Contains(row.text, want) {
-			return strings.Join(measuredCardContent(rows, i), "\n"), true
+			return strings.Join(measuredCardContent(m, rows, i), "\n"), true
 		}
 	}
 	return "", false

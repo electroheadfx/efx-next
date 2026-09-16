@@ -2077,9 +2077,50 @@ const (
 // the mark.
 const measuredStaleAfter = 5 * time.Minute
 
-// recapKPIRows is the report's KPI block: the measured figures in their fixed
-// order, each group's figure line followed by the qualifications beneath it, and
-// consecutive groups separated by one blank row. It leads the root (G-05-1)
+// recapKPIGroups is the KPI block's grouping, and the boundary's one owner: the
+// measured figures in their fixed order, each group's figure line followed by
+// the qualifications beneath it, with the unmeasured groups dropped. It is what
+// the block's own composer flattens and what every reader that has to name a
+// figure's extent reads — so where one figure stops and the next begins is a
+// fact of the model, never something a reader infers from the rows' shape.
+//
+// It owns that boundary because the block no longer draws one. Until design
+// round 2 the groups were separated by a blank row, which is what a reader
+// looked for; the round reclaimed the spent line per gap and the figures abut
+// now, so the grouping itself is the only thing that says where a card ends.
+//
+// Each group is appended only when its value has actually been measured — no
+// placeholder, no zero — because a zero standing where a measurement should be
+// reads as a measurement, and that is T-04-22's intent kept rather than deleted.
+// The order is fixed and asserted (A-05-10): the code figure first, the git
+// state after it, then the configured commands in the order the configuration
+// declares them — build before test. A reader who has learned the block's shape
+// must not find it rearranged by whichever measurement happened to land first,
+// and each figure arrives from an independent traversal or a key press, so their
+// landing order is genuinely arbitrary.
+//
+// It is a method because the block is built from values the model holds, never
+// from anything the view could derive: presenters derive nothing (Phase 3 D-01,
+// Phase 4 D-12). The rows it reads are strings composed on the update goroutine,
+// so nothing here formats a number or reads a clock, and every value, the
+// provenance mark and the staleness rendering arrive byte-identical.
+func (m *model) recapKPIGroups() [][]recapRow {
+	groups := make([][]recapRow, 0, 4)
+	for _, stored := range [...]string{m.measured.locRow, m.measured.gitRow} {
+		if group := m.measuredFigureRows(stored); len(group) > 0 {
+			groups = append(groups, group)
+		}
+	}
+	for _, kind := range [...]measuredRunKind{runBuild, runTest} {
+		if runRows, ok := m.measuredRunLine(kind); ok {
+			groups = append(groups, runRows)
+		}
+	}
+	return groups
+}
+
+// recapKPIRows is the report's KPI block: the measured figure groups flattened
+// in their fixed order with nothing between them. It leads the root (G-05-1)
 // rather than closing it — the UAT's supersede of D-13's reserved slot after
 // the last model section — and it is the design's replacement for the
 // per-figure bordered cards: inside a titled block one border is the rule, so
@@ -2088,44 +2129,17 @@ const measuredStaleAfter = 5 * time.Minute
 // The title renders whether or not anything has been measured (A-05-11): the
 // block is a fixed part of the report's shape, and a section that appeared and
 // vanished as measurements landed and expired would make the frame's layout
-// depend on timing. Its figures do not follow it there. Each group is appended
-// only when its value has actually been measured — no placeholder, no zero —
-// because a zero standing where a measurement should be reads as a measurement,
-// and that is T-04-22's intent kept rather than deleted.
+// depend on timing. Its figures do not follow it there — recapKPIGroups drops
+// each one that has not been measured.
 //
-// The order inside the block is fixed and asserted (A-05-10): the code figure
-// first, the git state after it, then the configured commands in the order the
-// configuration declares them — build before test. A reader who has learned the
-// block's shape must not find it rearranged by whichever measurement happened
-// to land first, and each figure arrives from an independent traversal or a
-// key press, so their landing order is genuinely arbitrary.
-//
-// It is a method because the block is built from values the model holds, never
-// from anything the view could derive: presenters derive nothing (Phase 3 D-01,
-// Phase 4 D-12). The rows it reads are strings composed on the update goroutine,
-// so nothing here formats a number or reads a clock; the only thing this method
-// adds is the grouping — one blank row between groups — and every value, the
-// provenance mark and the staleness rendering arrive byte-identical.
+// The composer adds nothing to the groups but the concatenation: the boundary
+// between two figures is recapKPIGroups' business, and a blank row spent here
+// to draw it would be a second owner of a fact the grouping already states
+// (design round 2 removed exactly that row).
 func (m *model) recapKPIRows() []recapRow {
-	groups := make([][]recapRow, 0, 4)
-	for _, stored := range [...]string{m.measured.locRow, m.measured.gitRow} {
-		groups = append(groups, m.measuredFigureRows(stored))
-	}
-	for _, kind := range [...]measuredRunKind{runBuild, runTest} {
-		runRows, ok := m.measuredRunLine(kind)
-		if !ok {
-			continue
-		}
-		groups = append(groups, runRows)
-	}
-	rows := make([]recapRow, 0, len(groups)*3)
+	groups := m.recapKPIGroups()
+	rows := make([]recapRow, 0, len(groups)*2)
 	for _, group := range groups {
-		if len(group) == 0 {
-			continue
-		}
-		if len(rows) > 0 {
-			rows = append(rows, recapTextRows("")...)
-		}
 		rows = append(rows, group...)
 	}
 	return rows

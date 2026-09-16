@@ -699,12 +699,19 @@ func TestGoldenRecapRoot(t *testing.T) {
 //
 // The narrow tier's window is shorter than the block: the 22-row band gives the
 // KPI block the design's four rows, so the frame the level opens on carries the
-// code figure and the head of its clause while the git figure is one scroll away
-// inside the same block. That reach is the block grammar's own — the band that
-// runs out of room scrolls under the reader's key rather than dropping its rows
-// — and it is asserted here where it is exercised, with B-1's shape-independent
-// proof living in TestRecapRootReachability. Both cases freeze what the level
-// opens on.
+// code figure and the head of its clause while the git figure sits below inside
+// the same block, reached by the block's own scroll. That reach is the block
+// grammar's own — the band that runs out of room scrolls under the reader's key
+// rather than dropping its rows — and it is asserted here where it is exercised,
+// with B-1's shape-independent proof living in TestRecapRootReachability. Both
+// cases freeze what the level opens on.
+//
+// The 45x24 bytes are the same frame before and after the separator the figure
+// groups used to spend between them: the block's window is its first two drawn
+// lines and the separator was the fourth, so design round 2's abutment left this
+// tier's golden byte-identical while it moved the 80x24 pair. The case keeps
+// freezing the frame it froze, because the window is the frame's and not the
+// block's.
 func TestGoldenRecapMeasured(t *testing.T) {
 	// The two figures are planted rather than measured for plantedGitState's
 	// reason — the fixture is a copied `.planning/` tree with no repository
@@ -803,16 +810,31 @@ func TestGoldenRecapMeasured(t *testing.T) {
 			}
 
 			// The block's shape, pinned as structure rather than as a line count:
-			// one group per figure, loc before git, and exactly one blank row
-			// between the groups. How many lines a group takes is the pane's
-			// business — at 45 cells both clauses wrap — so the pins are the
-			// groups' order and their separation, never the block's height.
+			// one group per figure, loc before git, and the groups abutting —
+			// design round 2 reclaimed the blank row the block used to spend
+			// between them, so the row above the git figure is the code figure's
+			// own last line and no group is separated from its predecessor by an
+			// unspent row. How many lines a group takes is the pane's business —
+			// at 45 cells both clauses wrap — so the pins are the groups' order
+			// and their adjacency, never the block's height.
 			locAt, gitAt := measuredCardAt(t, rows, "loc 1,240 code"), measuredCardAt(t, rows, "git: 3 modified")
 			if locAt >= gitAt {
 				t.Errorf("the git figure opens before the code figure, want the code figure first:\n%q", rowTexts(rows))
 			}
-			if gap := strings.TrimSpace(stripSGR(rowTexts(rows)[gitAt-1])); gap != "" {
-				t.Errorf("the row above the git figure is %q, want the blank row between the two groups:\n%q", gap, rowTexts(rows))
+			if gap := strings.TrimSpace(stripSGR(rowTexts(rows)[gitAt-1])); gap == "" {
+				t.Errorf("the row above the git figure is blank, want the code group's own last line abutting it:\n%q", rowTexts(rows))
+			}
+			// And the reason it abuts: the block's rows are exactly its groups
+			// concatenated, so there is no row anywhere in the block that no
+			// group owns. The grouping is the boundary and the composer adds
+			// nothing to draw it.
+			owned := 0
+			for _, group := range m.recapKPIGroups() {
+				owned += len(group)
+			}
+			if owned != len(rows) {
+				t.Errorf("the block drew %d rows where its groups hold %d: %d row(s) belong to no group",
+					len(rows), owned, len(rows)-owned)
 			}
 			// The block is borderless inside: the block's own rule is the one
 			// border, and a row opening a second one would draw the card the
@@ -828,8 +850,8 @@ func TestGoldenRecapMeasured(t *testing.T) {
 			// at, so the property is "the figure and its clause are all there" rather
 			// than "the wrap fell where this test guessed": at 80 cells each clause is
 			// one line, at 45 each is two, and both tiers carry the same words.
-			locCard := strings.Join(measuredCardLines(t, rows, "loc 1,240 code"), " ")
-			gitCard := strings.Join(measuredCardLines(t, rows, "git: 3 modified"), " ")
+			locCard := strings.Join(measuredCardLines(t, m, rows, "loc 1,240 code"), " ")
+			gitCard := strings.Join(measuredCardLines(t, m, rows, "git: 3 modified"), " ")
 			for _, want := range []struct {
 				card string
 				text string
@@ -1644,6 +1666,11 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			"golden-buildoutput-80x24.golden": "aefdc1cb773ced5a17126aaa4cc9920393a468316290dda04ef59552d40e0b62",
 			// The stacked root and the new ladder: the blocks stack in the
 			// design's order with the KPI block's window at the band's head.
+			// Round 2's reason (kept, not moved): the figure groups abut now,
+			// but this tier's KPI window is the block's first two drawn lines
+			// and the separator was its fourth, so the grouping change never
+			// reached these bytes — the digest stands rather than being
+			// re-recorded.
 			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
 			// Second reason (task 2 moved the body): the 45-cell phase frame is
 			// the stacked card band and its wave blocks now, so it leaves the
@@ -1744,6 +1771,11 @@ func TestRecapFoldBoundary(t *testing.T) {
 		frozen := map[string]string{
 			// Task 1's reason stands alone: the stacked root and the ladder moved
 			// these bytes, and the phase page's redesign reaches none of them.
+			// Round 2's reason (kept, not moved): the figure groups abut now, but
+			// this tier's KPI window is the block's first two drawn lines and the
+			// separator was its fourth, so the grouping change never reached
+			// these bytes — the digest stands, and re-recording it would only
+			// claim a move that did not happen.
 			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
 			// Second reason (task 2 moved the body): the 45-cell phase frame's
 			// cards stack and its wave blocks draw now, so it no longer carries
@@ -2078,7 +2110,7 @@ func TestGoldenRecapMeasuredBuild(t *testing.T) {
 		t.Fatalf("the run's stored row %q is a plain line, want a card", m.measured.runRow(runBuild))
 	}
 	rows := placedBlock(t, m, recapBlockKPI).spec.rows
-	figure, clause := measuredCardClause(t, rows, card[0])
+	figure, clause := measuredCardClause(t, m, rows, card[0])
 	if figure != card[0] {
 		t.Errorf("the block's run-card figure is %q, want the run's stored figure %q", figure, card[0])
 	}
@@ -2089,7 +2121,7 @@ func TestGoldenRecapMeasuredBuild(t *testing.T) {
 	// the result is the section's final word, so the rows below its clause are
 	// the composer's padding and nothing else.
 	at := measuredCardAt(t, rows, card[0])
-	for _, tail := range strippedRowTexts(rows)[at+len(measuredCardContent(rows, at)):] {
+	for _, tail := range strippedRowTexts(rows)[at+len(measuredCardContent(m, rows, at)):] {
 		if strings.TrimSpace(tail) != "" {
 			t.Errorf("the run card is not the block's last group: %q follows its clause", tail)
 		}
@@ -3322,28 +3354,35 @@ func TestRecapMeasuredPosition(t *testing.T) {
 		m := measuredFixtureModel(t, render.Profile{})
 		rows := m.recapKPIRows()
 		// The block's shape is pinned as structure and not as a line count: one
-		// group per figure, the groups separated by a single blank row. How tall a
-		// group is is the width its column has to draw it in — at 80 cells the
-		// code figure's clause is wider than the left column's interior and takes
-		// two lines where the git figure's takes one — so a count written here
-		// would be a count of the wrap.
+		// group per figure and the groups abutting, the blank row they used to
+		// be separated by reclaimed in design round 2. How tall a group is is the
+		// width its column has to draw it in — at 80 cells the code figure's
+		// clause is wider than the left column's interior and takes two lines
+		// where the git figure's takes one — so a count written here would be a
+		// count of the wrap.
 		locAt, gitAt := measuredCardAt(t, rows, "loc 1,240 code"), measuredCardAt(t, rows, "git: 3 modified")
 		if locAt != 0 {
 			t.Errorf("the block opens on row %d, want the code figure as its first row:\n%q", locAt, rowTexts(rows))
 		}
-		if got := strings.TrimSpace(stripSGR(rowTexts(rows)[gitAt-1])); got != "" {
-			t.Errorf("the row above the git figure is %q, want the groups' single blank separator:\n%q", got, rowTexts(rows))
+		if got := strings.TrimSpace(stripSGR(rowTexts(rows)[gitAt-1])); got == "" {
+			t.Errorf("the row above the git figure is blank, want the code group's own last line abutting it:\n%q", rowTexts(rows))
+		}
+		// The boundary the blank row used to draw is the model's own now: the
+		// figure's card ends exactly where its group does, which is what keeps
+		// every reader of a card's extent from swallowing the next figure.
+		if card, group := len(measuredCardLines(t, m, rows, "loc 1,240 code")), len(m.recapKPIGroups()[0]); card != group {
+			t.Errorf("the code card reads %d lines where its group holds %d", card, group)
 		}
 
 		// A-05-10: the code figure first, the git state after it, each the first
 		// row of its own group and each qualified beneath it. The clause is
 		// read joined at logical-line resolution: it is a sentence, and the drawn
 		// width is what splits it.
-		locFigure, locClause := measuredCardClause(t, rows, "loc 1,240 code")
+		locFigure, locClause := measuredCardClause(t, m, rows, "loc 1,240 code")
 		if !strings.Contains(locFigure, "loc 1,240 code · 318 comment · 96 blank") {
 			t.Errorf("the code card's figure line is %q, want the three D-15 figures in their order", locFigure)
 		}
-		gitFigure, gitClause := measuredCardClause(t, rows, "git: 3 modified")
+		gitFigure, gitClause := measuredCardClause(t, m, rows, "git: 3 modified")
 		if !strings.Contains(gitFigure, "git: 3 modified · 2 untracked · 1 conflict") {
 			t.Errorf("the git card's figure line is %q, want the three D-11 figures", gitFigure)
 		}
@@ -3438,7 +3477,7 @@ func TestRecapMeasuredPosition(t *testing.T) {
 		// logical-line resolution so the assertion is about the sentence and not
 		// about where the block's width broke it.
 		rows := m.recapKPIRows()
-		if _, clause := measuredCardClause(t, rows, "loc 1,240 code"); !strings.Contains(clause, "left out: 1 excluded, 1 unresolved") {
+		if _, clause := measuredCardClause(t, m, rows, "loc 1,240 code"); !strings.Contains(clause, "left out: 1 excluded, 1 unresolved") {
 			t.Errorf("the code figure's clause does not state what the walk left out:\n%q", rowTexts(rows))
 		}
 
@@ -4186,12 +4225,12 @@ func TestRecapRenderIsClockFree(t *testing.T) {
 		if loc >= git {
 			t.Fatalf("the block meets its code card and git card at %d, %d, want that order", loc, git)
 		}
-		_, gitClause := measuredRowClause(measuredCardLines(t, after, "git: 3 modified")[1])
+		_, gitClause := measuredRowClause(measuredCardLines(t, m, after, "git: 3 modified")[1])
 		if gitClause != staleLabel {
 			t.Errorf("the git card's clause is %q, want the %q literal once its age has outlived its validity",
 				gitClause, staleLabel)
 		}
-		_, locClause := measuredRowClause(measuredCardLines(t, after, "loc 1,240 code")[1])
+		_, locClause := measuredRowClause(measuredCardLines(t, m, after, "loc 1,240 code")[1])
 		if locClause == staleLabel {
 			t.Errorf("the code card's clause is the %q literal, want an age: the figure is a pure function of the "+
 				"commit it names and does not expire", staleLabel)
@@ -4241,7 +4280,7 @@ func TestProvenanceMarkers(t *testing.T) {
 			// meets the mark with the figure it belongs to.
 			figures := []string{"loc 1,240 code", "git: 3 modified"}
 			for _, want := range figures {
-				card := measuredCardLines(t, m.recapBody(), want)
+				card := measuredCardLines(t, m, m.recapBody(), want)
 				if len(card) < 2 {
 					t.Errorf("%s: %q's card carries %d interior lines, want the figure line and its clause",
 						tc.name, want, len(card))
@@ -4583,9 +4622,9 @@ func foldColumns(t *testing.T, m *model) (left, right []string) {
 //
 // It fails when the row is not a card: the figure-less statement a failure arm
 // composes is one plain line, which is the shape measuredCardContent keeps apart.
-func measuredCardClause(t *testing.T, rows []recapRow, want string) (figure, clause string) {
+func measuredCardClause(t *testing.T, m *model, rows []recapRow, want string) (figure, clause string) {
 	t.Helper()
-	lines := measuredCardLines(t, rows, want)
+	lines := measuredCardLines(t, m, rows, want)
 	if len(lines) < 2 {
 		t.Fatalf("the row carrying %q is a plain line, want a card's figure line and its clause: %q", want, lines)
 	}
@@ -4849,12 +4888,16 @@ func pageCardIndex(m *model, title string) int {
 // by that text: it is how the gates read a measured figure that is no longer a
 // row of its own — the figure line is what the reader scans for, the clause line
 // beneath it is what qualifies it (measuredCardContent does the expansion).
-func measuredCardLines(t *testing.T, rows []recapRow, want string) []string {
+//
+// It carries the model because the card's extent is the model's own fact: the
+// expansion ends where the block's grouping ends the figure (recapKPIGroups),
+// and the grouping is a method on the model rather than a shape the rows draw.
+func measuredCardLines(t *testing.T, m *model, rows []recapRow, want string) []string {
 	t.Helper()
 	texts := rowTexts(rows)
 	for i, text := range texts {
 		if strings.Contains(stripSGR(text), want) {
-			return measuredCardContent(rows, i)
+			return measuredCardContent(m, rows, i)
 		}
 	}
 	t.Fatalf("no row carries %q:\n%q", want, texts)
@@ -4862,28 +4905,53 @@ func measuredCardLines(t *testing.T, rows []recapRow, want string) []string {
 }
 
 // measuredCardContent is the expansion measuredCardLines and the measuredstate
-// frame legs share: the rows of the figure the row at index at belongs to —
-// the figure line first, then the clause lines beneath it, up to the blank line
-// the block's composer puts between one group and the next. A figure the walk
-// never produced — the figure-less statement a failure arm composes — is one
-// plain line with no blank after it, which is what lets a gate assert the two
-// shapes apart.
+// frame legs share: the rows of the figure the row at index at belongs to — the
+// figure line first, then the clause lines beneath it, ending where the block's
+// own grouping ends that figure's group.
 //
-// The lines come back as the figure's own content, SGR-stripped and padding
-// trimmed, so a gate reads the figure and its clause rather than the drawing.
-// There is no border to walk: a figure's rows are the KPI block's own now, and
-// the line beneath the figure is its clause with nothing between them.
-func measuredCardContent(rows []recapRow, at int) []string {
-	texts := rowTexts(rows)
-	end := at
-	for end+1 < len(texts) && strings.TrimSpace(stripSGR(texts[end+1])) != "" {
-		end++
+// The boundary comes from recapKPIGroups and never from the rows' shape. The
+// block drew a blank row between two groups until design round 2; the round
+// reclaimed it, and the figures abut now, so a reader that expanded while the
+// next row was non-blank would swallow the following figure. The grouping the
+// block flattens is the one thing that says where a card stops, and reading it
+// here is what keeps the boundary a single owner.
+//
+// A figure the walk never produced — the figure-less statement a failure arm
+// composes — is a group of one plain line, which is what lets a gate assert the
+// two shapes apart. The lines come back as the figure's own content,
+// SGR-stripped and padding trimmed, so a gate reads the figure and its clause
+// rather than the drawing. There is no border to walk: a figure's rows are the
+// KPI block's own now, and the line beneath the figure is its clause with
+// nothing between them.
+func measuredCardContent(m *model, rows []recapRow, at int) []string {
+	end, ok := measuredCardEnd(m, at)
+	if !ok {
+		return nil
 	}
-	lines := make([]string, 0, end-at+1)
-	for _, text := range texts[at : end+1] {
+	texts := rowTexts(rows)
+	if end > len(texts) {
+		end = len(texts)
+	}
+	lines := make([]string, 0, end-at)
+	for _, text := range texts[at:end] {
 		lines = append(lines, strings.TrimRight(stripSGR(text), " "))
 	}
 	return lines
+}
+
+// measuredCardEnd is the index one past the last row of the KPI group holding
+// the block row at index at: the boundary read off the model's own grouping, and
+// false when no group holds it — which is the caller's signal that the row it
+// found is not a measured figure's at all.
+func measuredCardEnd(m *model, at int) (int, bool) {
+	end := 0
+	for _, group := range m.recapKPIGroups() {
+		end += len(group)
+		if at < end {
+			return end, true
+		}
+	}
+	return 0, false
 }
 
 // measuredCardAt is the index of the row opening the card that carries want, or

@@ -3,9 +3,9 @@ recap > efx-next · milestone v0.1.0
 │ loc 1,240 code · 318 comment · 96 blank    │  │   Phase 01 — Fixture         │
 │ counted · left out: 1 excluded,            │  │ Diverging                    │
 │ 1 unresolved · 1 minute ago                │  │   status: executing          │
-│                                            │  │   coverage 0% (0/2 plans)    │
-│ git: 3 modified · 2 untracked · 1 conflict │  │   phases 0/2 (state: 1/3) ·  │
-│ counted · 2 minutes ago                    │  │ plans 0/2 (state: 2/4)       │
+│ git: 3 modified · 2 untracked · 1 conflict │  │   coverage 0% (0/2 plans)    │
+│ counted · 2 minutes ago                    │  │   phases 0/2 (state: 1/3) ·  │
+│                                            │  │ plans 0/2 (state: 2/4)       │
 └────────────────────────────────────────────┘  └──────────────────────────────┘
 ┌─ ◆ Phases ─────────────────────────────────┐  ┌─ Warming ────────────────────┐
 >   ▸ 01 Fixture Diverging  0/1 plans        │  │   • blocker: One recorded    │
