@@ -1,0 +1,18 @@
+recap > efx-next > 02 Fixture Phase > 02-01 · milestone v0.1.0
+Plan 02-01                                                                                                      
+  file: 02-01-PLAN.md                                                                                           
+┌─ ◆ Execution ──────────────────────────────────────────────────────────────────┐  ┌─ Status ─────────────────┐
+│ Depends on: 01-01, 01-02                       status: planned                 │  │ status: planned          │
+│                                                                                │  │ wave: 2                  │
+│                                                                                │  │ autonomy: human          │
+│                                                                                │  │                          │
+└────────────────────────────────────────────────────────────────────────────────┘  └──────────────────────────┘
+┌─ Must haves ────────────────────────────────────────┐  ┌─ Summary ───────────────────────────────────────────┐
+│   Truths:                                           │  │   coverage: 0/1 plan                                │
+│     - The phase carries one plan and no summary,    │  │   summary: none                                     │
+│ so its declared counts agree with its artifacts.    │  │                                                     │
+│   Artifacts:                                        │  │                                                     │
+│     - internal/fixture/phase.go — the phase's one   │  │                                                     │
+│ artifact                                            │  │                                                     │
+└─────────────────────────────────────────────────────┘  └─────────────────────────────────────────────────────┘
+j/k move  tab next block  esc back  ? help

@@ -1673,6 +1673,13 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// sub-headings are the human words now and the dropped container line
 			// lets the list draw one further wrapped line inside the same window.
 			"golden-recap-plan-80x24.golden": "9f3dda28c779dcf600379cd671fe51c1b10d257df3fbbe2c4cc699f7f665f85b",
+			// The plan page's short-pane frame: 112x18 is the pane the pre-fix
+			// allocation collapsed to the focused block alone, frozen at the whole
+			// page the minimum-seating repair draws — Execution beside the Status
+			// box on the first band, the must-haves beside the summary on the
+			// second, seated at 6 and 8 rows. This one enters without a prior
+			// digest because the size it pins had no frame before it moved.
+			"golden-recap-plan-112x18.golden": "d083da9095b6b84dbb84a962032d1f442ad4d64d3e73d97c02cea2113d30d5d4",
 			// Third reason (task 3 placed the page): the 80x24 output frame is one
 			// boxed block titled from its command now, its heading row lifted into
 			// the box's top rule, with the footer's ladder beneath it.
@@ -5952,6 +5959,7 @@ func TestRecapPlanPage(t *testing.T) {
 		// same split left at nine, so the bands seat at 6 and 8 and the page draws
 		// whole rather than trading four blocks for one.
 		got := renderRecapFrame(t, m, 112, 18)
+		goldenBytes(t, "golden-recap-plan-112x18", got, render.Profile{})
 
 		// The page's four blocks, in reading order. The count is the regression's own
 		// statement: the allocation that withheld band 0's sixth row drew the focused
