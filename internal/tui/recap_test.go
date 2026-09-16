@@ -1672,14 +1672,21 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// reasons above are gone. Sixth (this quick's task 3): the must-haves
 			// sub-headings are the human words now and the dropped container line
 			// lets the list draw one further wrapped line inside the same window.
-			"golden-recap-plan-80x24.golden": "9f3dda28c779dcf600379cd671fe51c1b10d257df3fbbe2c4cc699f7f665f85b",
+			// Seventh (this quick's task 1): the first band splits in half like the
+			// second, so the Execution box is 39 cells beside the Status box rather
+			// than 58 beside 20 — and the Execution pair no longer seats in the
+			// narrower box, drawing one fact per line where it drew one line.
+			"golden-recap-plan-80x24.golden": "6c4a87d75ef119bc5c5a0ec5423e94a3cb81b5a8e1e7c4f916a69bf562e9f6fd",
 			// The plan page's short-pane frame: 112x18 is the pane the pre-fix
 			// allocation collapsed to the focused block alone, frozen at the whole
 			// page the minimum-seating repair draws — Execution beside the Status
 			// box on the first band, the must-haves beside the summary on the
 			// second, seated at 6 and 8 rows. This one enters without a prior
-			// digest because the size it pins had no frame before it moved.
-			"golden-recap-plan-112x18.golden": "d083da9095b6b84dbb84a962032d1f442ad4d64d3e73d97c02cea2113d30d5d4",
+			// digest because the size it pins had no frame before it moved. Its
+			// second reason (this quick's task 1): the first band's 3/4 became 1/2,
+			// so the Execution box matches the Status box at 55 cells each and the
+			// frame's band-0 rows moved.
+			"golden-recap-plan-112x18.golden": "3649c7e70a0dfa6b44703a74bd1a3b9201d29435c473119e23f7c48f4e326ff7",
 			// Third reason (task 3 placed the page): the 80x24 output frame is one
 			// boxed block titled from its command now, its heading row lifted into
 			// the box's top rule, with the footer's ladder beneath it.
@@ -3310,8 +3317,11 @@ func TestRecapKPIRules(t *testing.T) {
 			// quick's task 3 (moved again): the must-haves sub-headings are the
 			// human words — `Truths`, `Artifacts`, `Key links`, `Prohibitions` —
 			// and dropping the container line lets the list draw one further
-			// wrapped line in the same window.
-			"golden-recap-plan-80x24.golden": "9f3dda28c779dcf600379cd671fe51c1b10d257df3fbbe2c4cc699f7f665f85b",
+			// wrapped line in the same window. This quick's task 1 (moved again):
+			// the first band's 3/4 became 1/2, so the Execution box is as wide as
+			// the Status box beside it and its pair — 40 cells against the box's
+			// 35-cell content column — draws one fact per line.
+			"golden-recap-plan-80x24.golden": "6c4a87d75ef119bc5c5a0ec5423e94a3cb81b5a8e1e7c4f916a69bf562e9f6fd",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -5926,8 +5936,10 @@ func TestRecapPlanPage(t *testing.T) {
 			"status: ",
 			"wave: 2",
 			"autonomy: human",
-			// `Depends on:` is the prefix of the joined row that reads whole in
-			// the frame at 80 cells: the fixture's own two short ids.
+			// `Depends on:` opens the joined row that reads whole in the frame at
+			// 80 cells — the fixture's own two short ids, 24 cells inside the box's
+			// 35-cell content column — and it is read on the pair's first line now
+			// that the two facts no longer share one.
 			"Depends on: 01-01, 01-02",
 			"Truths:",
 			"coverage: 0/1 plan",
@@ -5939,12 +5951,23 @@ func TestRecapPlanPage(t *testing.T) {
 		if strings.ContainsRune(got, '\x1b') {
 			t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
 		}
-		// The three column origins are the page's own layout, not a wrap artifact:
-		// the composer joined three runs, which the placement's drawn blocks state.
-		// A page whose two bands split at different ratios has more origins than
-		// either band alone — 0 and 60 in the 3/4 band, 0 and 41 in the 1/2 one.
-		if got := placedColumnCount(m.recap.placement); got != 3 {
-			t.Errorf("the plan page joined %d columns at 80 cells, want the three its blocks' two ratios declare", got)
+		// The two column origins are the page's own layout, not a wrap artifact: the
+		// composer joined two runs, which the placement's drawn blocks state. Both
+		// rows split in half now, so the page's drawn blocks start at two distinct
+		// cells — 0 and 41, a 39-cell box plus the two-cell gap — where the 3/4 band
+		// used to put a third origin at 60.
+		if got := placedColumnCount(m.recap.placement); got != 2 {
+			t.Errorf("the plan page joined %d columns at 80 cells, want the two its blocks' halves declare", got)
+		}
+		// The trade this ratio makes at 80 cells, stated rather than left to be
+		// inferred from the frame's bytes: the pair needs 24 + 1 + 15 = 40 cells of
+		// content column and the 1/2 box gives 35, so the grid's right cell — the 14
+		// cells left of the split's 20 — cannot take the 15-cell status fact and the
+		// block draws one fact per line. No ratio seats the pair here; at 112 cells
+		// it does, which the two-across leg below asserts.
+		if lines := drawnBlockLines(t, m, recapBlockExecution); len(lines) != 2 {
+			t.Errorf("the Execution block draws %d content lines at 80x24, want the two its unseated pair takes:\n%s",
+				len(lines), strings.Join(lines, "\n"))
 		}
 		assertRecapFits(t, m)
 	})
@@ -5992,10 +6015,11 @@ func TestRecapPlanPage(t *testing.T) {
 			t.Errorf("the 112x18 pane seats bands %v, want [6 8]: the weight split alone gives 5 and 9, and band 0's minimum of 6 takes the sixth row off band 1",
 				bands)
 		}
-		// The two bands split at different ratios, so the page's drawn blocks start at
-		// three distinct cells — the same shape the 80-cell leg pins.
-		if got := placedColumnCount(m.recap.placement); got != 3 {
-			t.Errorf("the 112x18 page joined %d columns, want the three its blocks' two ratios declare", got)
+		// Both rows split in half, so the page's drawn blocks start at two distinct
+		// cells — 0 and 57, a 55-cell box plus the two-cell gap — the same shape the
+		// 80-cell leg pins.
+		if got := placedColumnCount(m.recap.placement); got != 2 {
+			t.Errorf("the 112x18 page joined %d columns, want the two its blocks' halves declare", got)
 		}
 		for _, want := range []string{recapExecutionHeading, recapStatusHeading, recapMustHavesHeading, recapSummaryHeading} {
 			if !strings.Contains(got, want) {
@@ -6043,16 +6067,20 @@ func TestRecapPlanPage(t *testing.T) {
 	t.Run("the execution facts lay two across the box", func(t *testing.T) {
 		m, _ := recapFixtureModel(t)
 		enterFixturePlan(t, m, "2", "02-01")
-		renderRecapFrame(t, m, 80, 24)
+		renderRecapFrame(t, m, 112, 24)
 
 		// The grid's arithmetic, read off the drawn band rather than from the
-		// presenter's rows: the Execution box's interior is 54 cells at 80, the
-		// split spends 31 and 22 either side of the grid's one-cell gap, and both
-		// of the fixture's facts seat — the 24-cell dependency fact in the left cell,
-		// the 15-cell status in the right one — so the pair is one drawn line.
+		// presenter's rows: the Execution box is 55 cells at 112 — half the body
+		// beside the two-cell gap — so its content column is 51, the split spends
+		// 30 and 20 either side of the grid's one-cell gap, and both of the
+		// fixture's facts seat — the 24-cell dependency fact in the left cell, the
+		// 15-cell status in the right one — so the pair is one drawn line. The leg
+		// is asked for at 112 rather than at 80 because the pair needs 40 cells of
+		// content column and the 80-cell box's half gives 35, so the pair cannot
+		// seat there; the frozen 80x24 leg asserts that side.
 		lines := drawnBlockLines(t, m, recapBlockExecution)
 		if len(lines) != 1 {
-			t.Fatalf("the Execution block draws %d content lines at 80x24, want the one its pair takes:\n%s",
+			t.Fatalf("the Execution block draws %d content lines at 112x24, want the one its pair takes:\n%s",
 				len(lines), strings.Join(lines, "\n"))
 		}
 		if !strings.Contains(lines[0], "Depends on: 01-01, 01-02") || !strings.Contains(lines[0], "status: planned") {
@@ -6060,21 +6088,21 @@ func TestRecapPlanPage(t *testing.T) {
 				"Depends on: 01-01, 01-02", "status: planned", lines[0])
 		}
 		// The two-across form is a table: the right fact starts at the split's own
-		// cell — the left cell's 31 plus the grid's one-cell gap.
-		if want := 31 + ansi.StringWidth(recapFactGap); drawnCellColumn(t, lines[0], "status: planned") != want {
+		// cell — the left cell's 30 plus the grid's one-cell gap.
+		if want := 30 + ansi.StringWidth(recapFactGap); drawnCellColumn(t, lines[0], "status: planned") != want {
 			t.Errorf("the right fact starts at cell %d, want the split's %d",
 				drawnCellColumn(t, lines[0], "status: planned"), want)
 		}
 	})
 
 	t.Run("a pair the cells cannot seat draws one fact per line", func(t *testing.T) {
-		// The same facts in a narrower frame: at 61 cells the 3/4 band leaves the
-		// Execution box 44 wide, its interior 40, and the split's cells 23 and 16, so
-		// the 24-cell dependency fact no longer seats and the pair degrades to one
-		// fact per line. 64 is no longer this tier — 3/4 of the 62-cell body is 46,
-		// the interior 42, the split 24/17, and 24 <= 24 seats exactly at the cell's
-		// width — which is why the narrower frame is asked for at 61. The degrade is
-		// content-driven, never a mode the block drops into.
+		// The same facts in a narrower frame: at 61 cells the 1/2 band leaves the
+		// Execution box 29 wide, its content column 25, and the split's cells 14 and
+		// 10, so the 24-cell dependency fact no longer seats and the pair degrades to
+		// one fact per line. The law the numbers obey: the pair needs 40 cells of
+		// content column, so no frame narrower than 92 cells seats it at 1/2 — this
+		// tier and the 80-cell one are both under it. The degrade is content-driven,
+		// never a mode the block drops into.
 		m, _ := recapFixtureModel(t)
 		enterFixturePlan(t, m, "2", "02-01")
 		renderRecapFrame(t, m, 61, 24)
@@ -6216,24 +6244,24 @@ func TestRecapPlanPage(t *testing.T) {
 				t.Errorf("the bare plan's page reads %q, which claims what the artifact does not say:\n%s", absent, body)
 			}
 		}
-		// The Execution block's two facts both seat at 80 cells — `Depends on: none`
-		// is 16 cells in the split's 31-cell left cell, `status: not declared` is 20
-		// in the 22-cell right one — so the block draws one content line, and the
-		// absence spellings are read off it.
+		// The Execution block's two facts do not seat at 80 cells: `Depends on: none`
+		// is 16 cells in the split's 20-cell left cell, but `status: not declared` is
+		// 20 where the box's 35-cell content column leaves the right cell 14, so the
+		// pair draws one fact per line and the absence spellings are read off the two.
 		renderRecapFrame(t, m, 80, 24)
 		lines := drawnBlockLines(t, m, recapBlockExecution)
-		if len(lines) != 1 {
-			t.Fatalf("the bare plan's Execution block draws %d content lines, want the one its two facts seat:\n%s",
+		if len(lines) != 2 {
+			t.Fatalf("the bare plan's Execution block draws %d content lines, want the two its unseated facts take:\n%s",
 				len(lines), strings.Join(lines, "\n"))
 		}
-		for _, want := range []string{"Depends on: " + recapNone, "status: " + recapAbsent} {
-			if !strings.Contains(lines[0], want) {
-				t.Errorf("the bare plan's drawn Execution line lacks %q:\n%s", want, lines[0])
+		for i, want := range []string{"Depends on: " + recapNone, "status: " + recapAbsent} {
+			if !strings.Contains(lines[i], want) {
+				t.Errorf("the bare plan's drawn Execution line %d lacks %q:\n%s", i, want, lines[i])
 			}
 		}
-		// The Status box's own facts are wider than its 16-cell interior, so they
-		// wrap on the drawn band; the spellings are read from the block's content
-		// with the wrap squeezed out, which is the bytes the model published.
+		// The Status box's own facts fit its 35-cell content column whole at 80
+		// cells now; the spellings are read from the block's content, which is the
+		// bytes the model published.
 		status := strings.Join(strings.Fields(stripSGR(placedBlock(t, m, recapBlockStatus).vp.GetContent())), " ")
 		for _, want := range []string{"status: " + recapAbsent, "wave: " + recapAbsent, "autonomy: " + recapAbsent} {
 			if !strings.Contains(status, want) {
@@ -6258,7 +6286,7 @@ func TestRecapPlanPage(t *testing.T) {
 			t.Fatalf("the hostile tree parsed %d phases, want one phase with one plan", len(parsed.Phases))
 		}
 		m := newTestModel(render.Profile{})
-		m.width, m.height = 80, 24
+		m.width, m.height = 112, 24
 		installStubSource(m)
 		m.recapParse = func() (gsd.Model, error) { return parsed, nil }
 		enterRecapView(t, m)
@@ -6278,10 +6306,13 @@ func TestRecapPlanPage(t *testing.T) {
 		if !strings.Contains(frame, "[31m") {
 			t.Errorf("the hostile dependency did not reach the page as text:\n%q", frame)
 		}
-		// The joined dependency list is one fact and now sits on the block's first
+		// The joined dependency list is one fact and sits on the block's first
 		// content line beside its label, so the tab's replacement is read from the
 		// block's own content — the lines the composer wrapped — with the label the
-		// fragment opens on.
+		// fragment opens on. The frame is asked for at 112 cells because the joined
+		// row is 44 cells and the 80-cell box's 35-cell content column wraps it, so
+		// this leg would read a prefix there; at 112 the row reaches the frame
+		// intact inside the 51-cell column.
 		content := placedBlock(t, m, recapBlockExecution).vp.GetContent()
 		if !strings.Contains(content, "Depends on: [31mred[0m, tab separated") {
 			t.Errorf("the hostile dependency's tab did not become a space on the fact's own line:\n%q", content)

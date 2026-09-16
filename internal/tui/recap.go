@@ -1717,11 +1717,16 @@ func (m *model) recapPlanRow(plan gsd.Plan) string {
 // declared must-haves beside the paired summary. The lines themselves are the
 // ones the single body drew; the blank separators between the old sections are
 // dropped, because the block's own rules are the separation now.
+//
+// Both rows split in half: the Execution box is as wide as the Status box beside
+// it, exactly as the must-haves are as wide as the summary below them. The two
+// blocks of a row are peers read together, so neither is a footnote beside the
+// other's width.
 func (m *model) recapPlanPage(plan gsd.Plan) recapPage {
 	return recapPage{
 		head: recapTextRows(m.recapPlanIdentity(plan)...),
 		bands: []recapBandSpec{
-			{weight: 2, num: 3, den: 4},
+			{weight: 2, num: 1, den: 2},
 			{weight: 3, num: 1, den: 2},
 		},
 		blocks: []recapBlockSpec{
