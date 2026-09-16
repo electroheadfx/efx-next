@@ -4,7 +4,6 @@ verified: 2026-09-15T21:50:23Z
 status: passed
 score: 62/62 must-haves verified
 covered_files:
-
   - ".planning/REQUIREMENTS.md"
   - ".planning/phases/05-measured-kpis-hardening/05-01-PLAN.md"
   - ".planning/phases/05-measured-kpis-hardening/05-01-SUMMARY.md"
@@ -92,8 +91,7 @@ covered_files:
   - "test/orphan_test.go"
   - "test/readonly_test.go"
   - "test/worktree_root_test.go"
-
-covered_digest: "v1:sha256:6998fbd478052eb7f12851b271a10b1d14532e3a260497b15f586a79e7541c03"
+covered_digest: "v1:sha256:dc92657dc8a0967c4a1cda25fb4a5d105965fe8d455544c2e70334282857c239"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -160,7 +158,7 @@ human_verification:
     expected: "Either the guard (return nil, false when len(rows) == 0) is added, or the unreachability argument is accepted as the contract."
     why_human: "Unreachable through the traced production orderings today; the invariant that saves it lives in syncRecap, so it is a code-quality decision rather than a reached defect."
 gaps: []
----
+------
 
 # Phase 5: Measured KPIs & Hardening Verification Report
 
