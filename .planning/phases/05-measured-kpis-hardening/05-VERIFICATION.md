@@ -91,7 +91,7 @@ covered_files:
   - "test/orphan_test.go"
   - "test/readonly_test.go"
   - "test/worktree_root_test.go"
-covered_digest: "v1:sha256:585d0c2a02c6f6602708813d87f138738ecf373d610a92f99dce7fe9f8ab2f61"
+covered_digest: "v1:sha256:e4c7a2d485ca2e7ed69ad5d85c7a5a9afe96e2999f260ec0a9a3efef5c0f8c6e"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
