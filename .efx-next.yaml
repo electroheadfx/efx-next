@@ -1,0 +1,6 @@
+# Local fixture for the Phase 5 UAT (05-UAT.md items 2 and 4).
+# Declaring commands here is what makes the build/test keys exist at all (D-03):
+# with no file, the binding is absent by design and the Measured band has no run rows.
+build: [go, build, ./...]
+test: [go, test, ./...]
+timeout: 3m
