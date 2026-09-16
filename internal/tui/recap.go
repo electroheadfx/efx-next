@@ -907,12 +907,17 @@ func (m *model) recapFocus(delta int) {
 	if delta == 0 || len(order) == 0 {
 		return
 	}
-	at := 0
+	at := -1
 	for i, id := range order {
 		if id == m.recap.focus {
 			at = i
 			break
 		}
+	}
+	// The walk's not-found case is stated rather than inherited: a focus the
+	// order does not carry starts the lap at the order's first block.
+	if at < 0 {
+		at = 0
 	}
 	next := order[((at+delta)%len(order)+len(order))%len(order)]
 	if next == m.recap.focus {
