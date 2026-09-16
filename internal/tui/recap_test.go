@@ -1655,11 +1655,11 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// wave blocks now — the flat report's rows are gone, and the page's
 			// footer is task 1's ladder.
 			"golden-recap-phase-80x24.golden": "912691de7557bda10b018acd65d9893dca164b076ad76f20173e7c605ba035e3",
-			// Third reason (task 3 placed the page): the 80x24 plan frame is the
-			// identity head, the three-figure band and the two columns of blocks
-			// now — the flat body's rows and its footer are gone, and the page
-			// draws inside boxes the way the phase page above it does.
-			"golden-recap-plan-80x24.golden": "9d52205b233048cb11e46259db8c53d18ac3a998f9505235300b21d630419580",
+			// Third reason (task 3 placed the page), fourth (round 2): the 80x24
+			// plan frame's Execution box lays its facts two across now —
+			// status beside wave, depends_on beside autonomous — where the first
+			// pass drew them one per line under the old indent.
+			"golden-recap-plan-80x24.golden": "d7fec9058907e5c2d742823441bdf8343db51b25a748989f2a4080161a1a1adb",
 			// Third reason (task 3 placed the page): the 80x24 output frame is one
 			// boxed block titled from its command now, its heading row lifted into
 			// the box's top rule, with the footer's ladder beneath it.
@@ -3278,8 +3278,10 @@ func TestRecapKPIRules(t *testing.T) {
 			"golden-recap-empty-80x24.golden": "a47e3429b0026456280c2c2b128a9aec8aa0f18a3b606b8e3ed2b2df109a9fe2",
 			// The plan page: a second, distinct reason — task 3 placed the page, so
 			// its body is the identity head, the card band and the two columns of
-			// blocks rather than the legacy path's flat rows.
-			"golden-recap-plan-80x24.golden": "9d52205b233048cb11e46259db8c53d18ac3a998f9505235300b21d630419580",
+			// blocks rather than the legacy path's flat rows. Round 2's reason
+			// (moved, unlike the measured frame's): the Execution block's facts lay
+			// two across, which is a change inside the window these bytes carry.
+			"golden-recap-plan-80x24.golden": "d7fec9058907e5c2d742823441bdf8343db51b25a748989f2a4080161a1a1adb",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -5495,6 +5497,57 @@ func planPageModel(t *testing.T, fixture gsd.Model) *model {
 	return m
 }
 
+// drawnBlockLines is one block's content as the reader sees it: the lines the
+// composed band draws inside the block's own rect. They are cut from the drawn
+// frame rather than read from the presenter's rows, so a gate asserting the
+// block's shape asserts the bytes on screen — the box's rails and their padding
+// are cut away and what remains is the block's content, trailing padding
+// trimmed.
+//
+// The rect is the placement's, so the cut follows the same geometry the hit test
+// and the composer follow; the content rows are the box's interior at the block
+// heights the placement draws boxed, and the block's whole height otherwise
+// (the unboxed form spends its first row on the title). Trailing blank rows are
+// trailing blanks: a block is as tall as its weight earns and its content is the
+// lines it fills, so the returned slice ends at the last line the block drew.
+func drawnBlockLines(t *testing.T, m *model, id string) []string {
+	t.Helper()
+	block := placedBlock(t, m, id)
+	band := m.recapBodyLines()
+	first, last, inset := 0, block.h, 0
+	if block.h >= recapBlockMinRows {
+		// render.BoxRail is the rail prefix the box primitive writes: the
+		// vertical rule and its one cell of padding, either side.
+		first, last = 1, block.h-1
+		inset = ansi.StringWidth(render.BoxRail)
+	}
+	lines := make([]string, 0, max(0, last-first))
+	for local := first; local < last; local++ {
+		at := bandRow(m.recap.placement, block.y) + local
+		if at < 0 || at >= len(band) {
+			t.Fatalf("the %q block's drawn row %d is outside the body band", id, local)
+		}
+		line := ansi.Cut(stripSGR(band[at]), block.x+inset, block.x+block.w-inset)
+		lines = append(lines, strings.TrimRight(line, " "))
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// drawnCellColumn is the cell the drawn line holds want at, or a failure when
+// the line does not carry it. It is how a gate states a column: a cell offset
+// read off the drawn bytes, never a count of spaces the test derived.
+func drawnCellColumn(t *testing.T, line, want string) int {
+	t.Helper()
+	at := strings.Index(line, want)
+	if at < 0 {
+		t.Fatalf("the drawn line lacks %q:\n%s", want, line)
+	}
+	return ansi.StringWidth(line[:at])
+}
+
 // TestRecapPlanPage is D-03's in-process proof: the third level renders the
 // complete plan — identity, execution, must_haves and summary — from published
 // fields alone, an absent optional as an absence rather than a default, and
@@ -5510,9 +5563,9 @@ func TestRecapPlanPage(t *testing.T) {
 		for _, want := range []string{
 			"status: ",
 			"wave: 2",
-			"depends_on:",
-			"- 01-01",
-			"- 01-02",
+			// The dependency list is one fact now: it joins on its own row rather
+			// than becoming a label plus a bullet per entry.
+			"depends_on: 01-01, 01-02",
 			"autonomous: false",
 			"must_haves:",
 			"truths:",
@@ -5610,7 +5663,9 @@ func TestRecapPlanPage(t *testing.T) {
 			"Summary",
 			"status: ",
 			"wave: 2",
-			"depends_on:",
+			// `depends_on:` is the prefix of the joined row that reads whole in
+			// the frame at 80 cells: the fixture's own two short ids.
+			"depends_on: 01-01, 01-02",
 			"must_haves:",
 			"coverage: 0/1 plan",
 		} {
@@ -5627,6 +5682,74 @@ func TestRecapPlanPage(t *testing.T) {
 			t.Errorf("the plan page joined %d columns at 80 cells, want the two its blocks declare", got)
 		}
 		assertRecapFits(t, m)
+	})
+
+	t.Run("the execution facts lay two across the box", func(t *testing.T) {
+		m, _ := recapFixtureModel(t)
+		enterFixturePlan(t, m, "2", "02-01")
+		renderRecapFrame(t, m, 80, 24)
+
+		// The grid's arithmetic, read off the drawn band rather than from the
+		// presenter's rows: the Execution box's interior is 42 cells at 80, the
+		// split spends 24 and 17 either side of the grid's one-cell gap, and both
+		// of the fixture's facts seat — so each pair is one drawn line.
+		lines := drawnBlockLines(t, m, recapBlockExecution)
+		if len(lines) != 2 {
+			t.Fatalf("the Execution block draws %d content lines at 80x24, want the two its pairs take:\n%s",
+				len(lines), strings.Join(lines, "\n"))
+		}
+		for i, pair := range []struct{ left, right string }{
+			{"status: planned", "wave: 2"},
+			{"depends_on: 01-01, 01-02", "autonomous: false"},
+		} {
+			if !strings.Contains(lines[i], pair.left) || !strings.Contains(lines[i], pair.right) {
+				t.Errorf("the Execution block's drawn line %d is not %q beside %q:\n%s",
+					i, pair.left, pair.right, lines[i])
+			}
+		}
+		// The two-across form is a table: the right fact starts at the same cell on
+		// both rows, and that cell is the split's own — the left cell's 24 plus the
+		// grid's one-cell gap.
+		wave := drawnCellColumn(t, lines[0], "wave: 2")
+		autonomous := drawnCellColumn(t, lines[1], "autonomous: false")
+		if wave != autonomous {
+			t.Errorf("the right fact starts at cell %d on the first row and %d on the second, want one column",
+				wave, autonomous)
+		}
+		if want := 24 + ansi.StringWidth(recapFactGap); wave != want {
+			t.Errorf("the right fact starts at cell %d, want the split's %d", wave, want)
+		}
+	})
+
+	t.Run("a pair the cells cannot seat draws one fact per line", func(t *testing.T) {
+		// The same facts in a narrower frame: at 64 cells the Execution interior is
+		// 33 and the split's cells are 19 and 13, so the dependency fact (24 cells)
+		// no longer seats beside the autonomy fact and the pair degrades — while
+		// the status/wave pair above it still shares a line. The degrade is per
+		// pair and content-driven, never a mode the block drops into.
+		m, _ := recapFixtureModel(t)
+		enterFixturePlan(t, m, "2", "02-01")
+		renderRecapFrame(t, m, 64, 24)
+
+		lines := drawnBlockLines(t, m, recapBlockExecution)
+		if len(lines) != 3 {
+			t.Fatalf("the Execution block draws %d content lines at 64x24, want the seated pair plus the degraded pair's two:\n%s",
+				len(lines), strings.Join(lines, "\n"))
+		}
+		if !strings.Contains(lines[0], "status: planned") || !strings.Contains(lines[0], "wave: 2") {
+			t.Errorf("the status/wave pair stopped seating in the narrower frame:\n%s", lines[0])
+		}
+		// The degraded pair is one fact per line, the second starting at the
+		// interior's first cell — its own row, not the right cell of a grid.
+		if !strings.Contains(lines[1], "depends_on: 01-01, 01-02") {
+			t.Errorf("the dependency fact is not on its own drawn line:\n%s", lines[1])
+		}
+		if !strings.Contains(lines[2], "autonomous: false") {
+			t.Errorf("the autonomy fact is not on its own drawn line:\n%s", lines[2])
+		}
+		if got := drawnCellColumn(t, lines[2], "autonomous: false"); got != 0 {
+			t.Errorf("the degraded pair's second fact starts at cell %d, want the interior's first cell", got)
+		}
 	})
 
 	t.Run("a summary's status, coverage and key files are rendered", func(t *testing.T) {
@@ -5748,6 +5871,27 @@ func TestRecapPlanPage(t *testing.T) {
 		for _, absent := range []string{"wave: 0", "autonomous: true", "autonomous: false"} {
 			if strings.Contains(body, absent) {
 				t.Errorf("the bare plan's page reads %q, which claims what the artifact does not say:\n%s", absent, body)
+			}
+		}
+		// The absences are also the long facts — `wave: not declared` cannot seat
+		// in the split's 17-cell right cell — so the block degrades to one fact per
+		// line, its own content-driven fallback rather than a second grid. The
+		// shape is read off the drawn band, so it is the frame the degrade is
+		// asserted on.
+		renderRecapFrame(t, m, 80, 24)
+		lines := drawnBlockLines(t, m, recapBlockExecution)
+		if len(lines) != 4 {
+			t.Fatalf("the bare plan's Execution block draws %d content lines, want one per fact:\n%s",
+				len(lines), strings.Join(lines, "\n"))
+		}
+		for i, want := range []string{
+			"status: " + recapAbsent,
+			"wave: " + recapAbsent,
+			"depends_on: " + recapNone,
+			"autonomous: " + recapAbsent,
+		} {
+			if !strings.Contains(lines[i], want) {
+				t.Errorf("the bare plan's drawn line %d lacks %q:\n%s", i, want, lines[i])
 			}
 		}
 		// An explicit false is the human checkpoint and renders as the fact it is.
@@ -6700,6 +6844,13 @@ func TestRecapCursorFollow(t *testing.T) {
 		}
 
 		pressKey(m, enterMsg())
+		// The page opens on its Execution block, whose four facts the two-across
+		// grid keeps short enough to fit this tier's band at every width — so the
+		// walk moves the focus, through the Tab cycle, onto the must-haves block,
+		// whose five `none` rows overflow the window at all three widths. The
+		// level is left scrolled either way; the block it is scrolled in is the
+		// one the tier cannot show whole.
+		focusBlock(t, m, recapBlockMustHaves)
 		for range 2 {
 			pressKey(m, keyMsg(' '))
 		}

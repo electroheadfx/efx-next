@@ -5,10 +5,10 @@ Plan 02-01
 │ planned               │  │ 2                     │  │ human                 │ 
 └───────────────────────┘  └───────────────────────┘  └───────────────────────┘ 
 ┌─ ◆ Execution ──────────────────────────────┐  ┌─ Summary ────────────────────┐
-│   status: planned                          │  │   coverage: 0/1 plan         │
-│   wave: 2                                  │  │   summary: none              │
-│   depends_on:                              │  │                              │
-│     - 01-01                                │  │                              │
+│ status: planned          wave: 2           │  │   coverage: 0/1 plan         │
+│ depends_on: 01-01, 01-02 autonomous: false │  │   summary: none              │
+│                                            │  │                              │
+│                                            │  │                              │
 └────────────────────────────────────────────┘  │                              │
 ┌─ Must haves ───────────────────────────────┐  │                              │
 │   must_haves:                              │  │                              │

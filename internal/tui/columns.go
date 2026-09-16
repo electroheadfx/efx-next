@@ -27,8 +27,30 @@ import (
 // — and at a body so narrow that a column would have no cells; the caller stacks
 // its sections there.
 func columnWidths(body int, gap string) (left, right int, ok bool) {
+	if body < twoColumnWidth {
+		return 0, 0, false
+	}
+	return columnWidthsSplit(body, gap)
+}
+
+// columnWidthsSplit is the same three-fifths split without the page's fold: the
+// two cells a body of any width can seat either side of the gap, whenever both
+// are left with cells.
+//
+// It is split out of columnWidths because a block's interior is narrower than
+// the pane its page is drawn in and its content may still seat two cells: the
+// plan page's Execution box draws a 42-cell interior inside an 80-cell frame,
+// well under the 60 cells a page's columns open at, and the four facts it
+// carries read as a two-by-two grid rather than as a stack of four. The
+// arithmetic stays stated once here — this file's header refuses a second
+// computation of the split, and a copy of it under the block composer is
+// exactly the drift it names.
+//
+// ok is false when the width leaves a cell with no cells, or nothing to the
+// right of the gap at all; the caller then draws its rows one per line.
+func columnWidthsSplit(body int, gap string) (left, right int, ok bool) {
 	gapCells := ansi.StringWidth(gap)
-	if body < twoColumnWidth || gapCells <= 0 || body <= gapCells {
+	if gapCells <= 0 || body <= gapCells {
 		return 0, 0, false
 	}
 	left = (body - gapCells) * 3 / 5

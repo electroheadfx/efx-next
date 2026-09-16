@@ -1725,6 +1725,7 @@ func (m *model) recapPlanPage(plan gsd.Plan) recapPage {
 				column:  0,
 				stack:   0,
 				primary: true,
+				pair:    true,
 			},
 			{
 				id:     recapBlockMustHaves,
@@ -1768,25 +1769,46 @@ func recapPlanTitle(plan gsd.Plan) string {
 	return "Plan"
 }
 
-// recapPlanExecution is the execution block: the plan's status, its wave, its
-// declared dependencies — one entry per line, so a long list wraps rather than
-// being cut — and its autonomy. The wave and the autonomy arrive as pointers: an
-// absent one renders as `not declared`, never as 0 or false, because a default
-// there would tell the reader the artifact says something it does not (T-04-07).
-// A false autonomy is the human-checkpoint signal and renders as the fact it
-// is, never as a warning.
+// recapPlanExecution is the execution block: four facts — the plan's status,
+// its wave, its declared dependencies and its autonomy — composed for the
+// block's grid, which lays them two across when the box admits the pair and one
+// per line when it does not. The composer states the facts in the order they
+// pair; whether a pair shares a line is the layout's decision, made where the
+// interior is known (recapBlockContent), never here.
+//
+// The dependency list is one fact, so it joins with a comma and a space on its
+// one row rather than becoming a label plus bullets; a joined list wraps with
+// the block rather than being cut, so a long one costs lines and stays whole.
+// The facts carry no indent of their own: they are the block's grid and the
+// box's rail is their margin.
+//
+// The wave and the autonomy arrive as pointers: an absent one renders as
+// `not declared`, never as 0 or false, because a default there would tell the
+// reader the artifact says something it does not (T-04-07). A false autonomy is
+// the human-checkpoint signal and renders as the fact it is, never as a warning.
 func (m *model) recapPlanExecution(plan gsd.Plan) []string {
 	status := plan.Status
 	if status == "" {
 		status = recapAbsent
 	}
-	lines := []string{
-		render.RecapIndent + "status: " + status,
-		render.RecapIndent + "wave: " + recapOptionalInt(plan.Wave),
+	return []string{
+		"status: " + status,
+		"wave: " + recapOptionalInt(plan.Wave),
+		"depends_on: " + recapDependencies(plan.DependsOn),
+		"autonomous: " + recapOptionalBool(plan.Autonomous),
 	}
-	lines = append(lines, recapEntries(render.RecapIndent, "depends_on", plan.DependsOn)...)
-	lines = append(lines, render.RecapIndent+"autonomous: "+recapOptionalBool(plan.Autonomous))
-	return lines
+}
+
+// recapDependencies is the joined dependency list of an execution fact row: the
+// entries on one line, comma-separated, or the explicit `none` when the plan
+// declares nothing — an empty list says its emptiness, it is never left to read
+// as a fact that was not rendered. The join is spelled here and nowhere else, so
+// the fact row has one form.
+func recapDependencies(entries []string) string {
+	if len(entries) == 0 {
+		return recapNone
+	}
+	return strings.Join(entries, ", ")
 }
 
 // recapOptionalInt renders a pointer-carried integer: its value, or the absence.

@@ -99,6 +99,15 @@ const (
 	// recapCardMinCells is the narrowest a card may be drawn at; it is what the
 	// band's threshold is derived from and is kept so the two cannot drift.
 	recapCardMinCells = 20
+	// recapFactGap is the cells between the two cells of a paired facts row: ONE
+	// cell, not the page's columnGap. A paired row is a table's two cells, not
+	// the page's two columns — the two cells are one fact row read left to
+	// right, and the page's wider gap would read them as two columns. The number
+	// is what the plan page's Execution grid spends: its interior is 42 cells at
+	// the 80-cell layout, and the fixture's joined dependencies plus the
+	// autonomy fact need 41 of them, so a wider gap would push the pair apart.
+	// Do not "fix" it to columnGap.
+	recapFactGap = " "
 )
 
 // recapCoverageTone is the one reading of a coverage figure: green at 100%,
@@ -220,6 +229,14 @@ func recapPlanAutonomyTone(autonomous *bool) string {
 // layouts, span is how many of a row's columns the block fills — 1 everywhere
 // but a page's lone full-width block — and primary marks the block the page
 // focuses when no stored focus stands.
+//
+// pair declares the block's rows a grid of facts laid two across. It is the
+// rows' own statement about their shape and not a layout instruction: the
+// composer seats a pair in one line when the interior has the cells for both
+// and draws them one per line when it does not, so the flag never decides a
+// width. The plan page's Execution block is the one block that sets it — its
+// four facts are status, wave, depends_on and autonomous, and two facts per
+// line is what makes them a table instead of a list.
 type recapBlockSpec struct {
 	id      string
 	title   string
@@ -229,6 +246,7 @@ type recapBlockSpec struct {
 	stack   int
 	span    int
 	primary bool
+	pair    bool
 }
 
 // recapCardSpec is one card of a page's KPI band: its label, its figure and the
@@ -531,7 +549,7 @@ func recapPlaceBlock(spec recapBlockSpec, x, y, w, h int) recapPlacedBlock {
 		interior = max(1, w)
 		rows = max(0, h-1)
 	}
-	lines, starts := recapBlockContent(spec.rows, interior)
+	lines, starts := recapBlockContent(spec.rows, interior, spec.pair)
 	vp := viewport.New()
 	vp.SoftWrap = false
 	vp.SetWidth(interior)
@@ -547,12 +565,46 @@ func recapPlaceBlock(spec recapBlockSpec, x, y, w, h int) recapPlacedBlock {
 // line index, so a row's top and bottom are two table lookups and the follow
 // never measures a cell. Its inverse is recapRowAtLine, which is the one place a
 // line is turned back into a row.
-func recapBlockContent(rows []recapRow, interior int) ([]string, []int) {
+//
+// pair declares the block's rows a grid of facts laid two across, and this is
+// the one place the decision is made — the one place the interior is known. The
+// rows are walked in adjacent pairs; when BOTH texts fit the cells the split
+// leaves, the pair spends ONE line, the left cell padded to its width and the
+// right cell after the grid gap. A pair that does not fit stays two lines, each
+// wrapped to the interior exactly as an unpaired row is, so the degrade is per
+// pair and content-driven rather than a mode the block drops into: a long fact
+// costs its own pair's line and nothing else. An odd last row stands alone.
+//
+// The starts table keeps one entry per row whichever form a pair took — a
+// paired row and its partner share a start — and stays non-decreasing, because
+// the follow and the marker read it and must keep reading it.
+func recapBlockContent(rows []recapRow, interior int, pair bool) ([]string, []int) {
 	lines := make([]string, 0, len(rows))
 	starts := make([]int, 0, len(rows)+1)
-	for _, row := range rows {
+	if !pair {
+		for _, row := range rows {
+			starts = append(starts, len(lines))
+			lines = append(lines, render.WrapLine(row.text, interior)...)
+		}
 		starts = append(starts, len(lines))
-		lines = append(lines, render.WrapLine(row.text, interior)...)
+		return lines, starts
+	}
+	left, right, ok := columnWidthsSplit(interior, recapFactGap)
+	for i := 0; i < len(rows); i += 2 {
+		starts = append(starts, len(lines))
+		if i+1 == len(rows) {
+			lines = append(lines, render.WrapLine(rows[i].text, interior)...)
+			break
+		}
+		leftText, rightText := rows[i].text, rows[i+1].text
+		if ok && ansi.StringWidth(leftText) <= left && ansi.StringWidth(rightText) <= right {
+			starts = append(starts, len(lines))
+			lines = append(lines, columnPad(leftText, left)+recapFactGap+rightText)
+			continue
+		}
+		lines = append(lines, render.WrapLine(leftText, interior)...)
+		starts = append(starts, len(lines))
+		lines = append(lines, render.WrapLine(rightText, interior)...)
 	}
 	starts = append(starts, len(lines))
 	return lines, starts
@@ -568,7 +620,10 @@ func recapBlockContent(rows []recapRow, interior int) ([]string, []int) {
 // The table's contract is one entry per row, non-decreasing: a row whose text
 // wrapped to nothing (only reachable at a zero-width interior, which the
 // placement floors away) contributes a start equal to its successor's and is
-// simply not reachable by a line, which is what the strict upper bound says.
+// simply not reachable by a line, which is what the strict upper bound says. A
+// paired facts row shares its start with its partner the same way, so the shared
+// line names the partner and only the partner — the two cells are one drawn line
+// and the line belongs to the last row that starts on it.
 func recapRowAtLine(starts []int, line int) (int, bool) {
 	if line < 0 {
 		return 0, false
