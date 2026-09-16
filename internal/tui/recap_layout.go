@@ -52,11 +52,13 @@ const (
 	recapBlockWavesLeft  = "waves-left"
 	recapBlockWavesRight = "waves-right"
 	recapBlockWaves      = "waves"
-	// The plan page's three blocks: the execution facts, the declared must-haves
-	// and the paired summary. Each is a named destination for the Tab cycle and a
-	// slot of its own in the per-block store, so walking off the page and back
-	// restores the block the reader was in (D-06).
+	// The plan page's four blocks: the execution facts beside the status figures,
+	// then the declared must-haves and the paired summary. Each is a named
+	// destination for the Tab cycle and a slot of its own in the per-block store,
+	// so walking off the page and back restores the block the reader was in
+	// (D-06).
 	recapBlockExecution = "execution"
+	recapBlockStatus    = "status"
 	recapBlockMustHaves = "must-haves"
 	recapBlockSummary   = "summary"
 	// recapBlockBuild is the output page's one block — one output, one block,
@@ -103,9 +105,10 @@ const (
 	// cell, not the page's columnGap. A paired row is a table's two cells, not
 	// the page's two columns — the two cells are one fact row read left to
 	// right, and the page's wider gap would read them as two columns. The number
-	// is what the plan page's Execution grid spends: its interior is 42 cells at
-	// the 80-cell layout, and the fixture's joined dependencies plus the
-	// autonomy fact need 41 of them, so a wider gap would push the pair apart.
+	// is what the plan page's Execution grid spends: its interior is 54 cells at
+	// the 80-cell layout, splitting 31 and 22, and the two facts the box carries
+	// — the fixture's joined dependencies at 24 cells and its status at 15 — fill
+	// their cells without the page's wider gap ever being needed.
 	// Do not "fix" it to columnGap.
 	recapFactGap = " "
 )
@@ -155,10 +158,11 @@ func recapBlockedUATTone(f gsd.Flags) string {
 	return toneBad
 }
 
-// recapPlanStatusFigure is the plan page's Status card figure: the status the
-// plan's own frontmatter publishes, or the absence. The figure is never
-// defaulted — a plan whose status is unread says so rather than reading as
-// planned (T-04-07).
+// recapPlanStatusFigure is the plan page's status figure: the status the plan's
+// own frontmatter publishes, or the absence. Both boxes that state it — the
+// Execution block's status fact and the Status block's own row — read it here.
+// The figure is never defaulted — a plan whose status is unread says so rather
+// than reading as planned (T-04-07).
 func recapPlanStatusFigure(plan gsd.Plan) string {
 	if plan.Status == "" {
 		return recapAbsent
@@ -194,10 +198,10 @@ func recapPlanWaveTone(wave *int) string {
 	return toneNeutral
 }
 
-// recapPlanAutonomyFigure is the Autonomy card's figure: `auto` or `human` from
-// the plan's pointer, or the absence. An absent autonomy keeps its absent
-// spelling rather than defaulting to a value that would read as a claim
-// (T-04-07).
+// recapPlanAutonomyFigure is the autonomy fact's figure: `auto` or `human` from
+// the plan's pointer, or the absence. The Status block's own row reads it. An
+// absent autonomy keeps its absent spelling rather than defaulting to a value
+// that would read as a claim (T-04-07).
 func recapPlanAutonomyFigure(autonomous *bool) string {
 	if autonomous == nil {
 		return recapAbsent

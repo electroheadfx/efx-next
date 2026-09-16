@@ -238,18 +238,25 @@ func TestMouseRecapClick(t *testing.T) {
 		m := planPageModel(t, planPageFixture())
 		block := placedBlock(t, m, recapBlockExecution)
 		focus, selected := m.recap.focus, m.recap.selectedID
-		if len(m.recap.placement.cards) == 0 || len(m.recap.placement.head) == 0 {
-			t.Fatalf("the plan page draws %d head rows and %d cards; the leg needs both bands",
-				len(m.recap.placement.head), len(m.recap.placement.cards))
+		if len(m.recap.placement.head) == 0 {
+			t.Fatal("the plan page draws no head rows; the leg needs its head band")
+		}
+		// The row of cells between the first band's two boxes: the Execution box's
+		// right edge opens the shared gap, and the Status box must start past it or
+		// the click below would land on a block instead of on the gap.
+		status := placedBlock(t, m, recapBlockStatus)
+		if status.x <= block.x+block.w {
+			t.Fatalf("the first row's boxes touch (%d+%d against the next at %d): the leg has no gap cell to click",
+				block.x, block.w, status.x)
 		}
 		for _, band := range []struct {
 			what string
-			y    int
+			x, y int
 		}{
-			{"the head band", m.bodyTop()},
-			{"the card band", m.bodyTop() + len(m.recap.placement.head)},
+			{"the head band", block.x, m.bodyTop()},
+			{"the gap between the first row's boxes", block.x + block.w, m.bodyTop() + bandRow(m.recap.placement, block.y)},
 		} {
-			mouseClick(m, block.x, band.y)
+			mouseClick(m, band.x, band.y)
 			if m.recap.focus != focus || m.recap.selectedID != selected {
 				t.Errorf("a click on %s moved the focus %q -> %q or the selection %q -> %q",
 					band.what, focus, m.recap.focus, selected, m.recap.selectedID)

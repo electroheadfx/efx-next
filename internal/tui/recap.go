@@ -1534,20 +1534,12 @@ const (
 	recapCardBlockedUAT   = "Blocked UAT"
 )
 
-// The plan band's three card labels, in the fixed order the band draws them:
-// the same three facts the execution block's own lines carry, lifted to the
-// figures a reader scans first.
-const (
-	recapCardStatus   = "Status"
-	recapCardWave     = "Wave"
-	recapCardAutonomy = "Autonomy"
-)
-
-// The plan page's three block titles, named here beside the section builders
+// The plan page's four block titles, named here beside the section builders
 // that fill them, so the box's rule and the rows below it cannot name two
 // different sections.
 const (
 	recapExecutionHeading = "Execution"
+	recapStatusHeading    = "Status"
 	recapMustHavesHeading = "Must haves"
 	recapSummaryHeading   = "Summary"
 )
@@ -1692,59 +1684,57 @@ func recapPlanRow(plan gsd.Plan) string {
 //
 // The identity is the page's head rather than a block: it names what the page
 // shows, so it is chrome above the band like the phase page's own identity row.
-// The band is three cards — the plan's status, its wave and its autonomy, each
-// figure the model publishes and each tone the colour map's reading of it — and
-// then the very lines the plan body carried, regrouped under three titled
-// blocks: the execution facts, the declared must-haves and the paired summary.
-// The lines themselves are the ones the single body drew; the blank separators
-// between the old sections are dropped, because the block's own rules are the
-// separation now.
+// The band is two rows. The first is the execution facts beside one box carrying
+// the three figures the plan band used to show as cards — the status, the wave
+// and the autonomy, stated as the facts they are — and the second is the
+// declared must-haves beside the paired summary. The lines themselves are the
+// ones the single body drew; the blank separators between the old sections are
+// dropped, because the block's own rules are the separation now.
 func (m *model) recapPlanPage(plan gsd.Plan) recapPage {
 	return recapPage{
 		head: recapTextRows(m.recapPlanIdentity(plan)...),
-		cards: []recapCardSpec{
-			{
-				title:  recapCardStatus,
-				figure: recapPlanStatusFigure(plan),
-				tone:   recapPlanStatusTone(plan.Status),
-			},
-			{
-				title:  recapCardWave,
-				figure: recapOptionalInt(plan.Wave),
-				tone:   recapPlanWaveTone(plan.Wave),
-			},
-			{
-				title:  recapCardAutonomy,
-				figure: recapPlanAutonomyFigure(plan.Autonomous),
-				tone:   recapPlanAutonomyTone(plan.Autonomous),
-			},
+		bands: []recapBandSpec{
+			{weight: 2, num: 3, den: 4},
+			{weight: 3, num: 1, den: 2},
 		},
 		blocks: []recapBlockSpec{
 			{
 				id:      recapBlockExecution,
 				title:   recapExecutionHeading,
 				rows:    recapTextRows(m.recapPlanExecution(plan)...),
-				weight:  2,
+				weight:  1,
+				band:    0,
 				column:  0,
 				stack:   0,
 				primary: true,
 				pair:    true,
 			},
 			{
+				id:     recapBlockStatus,
+				title:  recapStatusHeading,
+				rows:   recapTextRows(m.recapPlanStatusBlock(plan)...),
+				weight: 2,
+				band:   0,
+				column: 1,
+				stack:  1,
+			},
+			{
 				id:     recapBlockMustHaves,
 				title:  recapMustHavesHeading,
 				rows:   recapTextRows(m.recapMustHaves(plan.MustHaves)...),
-				weight: 3,
+				weight: 2,
+				band:   1,
 				column: 0,
-				stack:  1,
+				stack:  2,
 			},
 			{
 				id:     recapBlockSummary,
 				title:  recapSummaryHeading,
 				rows:   recapTextRows(m.recapSummaryBlock(plan)...),
 				weight: 1,
+				band:   1,
 				column: 1,
-				stack:  2,
+				stack:  3,
 			},
 		},
 	}
@@ -1772,33 +1762,52 @@ func recapPlanTitle(plan gsd.Plan) string {
 	return "Plan"
 }
 
-// recapPlanExecution is the execution block: four facts — the plan's status,
-// its wave, its declared dependencies and its autonomy — composed for the
-// block's grid, which lays them two across when the box admits the pair and one
-// per line when it does not. The composer states the facts in the order they
-// pair; whether a pair shares a line is the layout's decision, made where the
-// interior is known (recapBlockContent), never here.
+// recapPlanExecution is the execution block: exactly two facts — the plan's
+// declared dependencies and its status — composed for the block's grid, which
+// lays them two across when the box admits the pair and one per line when it
+// does not. The wide fact comes first, so a box that seats the pair puts the
+// dependency list in the wider left cell and the status beside it. The composer
+// states the facts in the order they pair; whether a pair shares a line is the
+// layout's decision, made where the interior is known (recapBlockContent), never
+// here.
 //
-// The dependency list is one fact, so it joins with a comma and a space on its
-// one row rather than becoming a label plus bullets; a joined list wraps with
-// the block rather than being cut, so a long one costs lines and stays whole.
-// The facts carry no indent of their own: they are the block's grid and the
-// box's rail is their margin.
+// The dependency row is labelled `Depends on:` because the raw `depends_on:` is
+// a frontmatter key and the row is a fact a reader reads; the label is the
+// human sentence and the artifact's spelling stays in the artifact. The list
+// itself is one fact, so it joins with a comma and a space on its one row rather
+// than becoming a label plus bullets; a joined list wraps with the block rather
+// than being cut, so a long one costs lines and stays whole. The facts carry no
+// indent of their own: they are the block's grid and the box's rail is their
+// margin.
+//
+// The status reads through recapPlanStatusFigure: an absent one renders as
+// `not declared`, never as `planned`, because a default there would tell the
+// reader the artifact says something it does not (T-04-07). An empty dependency
+// list renders as the explicit `none` for the same reason. The wave and the
+// autonomy are not here: they are the Status block's own facts, stated once.
+func (m *model) recapPlanExecution(plan gsd.Plan) []string {
+	return []string{
+		"Depends on: " + recapDependencies(plan.DependsOn),
+		"status: " + recapPlanStatusFigure(plan),
+	}
+}
+
+// recapPlanStatusBlock is the Status box: the three readings the plan band
+// carried as cards — the plan's status, its wave and its autonomy — stated as
+// facts beside the Execution box that used to duplicate two of them. The
+// spellings are the figures the removed cards published, through the same
+// selectors, so the merge moved the readings rather than restating them.
 //
 // The wave and the autonomy arrive as pointers: an absent one renders as
 // `not declared`, never as 0 or false, because a default there would tell the
 // reader the artifact says something it does not (T-04-07). A false autonomy is
-// the human-checkpoint signal and renders as the fact it is, never as a warning.
-func (m *model) recapPlanExecution(plan gsd.Plan) []string {
-	status := plan.Status
-	if status == "" {
-		status = recapAbsent
-	}
+// the human-checkpoint signal and renders as the fact it is — the word is the
+// human label `autonomy`, never the string the artifact's key carries.
+func (m *model) recapPlanStatusBlock(plan gsd.Plan) []string {
 	return []string{
-		"status: " + status,
+		"status: " + recapPlanStatusFigure(plan),
 		"wave: " + recapOptionalInt(plan.Wave),
-		"depends_on: " + recapDependencies(plan.DependsOn),
-		"autonomous: " + recapOptionalBool(plan.Autonomous),
+		"autonomy: " + recapPlanAutonomyFigure(plan.Autonomous),
 	}
 }
 
@@ -1820,15 +1829,6 @@ func recapOptionalInt(value *int) string {
 		return recapAbsent
 	}
 	return strconv.Itoa(*value)
-}
-
-// recapOptionalBool renders a pointer-carried boolean: `true` or `false`, or
-// the absence — never a defaulted value.
-func recapOptionalBool(value *bool) string {
-	if value == nil {
-		return recapAbsent
-	}
-	return strconv.FormatBool(*value)
 }
 
 // recapMustHaves is the must_haves block: the plan's four declared lists, each

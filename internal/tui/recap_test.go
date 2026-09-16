@@ -1663,11 +1663,12 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// wave blocks now — the flat report's rows are gone, and the page's
 			// footer is task 1's ladder.
 			"golden-recap-phase-80x24.golden": "912691de7557bda10b018acd65d9893dca164b076ad76f20173e7c605ba035e3",
-			// Third reason (task 3 placed the page), fourth (round 2): the 80x24
-			// plan frame's Execution box lays its facts two across now —
-			// status beside wave, depends_on beside autonomous — where the first
-			// pass drew them one per line under the old indent.
-			"golden-recap-plan-80x24.golden": "d7fec9058907e5c2d742823441bdf8343db51b25a748989f2a4080161a1a1adb",
+			// Third reason (task 3 placed the page), fourth (round 2), fifth (this
+			// quick's task 2): the 80x24 plan frame is two bands — the Execution pair
+			// beside the merged Status box on the first, the must-haves beside the
+			// summary on the second — so the card band and the four-fact grid of the
+			// reasons above are gone.
+			"golden-recap-plan-80x24.golden": "5ca9992637c2e59971ebfcddab7fdec21d3b3336c813edf8268962e0da98d013",
 			// Third reason (task 3 placed the page): the 80x24 output frame is one
 			// boxed block titled from its command now, its heading row lifted into
 			// the box's top rule, with the footer's ladder beneath it.
@@ -3289,7 +3290,10 @@ func TestRecapKPIRules(t *testing.T) {
 			// blocks rather than the legacy path's flat rows. Round 2's reason
 			// (moved, unlike the measured frame's): the Execution block's facts lay
 			// two across, which is a change inside the window these bytes carry.
-			"golden-recap-plan-80x24.golden": "d7fec9058907e5c2d742823441bdf8343db51b25a748989f2a4080161a1a1adb",
+			// This quick's task 2 (moved again): the page is two bands — the
+			// Execution pair beside the merged Status box, the must-haves beside
+			// the summary — so both rows and every column origin moved.
+			"golden-recap-plan-80x24.golden": "5ca9992637c2e59971ebfcddab7fdec21d3b3336c813edf8268962e0da98d013",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -5611,10 +5615,10 @@ func TestRecapPlanPage(t *testing.T) {
 		for _, want := range []string{
 			"status: ",
 			"wave: 2",
-			// The dependency list is one fact now: it joins on its own row rather
-			// than becoming a label plus a bullet per entry.
-			"depends_on: 01-01, 01-02",
-			"autonomous: false",
+			// The dependency list is one fact now: it joins on its own row behind
+			// the human label rather than becoming a label plus a bullet per entry.
+			"Depends on: 01-01, 01-02",
+			"autonomy: human",
 			"must_haves:",
 			"truths:",
 			"artifacts:",
@@ -5632,22 +5636,21 @@ func TestRecapPlanPage(t *testing.T) {
 		if !strings.Contains(body, "status: "+plan.Status) {
 			t.Errorf("the page does not carry the model's derived status %q:\n%s", plan.Status, body)
 		}
-		// The identity is the page's head — the two rows drawn above the band,
-		// unboxed — and the band is the plan's three figures.
+		// The identity is the page's head — the rows drawn above the band, unboxed.
 		head := strings.Join(rowTexts(m.recapLevelPage().head), "\n")
 		for _, want := range []string{"Plan 02-01", "file: 02-01-PLAN.md"} {
 			if !strings.Contains(head, want) {
 				t.Errorf("the plan page's head lacks %q:\n%s", want, head)
 			}
 		}
-		for _, card := range []struct{ title, figure string }{
-			{recapCardStatus, plan.Status},
-			{recapCardWave, "2"},
-			{recapCardAutonomy, "human"},
-		} {
-			if got := pageCard(t, m, card.title); got.figure != card.figure {
-				t.Errorf("the band's %s card reads %q, want the figure the model publishes: %q",
-					card.title, got.figure, card.figure)
+		// The three figures the old band showed as cards are the Status block's own
+		// facts now — the model's derived status, the wave and the autonomy — read
+		// off the block the page draws rather than off a band it no longer has.
+		page := m.recapLevelPage()
+		status := strings.Join(rowTexts(recapBlockRows(page.blocks, recapBlockStatus)), "\n")
+		for _, want := range []string{"status: " + plan.Status, "wave: 2", "autonomy: human"} {
+			if !strings.Contains(status, want) {
+				t.Errorf("the Status block reads %q, want the figure the model publishes: %q", status, want)
 			}
 		}
 		// The page restates the root's sections nowhere.
@@ -5674,11 +5677,21 @@ func TestRecapPlanPage(t *testing.T) {
 				t.Fatalf("the %q block never reached its bottom in a 24-row pane", id)
 			}
 		}
+		// What the frame shows is the block the walk left focused, scrolled to its
+		// own bottom: its last content line is drawn, so the pane carries the tail
+		// the reader asked for. The want is read off that block's viewport rather
+		// than listed per page, because a four-block page in a 20-row band cannot
+		// hold every block's tail at once — the pane states one window, and the one
+		// that must be whole is the focused block's.
+		focused := placedBlock(t, m, m.recap.placement.focus)
 		frame := m.render()
-		for _, want := range []string{"autonomous: false", "prohibitions:", "coverage: 0/1 plan", "summary: " + recapNone} {
-			if !strings.Contains(frame, want) {
-				t.Errorf("scrolling to the bottom did not reach %q:\n%s", want, frame)
-			}
+		content := strings.Split(focused.vp.GetContent(), "\n")
+		last := strings.TrimRight(content[len(content)-1], " ")
+		if last == "" {
+			t.Fatalf("the focused %q block's content ends on a blank line:\n%q", focused.spec.id, content)
+		}
+		if !strings.Contains(frame, last) {
+			t.Errorf("the focused %q block's last content line %q is not in the frame:\n%s", focused.spec.id, last, frame)
 		}
 		// The scrolls went through the blocks' own viewports and nowhere else (D-04):
 		// no block carries a horizontal offset after them.
@@ -5696,24 +5709,23 @@ func TestRecapPlanPage(t *testing.T) {
 		got := renderRecapFrame(t, m, 80, 24)
 		goldenBytes(t, "golden-recap-plan-80x24", got, render.Profile{})
 
-		// The page's own shape: the identity head, the three-figure band, and the
-		// two columns — the execution facts and the must-haves on the left, the
-		// summary on the right.
+		// The page's own shape: the identity head and the two band rows — the
+		// Execution facts beside the Status box on the first, the must-haves beside
+		// the summary on the second.
 		for _, want := range []string{
 			"recap > efx-next > 02 Fixture Phase > 02-01",
 			"Plan 02-01",
 			"file: 02-01-PLAN.md",
 			"Status",
-			"Wave",
-			"Autonomy",
 			"Execution",
 			"Must haves",
 			"Summary",
 			"status: ",
 			"wave: 2",
-			// `depends_on:` is the prefix of the joined row that reads whole in
+			"autonomy: human",
+			// `Depends on:` is the prefix of the joined row that reads whole in
 			// the frame at 80 cells: the fixture's own two short ids.
-			"depends_on: 01-01, 01-02",
+			"Depends on: 01-01, 01-02",
 			"must_haves:",
 			"coverage: 0/1 plan",
 		} {
@@ -5724,10 +5736,12 @@ func TestRecapPlanPage(t *testing.T) {
 		if strings.ContainsRune(got, '\x1b') {
 			t.Errorf("the frozen frame carries an ESC byte under the monochrome profile:\n%s", got)
 		}
-		// The two columns are the page's own layout, not a wrap artifact: the
-		// composer joined two runs, which the placement's drawn blocks state.
-		if got := placedColumnCount(m.recap.placement); got != 2 {
-			t.Errorf("the plan page joined %d columns at 80 cells, want the two its blocks declare", got)
+		// The three column origins are the page's own layout, not a wrap artifact:
+		// the composer joined three runs, which the placement's drawn blocks state.
+		// A page whose two bands split at different ratios has more origins than
+		// either band alone — 0 and 60 in the 3/4 band, 0 and 41 in the 1/2 one.
+		if got := placedColumnCount(m.recap.placement); got != 3 {
+			t.Errorf("the plan page joined %d columns at 80 cells, want the three its blocks' two ratios declare", got)
 		}
 		assertRecapFits(t, m)
 	})
@@ -5738,64 +5752,53 @@ func TestRecapPlanPage(t *testing.T) {
 		renderRecapFrame(t, m, 80, 24)
 
 		// The grid's arithmetic, read off the drawn band rather than from the
-		// presenter's rows: the Execution box's interior is 42 cells at 80, the
-		// split spends 24 and 17 either side of the grid's one-cell gap, and both
-		// of the fixture's facts seat — so each pair is one drawn line.
+		// presenter's rows: the Execution box's interior is 54 cells at 80, the
+		// split spends 31 and 22 either side of the grid's one-cell gap, and both
+		// of the fixture's facts seat — the 24-cell dependency fact in the left cell,
+		// the 15-cell status in the right one — so the pair is one drawn line.
 		lines := drawnBlockLines(t, m, recapBlockExecution)
-		if len(lines) != 2 {
-			t.Fatalf("the Execution block draws %d content lines at 80x24, want the two its pairs take:\n%s",
+		if len(lines) != 1 {
+			t.Fatalf("the Execution block draws %d content lines at 80x24, want the one its pair takes:\n%s",
 				len(lines), strings.Join(lines, "\n"))
 		}
-		for i, pair := range []struct{ left, right string }{
-			{"status: planned", "wave: 2"},
-			{"depends_on: 01-01, 01-02", "autonomous: false"},
-		} {
-			if !strings.Contains(lines[i], pair.left) || !strings.Contains(lines[i], pair.right) {
-				t.Errorf("the Execution block's drawn line %d is not %q beside %q:\n%s",
-					i, pair.left, pair.right, lines[i])
-			}
+		if !strings.Contains(lines[0], "Depends on: 01-01, 01-02") || !strings.Contains(lines[0], "status: planned") {
+			t.Errorf("the Execution block's drawn line is not %q beside %q:\n%s",
+				"Depends on: 01-01, 01-02", "status: planned", lines[0])
 		}
-		// The two-across form is a table: the right fact starts at the same cell on
-		// both rows, and that cell is the split's own — the left cell's 24 plus the
-		// grid's one-cell gap.
-		wave := drawnCellColumn(t, lines[0], "wave: 2")
-		autonomous := drawnCellColumn(t, lines[1], "autonomous: false")
-		if wave != autonomous {
-			t.Errorf("the right fact starts at cell %d on the first row and %d on the second, want one column",
-				wave, autonomous)
-		}
-		if want := 24 + ansi.StringWidth(recapFactGap); wave != want {
-			t.Errorf("the right fact starts at cell %d, want the split's %d", wave, want)
+		// The two-across form is a table: the right fact starts at the split's own
+		// cell — the left cell's 31 plus the grid's one-cell gap.
+		if want := 31 + ansi.StringWidth(recapFactGap); drawnCellColumn(t, lines[0], "status: planned") != want {
+			t.Errorf("the right fact starts at cell %d, want the split's %d",
+				drawnCellColumn(t, lines[0], "status: planned"), want)
 		}
 	})
 
 	t.Run("a pair the cells cannot seat draws one fact per line", func(t *testing.T) {
-		// The same facts in a narrower frame: at 64 cells the Execution interior is
-		// 33 and the split's cells are 19 and 13, so the dependency fact (24 cells)
-		// no longer seats beside the autonomy fact and the pair degrades — while
-		// the status/wave pair above it still shares a line. The degrade is per
-		// pair and content-driven, never a mode the block drops into.
+		// The same facts in a narrower frame: at 61 cells the 3/4 band leaves the
+		// Execution box 44 wide, its interior 40, and the split's cells 23 and 16, so
+		// the 24-cell dependency fact no longer seats and the pair degrades to one
+		// fact per line. 64 is no longer this tier — 3/4 of the 62-cell body is 46,
+		// the interior 42, the split 24/17, and 24 <= 24 seats exactly at the cell's
+		// width — which is why the narrower frame is asked for at 61. The degrade is
+		// content-driven, never a mode the block drops into.
 		m, _ := recapFixtureModel(t)
 		enterFixturePlan(t, m, "2", "02-01")
-		renderRecapFrame(t, m, 64, 24)
+		renderRecapFrame(t, m, 61, 24)
 
 		lines := drawnBlockLines(t, m, recapBlockExecution)
-		if len(lines) != 3 {
-			t.Fatalf("the Execution block draws %d content lines at 64x24, want the seated pair plus the degraded pair's two:\n%s",
+		if len(lines) != 2 {
+			t.Fatalf("the Execution block draws %d content lines at 61x24, want the degraded pair's two:\n%s",
 				len(lines), strings.Join(lines, "\n"))
-		}
-		if !strings.Contains(lines[0], "status: planned") || !strings.Contains(lines[0], "wave: 2") {
-			t.Errorf("the status/wave pair stopped seating in the narrower frame:\n%s", lines[0])
 		}
 		// The degraded pair is one fact per line, the second starting at the
 		// interior's first cell — its own row, not the right cell of a grid.
-		if !strings.Contains(lines[1], "depends_on: 01-01, 01-02") {
-			t.Errorf("the dependency fact is not on its own drawn line:\n%s", lines[1])
+		if !strings.Contains(lines[0], "Depends on: 01-01, 01-02") {
+			t.Errorf("the dependency fact is not on its own drawn line:\n%s", lines[0])
 		}
-		if !strings.Contains(lines[2], "autonomous: false") {
-			t.Errorf("the autonomy fact is not on its own drawn line:\n%s", lines[2])
+		if !strings.Contains(lines[1], "status: planned") {
+			t.Errorf("the status fact is not on its own drawn line:\n%s", lines[1])
 		}
-		if got := drawnCellColumn(t, lines[2], "autonomous: false"); got != 0 {
+		if got := drawnCellColumn(t, lines[1], "status: planned"); got != 0 {
 			t.Errorf("the degraded pair's second fact starts at cell %d, want the interior's first cell", got)
 		}
 	})
@@ -5901,8 +5904,8 @@ func TestRecapPlanPage(t *testing.T) {
 		for _, want := range []string{
 			"status: " + recapAbsent,
 			"wave: " + recapAbsent,
-			"autonomous: " + recapAbsent,
-			"depends_on: " + recapNone,
+			"autonomy: " + recapAbsent,
+			"Depends on: " + recapNone,
 			"coverage: 0/1 plan",
 			"summary: " + recapNone,
 			"truths: " + recapNone,
@@ -5916,36 +5919,39 @@ func TestRecapPlanPage(t *testing.T) {
 		}
 		// The other side of T-04-07: an unknown must not render as the value a
 		// default would have produced.
-		for _, absent := range []string{"wave: 0", "autonomous: true", "autonomous: false"} {
+		for _, absent := range []string{"wave: 0", "autonomy: true", "autonomy: false"} {
 			if strings.Contains(body, absent) {
 				t.Errorf("the bare plan's page reads %q, which claims what the artifact does not say:\n%s", absent, body)
 			}
 		}
-		// The absences are also the long facts — `wave: not declared` cannot seat
-		// in the split's 17-cell right cell — so the block degrades to one fact per
-		// line, its own content-driven fallback rather than a second grid. The
-		// shape is read off the drawn band, so it is the frame the degrade is
-		// asserted on.
+		// The Execution block's two facts both seat at 80 cells — `Depends on: none`
+		// is 16 cells in the split's 31-cell left cell, `status: not declared` is 20
+		// in the 22-cell right one — so the block draws one content line, and the
+		// absence spellings are read off it.
 		renderRecapFrame(t, m, 80, 24)
 		lines := drawnBlockLines(t, m, recapBlockExecution)
-		if len(lines) != 4 {
-			t.Fatalf("the bare plan's Execution block draws %d content lines, want one per fact:\n%s",
+		if len(lines) != 1 {
+			t.Fatalf("the bare plan's Execution block draws %d content lines, want the one its two facts seat:\n%s",
 				len(lines), strings.Join(lines, "\n"))
 		}
-		for i, want := range []string{
-			"status: " + recapAbsent,
-			"wave: " + recapAbsent,
-			"depends_on: " + recapNone,
-			"autonomous: " + recapAbsent,
-		} {
-			if !strings.Contains(lines[i], want) {
-				t.Errorf("the bare plan's drawn line %d lacks %q:\n%s", i, want, lines[i])
+		for _, want := range []string{"Depends on: " + recapNone, "status: " + recapAbsent} {
+			if !strings.Contains(lines[0], want) {
+				t.Errorf("the bare plan's drawn Execution line lacks %q:\n%s", want, lines[0])
+			}
+		}
+		// The Status box's own facts are wider than its 16-cell interior, so they
+		// wrap on the drawn band; the spellings are read from the block's content
+		// with the wrap squeezed out, which is the bytes the model published.
+		status := strings.Join(strings.Fields(stripSGR(placedBlock(t, m, recapBlockStatus).vp.GetContent())), " ")
+		for _, want := range []string{"status: " + recapAbsent, "wave: " + recapAbsent, "autonomy: " + recapAbsent} {
+			if !strings.Contains(status, want) {
+				t.Errorf("the bare plan's Status block lacks %q:\n%s", want, status)
 			}
 		}
 		// An explicit false is the human checkpoint and renders as the fact it is.
 		withFalse := strings.Join(rowTexts(planPageModel(t, planPageFixture()).recapBody()), "\n")
-		if !strings.Contains(withFalse, "autonomous: false") {
-			t.Errorf("a declared false autonomy does not render:\n%s", withFalse)
+		if !strings.Contains(withFalse, "autonomy: human") {
+			t.Errorf("a declared false autonomy does not render its human checkpoint:\n%s", withFalse)
 		}
 	})
 
@@ -5980,12 +5986,13 @@ func TestRecapPlanPage(t *testing.T) {
 		if !strings.Contains(frame, "[31m") {
 			t.Errorf("the hostile dependency did not reach the page as text:\n%q", frame)
 		}
-		// The second dependency is below the block's window at 80x24, so the tab's
-		// replacement is read from the block's own content — the lines the composer
-		// wrapped — rather than from the frame that shows the window's head.
+		// The joined dependency list is one fact and now sits on the block's first
+		// content line beside its label, so the tab's replacement is read from the
+		// block's own content — the lines the composer wrapped — with the label the
+		// fragment opens on.
 		content := placedBlock(t, m, recapBlockExecution).vp.GetContent()
-		if !strings.Contains(content, "tab separated") {
-			t.Errorf("the hostile dependency's tab did not become a space:\n%q", content)
+		if !strings.Contains(content, "Depends on: [31mred[0m, tab separated") {
+			t.Errorf("the hostile dependency's tab did not become a space on the fact's own line:\n%q", content)
 		}
 	})
 }
@@ -6764,6 +6771,11 @@ func selectableIDs(blocks []recapBlockSpec) []string {
 // across three wave groups, so its page overflows a six-row band; and every name
 // is short, so the two cursor levels' rows are one line each and the offsets
 // under test are the levels' own rather than the wrap arithmetic's.
+//
+// The walk's plan `09-06` carries a short must-haves list of its own — two
+// one-line truths — because the plan page's blocks are the walk's last stop: the
+// block must overflow the tier's window at every width for the level's offset to
+// be a real place, and a page of absences would draw exactly the window's rows.
 func followFixture() gsd.Model {
 	one, two := 1, 2
 	m := gsd.Model{
@@ -6787,7 +6799,10 @@ func followFixture() gsd.Model {
 		{ID: "09-03", Wave: &one, Status: "planned"},
 		{ID: "09-04", Wave: &two, Status: "planned"},
 		{ID: "09-05", Wave: &two, Status: "planned"},
-		{ID: "09-06", Wave: &two, Status: "planned"},
+		{
+			ID: "09-06", Wave: &two, Status: "planned",
+			MustHaves: gsd.MustHaves{Truths: []string{"the page scrolls", "the walk stays put"}},
+		},
 		{ID: "09-07", Status: "planned"},
 		{ID: "09-08", Status: "planned"},
 	}
@@ -6892,12 +6907,12 @@ func TestRecapCursorFollow(t *testing.T) {
 		}
 
 		pressKey(m, enterMsg())
-		// The page opens on its Execution block, whose four facts the two-across
-		// grid keeps short enough to fit this tier's band at every width — so the
-		// walk moves the focus, through the Tab cycle, onto the must-haves block,
-		// whose five `none` rows overflow the window at all three widths. The
-		// level is left scrolled either way; the block it is scrolled in is the
-		// one the tier cannot show whole.
+		// The page opens on its Execution block, whose two facts the two-across grid
+		// keeps short enough to fit this tier's band at every width — so the walk
+		// moves the focus, through the Tab cycle, onto the must-haves block, whose
+		// rows (the fixture's own list, not a page of absences) overflow the window
+		// at all three widths. The level is left scrolled either way; the block it
+		// is scrolled in is the one the tier cannot show whole.
 		focusBlock(t, m, recapBlockMustHaves)
 		for range 2 {
 			pressKey(m, keyMsg(' '))
