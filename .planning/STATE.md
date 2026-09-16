@@ -4,10 +4,10 @@ milestone: v2.0.5
 current_phase: 05
 status: completed
 stopped_at: Phase 05 complete — all phases complete
-last_updated: "2026-09-16T17:50:26.453Z"
+last_updated: "2026-09-16T18:25:05.138Z"
 last_activity: 2026-09-16
-last_activity_desc: "Completed quick task 260916-oil: Design polish round 3 (per-band ratios, the plan page's two bands, tone registers)"
-state_head: ff36ee97d96e23c38e7e12fe0352bb3bef91a3dc
+last_activity_desc: "Completed quick task 260916-rxc: the plan page draws whole in short panes (band minimums seat before the weight split)"
+state_head: 91ecda087a052e31684263f3f2b487071e555a73
 progress:
   total_phases: 5
   completed_phases: 5
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-16)
 Phase: 05
 Plan: Not started
 Status: All phases complete
-Last activity: 2026-09-16 — Completed quick task 260916-oil: Design polish round 3 (per-band ratios, the plan page's two bands, tone registers)
+Last activity: 2026-09-16 — Completed quick task 260916-rxc: the plan page draws whole in short panes (band minimums seat before the weight split)
 
 Progress: [██████████] 100%
 
@@ -293,6 +293,7 @@ None yet.
 | 260916-bej | Redesign the three recap surfaces (root/phase/plan) as titled per-block dashboards — KPI/Warming renames, accent+semantic color, Tab focus with per-block scroll, KPI band + two wave columns | 2026-09-16 | e8af04a | [260916-bej-design-ui-enhancement-the-3-screens-reca](./quick/260916-bej-design-ui-enhancement-the-3-screens-reca/) |
 | 260916-il5 | Design polish round 2 — the mouse goes end to end (cell-motion reporting on every screen: a click focuses the block under the pointer and selects the row it lands on, a second click is the view's Enter, the wheel scrolls what is under the pointer), the KPI block's figure groups abut (the blank separator row is gone), and the plan page's Execution facts lay two across with a stack fallback in narrow panes | 2026-09-16 | 2a592a9 | [260916-il5-design-polish-round-2-follow-up-to-quick](./quick/260916-il5-design-polish-round-2-follow-up-to-quick/) |
 | 260916-oil | Design polish round 3 — the block band becomes per-band ratios (the waves page's two boxes go 1/2–1/2), the plan page re-cuts into [Execution 3/4 \| merged Status box 1/4] over [Must haves 1/2 \| Summary 1/2] with human labels and tone-coded values (Depends on:, Truths/Artifacts/Key links/Prohibitions, autonomous gone, single-width status glyphs) | 2026-09-16 | ff36ee9 | [260916-oil-design-polish-on-the-phase-page-and-the-](./quick/260916-oil-design-polish-on-the-phase-page-and-the-/) |
+| 260916-rxc | Fix the plan page's short-pane collapse — band minimums seat before the weight split | 2026-09-16 | 91ecda0 | [260916-rxc-fix-the-plan-page-collapses-to-single-bl](./quick/260916-rxc-fix-the-plan-page-collapses-to-single-bl/) |
 
 ## Deferred Items
 
