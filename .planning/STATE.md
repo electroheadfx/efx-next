@@ -1,6 +1,6 @@
 ---
 gsd_state_version: "1.0"
-milestone: v2.0.5
+milestone: v1.0.0
 current_phase: 05
 status: completed
 stopped_at: Phase 05 complete — all phases complete
@@ -23,7 +23,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-09-16)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Milestone v2.0.5 complete — all 5 phases done; awaiting milestone close-out and the follow-up UI quicks
+**Current focus:** Milestone v1.0.0 complete — all 5 phases done; awaiting milestone close-out and the follow-up UI quicks
 
 ## Current Position
 
@@ -307,5 +307,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-09-16T05:40:00.000Z
-Stopped at: Phase 05 complete — milestone v2.0.5 100% (34/34 plans). UAT approved for all 14 items (2026-09-16). Next: close out the milestone and route the UI design feedback through `/gsd-quick`.
+Stopped at: Phase 05 complete — milestone v1.0.0 100% (34/34 plans). UAT approved for all 14 items (2026-09-16). Next: close out the milestone and route the UI design feedback through `/gsd-quick`.
 Resume file: None
