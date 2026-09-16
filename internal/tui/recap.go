@@ -120,11 +120,6 @@ const (
 	recapFoldClosed = "▸"
 )
 
-// recapIndent2 is the second indent step, on top of the mirror's one level:
-// a list's entries sit one step under their label, and the plan page's blocks
-// one step under the page's own lines.
-const recapIndent2 = render.RecapIndent + render.RecapIndent
-
 // recapLevel is the drill-down level a frame shows (D-01). The levels replace
 // each other: every level owns the whole body band, and the breadcrumb band in
 // the frame's header is what names the path between them.
@@ -1559,12 +1554,12 @@ func (m *model) recapWaveRows(phase *gsd.Phase, groups []recapWaveGroup, collaps
 	for _, group := range groups {
 		key := recapWaveKey(phase.ID, group.wave)
 		folded := collapsed[key]
-		rows = append(rows, recapWaveHeader(key, group, folded))
+		rows = append(rows, m.recapWaveHeader(key, group, folded))
 		if folded {
 			continue
 		}
 		for _, plan := range group.plans {
-			rows = append(rows, recapRow{kind: recapRowPlan, id: plan.ID, text: recapPlanRow(plan)})
+			rows = append(rows, recapRow{kind: recapRowPlan, id: plan.ID, text: m.recapPlanRow(plan)})
 		}
 	}
 	return rows
@@ -1593,16 +1588,23 @@ func recapWavesTitle(groups []recapWaveGroup) string {
 
 // recapWaveHeader is the wave group's own selectable row: the fold glyph in the
 // column the mirror's phase glyphs occupy, then the header text — the wave number
-// and the group's plan count, always both, folded or not (D-02).
-func recapWaveHeader(key string, group recapWaveGroup, folded bool) recapRow {
+// and the group's plan count, always both, folded or not (D-02). The name reads
+// in the accent the block chrome is drawn in and the count clause reads dim: the
+// wave is what the row is, the magnitude is what it says about it. The two runs
+// are joined by the one space recapWaveLabel joins them with, so the coloured and
+// the plain header are the same bytes.
+func (m *model) recapWaveHeader(key string, group recapWaveGroup, folded bool) recapRow {
 	fold := recapFoldOpen
 	if folded {
 		fold = recapFoldClosed
 	}
+	on := m.profile.Enabled
 	return recapRow{
 		kind: recapRowWave,
 		id:   key,
-		text: render.RecapIndent + fold + " " + recapWaveLabel(group),
+		text: render.RecapIndent + fold + " " +
+			render.Style(recapWaveName(group), toneAccent, on) + " " +
+			render.Style(recapWaveCount(group), toneDim, on),
 	}
 }
 
@@ -1651,30 +1653,63 @@ func recapWaveKey(phaseID string, wave *int) string {
 	return phaseID + "/wave:" + strconv.Itoa(*wave)
 }
 
-// recapWaveLabel is the header's own text: the wave number and the group's plan
-// count, always both. Collapsing hides the plans, never the magnitude (D-02),
-// and a group whose plans declared no wave says so rather than showing a number
-// the frontmatter never carried.
-func recapWaveLabel(group recapWaveGroup) string {
+// recapWaveName is the header's own name: the wave number, or the explicit
+// absence — a group whose plans declared no wave says so rather than showing a
+// number the frontmatter never carried (D-02's flagged assumption).
+func recapWaveName(group recapWaveGroup) string {
+	if group.wave == nil {
+		return "Wave not declared"
+	}
+	return fmt.Sprintf("Wave %d", *group.wave)
+}
+
+// recapWaveCount is the header's count clause: the group's plan count, always
+// stated. Collapsing hides the plans, never the magnitude (D-02).
+func recapWaveCount(group recapWaveGroup) string {
 	count := "plans"
 	if len(group.plans) == 1 {
 		count = "plan"
 	}
-	if group.wave == nil {
-		return fmt.Sprintf("Wave not declared · %d %s", len(group.plans), count)
+	return fmt.Sprintf("· %d %s", len(group.plans), count)
+}
+
+// recapWaveLabel is the header's own text in plain form: the name and the count
+// clause joined by one space. Naming the join once is what keeps the coloured
+// header — which styles the two runs separately — the same bytes as this one.
+func recapWaveLabel(group recapWaveGroup) string {
+	return recapWaveName(group) + " " + recapWaveCount(group)
+}
+
+// recapPlanStatusGlyph reads a plan's status as its single-width mark, through
+// the same partition recapPlanStatusTone reads: complete, planned, and every
+// other non-empty reading. The ladder mirrors the tone's cases exactly, so a
+// row's glyph and its colour cannot disagree, and an absent status has no mark at
+// all — the empty string, not a glyph for a state the model never yielded.
+func recapPlanStatusGlyph(status string) string {
+	switch status {
+	case "":
+		return ""
+	case "complete":
+		return "✓"
+	case "planned":
+		return "●"
 	}
-	return fmt.Sprintf("Wave %d · %d %s", *group.wave, len(group.plans), count)
+	return "✗"
 }
 
 // recapPlanRow is one plan row under its wave header: the plan's own id and the
-// status the model derived for it. Both are published fields; the row formats
-// neither.
-func recapPlanRow(plan gsd.Plan) string {
+// status the model derived for it — marked with the status's own single-width
+// glyph and read in the register that reading earns. Both are published fields;
+// the row formats neither, and a plan with no status carries neither mark nor
+// word.
+func (m *model) recapPlanRow(plan gsd.Plan) string {
 	text := render.RecapIndent + render.RecapIndent + plan.ID
-	if plan.Status != "" {
-		text += "  " + plan.Status
+	if plan.Status == "" {
+		return text
 	}
-	return text
+	tone := recapPlanStatusTone(plan.Status)
+	return text + " " + render.Style(recapPlanStatusGlyph(plan.Status), tone, m.profile.Enabled) +
+		" " + render.Style(plan.Status, tone, m.profile.Enabled)
 }
 
 // recapPlanPage is the plan page: the complete plan of D-03, section by
@@ -1742,11 +1777,13 @@ func (m *model) recapPlanPage(plan gsd.Plan) recapPage {
 
 // recapPlanIdentity is the page's identity block: the plan's file name and its
 // id. A page always names what it shows, falling back to the other identity the
-// model publishes when the frontmatter left one empty.
+// model publishes when the frontmatter left one empty. The `file:` label reads
+// dim like every other label; the file name is published text and reads plain.
 func (m *model) recapPlanIdentity(plan gsd.Plan) []string {
 	lines := []string{m.recapSectionHeader(recapPlanTitle(plan))}
 	if plan.File != "" {
-		lines = append(lines, render.RecapIndent+"file: "+plan.File)
+		lines = append(lines, render.RecapIndent+
+			render.Style("file:", toneDim, m.profile.Enabled)+" "+plan.File)
 	}
 	return lines
 }
@@ -1785,10 +1822,18 @@ func recapPlanTitle(plan gsd.Plan) string {
 // reader the artifact says something it does not (T-04-07). An empty dependency
 // list renders as the explicit `none` for the same reason. The wave and the
 // autonomy are not here: they are the Status block's own facts, stated once.
+//
+// The labels read dim like every other label on the page and the values read in
+// the register their own reading earns, through the selectors those readings
+// already have — the styling is wrapped around the tokens, so the fact rows'
+// bytes are the ones they always were.
 func (m *model) recapPlanExecution(plan gsd.Plan) []string {
+	on := m.profile.Enabled
 	return []string{
-		"Depends on: " + recapDependencies(plan.DependsOn),
-		"status: " + recapPlanStatusFigure(plan),
+		render.Style("Depends on:", toneDim, on) + " " +
+			render.Style(recapDependencies(plan.DependsOn), recapDependenciesTone(plan.DependsOn), on),
+		render.Style("status:", toneDim, on) + " " +
+			render.Style(recapPlanStatusFigure(plan), recapPlanStatusTone(plan.Status), on),
 	}
 }
 
@@ -1802,12 +1847,18 @@ func (m *model) recapPlanExecution(plan gsd.Plan) []string {
 // `not declared`, never as 0 or false, because a default there would tell the
 // reader the artifact says something it does not (T-04-07). A false autonomy is
 // the human-checkpoint signal and renders as the fact it is — the word is the
-// human label `autonomy`, never the string the artifact's key carries.
+// human label `autonomy`, never the string the artifact's key carries. Each row
+// reads its label dim and its value in the register the reading earns, so the box
+// says what each figure means and not only what it says.
 func (m *model) recapPlanStatusBlock(plan gsd.Plan) []string {
+	on := m.profile.Enabled
 	return []string{
-		"status: " + recapPlanStatusFigure(plan),
-		"wave: " + recapOptionalInt(plan.Wave),
-		"autonomy: " + recapPlanAutonomyFigure(plan.Autonomous),
+		render.Style("status:", toneDim, on) + " " +
+			render.Style(recapPlanStatusFigure(plan), recapPlanStatusTone(plan.Status), on),
+		render.Style("wave:", toneDim, on) + " " +
+			render.Style(recapOptionalInt(plan.Wave), recapPlanWaveTone(plan.Wave), on),
+		render.Style("autonomy:", toneDim, on) + " " +
+			render.Style(recapPlanAutonomyFigure(plan.Autonomous), recapPlanAutonomyTone(plan.Autonomous), on),
 	}
 }
 
@@ -1823,6 +1874,17 @@ func recapDependencies(entries []string) string {
 	return strings.Join(entries, ", ")
 }
 
+// recapDependenciesTone reads a dependency list: neutral while it names entries —
+// a dependency is a position the frontmatter declares, not a judgement — and dim
+// for the explicit `none`, which is the absence of the claim rather than a
+// reading of its own.
+func recapDependenciesTone(entries []string) string {
+	if len(entries) == 0 {
+		return toneDim
+	}
+	return toneNeutral
+}
+
 // recapOptionalInt renders a pointer-carried integer: its value, or the absence.
 func recapOptionalInt(value *int) string {
 	if value == nil {
@@ -1832,18 +1894,20 @@ func recapOptionalInt(value *int) string {
 }
 
 // recapMustHaves is the must_haves block: the plan's four declared lists, each
-// under its own subheading and each rendered verbatim from the artifact. A list
-// the frontmatter left empty renders as an explicit `none` rather than being
-// omitted, so a reader can tell "declares nothing" from "was not read".
+// under its own human subheading and each rendered verbatim from the artifact. A
+// list the frontmatter left empty renders as an explicit `none` rather than being
+// omitted, so a reader can tell "declares nothing" from "was not read". The box's
+// own title already names the section, so the raw `must_haves:` key is not
+// repeated inside it — a box that said its title again would be reading the
+// frontmatter's spelling rather than the plan.
 //
 // The prohibitions are prose: the page never evaluates one, never marks one
 // satisfied or violated, and never invents a verdict the model does not carry.
 func (m *model) recapMustHaves(mustHaves gsd.MustHaves) []string {
-	lines := []string{render.RecapIndent + "must_haves:"}
-	lines = append(lines, recapEntries(render.RecapIndent, "truths", mustHaves.Truths)...)
-	lines = append(lines, recapEntries(render.RecapIndent, "artifacts", recapMustHaveItems(mustHaves.Artifacts))...)
-	lines = append(lines, recapEntries(render.RecapIndent, "key_links", recapMustHaveItems(mustHaves.KeyLinks))...)
-	lines = append(lines, recapEntries(render.RecapIndent, "prohibitions", mustHaves.Prohibitions)...)
+	lines := recapEntries(m.profile, render.RecapIndent, "Truths", mustHaves.Truths)
+	lines = append(lines, recapEntries(m.profile, render.RecapIndent, "Artifacts", recapMustHaveItems(mustHaves.Artifacts))...)
+	lines = append(lines, recapEntries(m.profile, render.RecapIndent, "Key links", recapMustHaveItems(mustHaves.KeyLinks))...)
+	lines = append(lines, recapEntries(m.profile, render.RecapIndent, "Prohibitions", mustHaves.Prohibitions)...)
 	return lines
 }
 
@@ -1890,24 +1954,35 @@ func recapMustHaveItem(item gsd.MustHaveItem) string {
 // files it says it created and modified. No summary renders as `summary: none`
 // — a state, not a blank band — and a summary whose frontmatter could not be
 // decoded says so rather than rendering its empty decode as truth.
+//
+// The box's own title names the section, so no bare `summary:` container line is
+// repeated inside it; the children sit one step under the box's own lines, where
+// the container used to hold them. The coverage figure and the summary's status
+// read in the registers their readings earn, through the same selectors the rest
+// of the page reads them with.
 func (m *model) recapSummaryBlock(plan gsd.Plan) []string {
-	lines := []string{render.RecapIndent + "coverage: " + recapPlanCoverage(plan)}
+	on := m.profile.Enabled
+	lines := []string{render.RecapIndent +
+		render.Style("coverage:", toneDim, on) + " " +
+		render.Style(recapPlanCoverage(plan), recapPlanCoverageTone(plan), on)}
 	if plan.Summary == nil {
-		return append(lines, render.RecapIndent+"summary: "+recapNone)
+		absent := render.RecapIndent + render.Style("summary:", toneDim, on) + " " + render.Style(recapNone, toneDim, on)
+		return append(lines, absent)
 	}
 	summary := plan.Summary
-	lines = append(lines, render.RecapIndent+"summary:")
 	if summary.Unread {
-		return append(lines, recapIndent2+"unread - the frontmatter could not be decoded")
+		return append(lines, render.RecapIndent+"unread - the frontmatter could not be decoded")
 	}
 	status := summary.Status
 	if status == "" {
 		status = recapAbsent
 	}
-	lines = append(lines, recapIndent2+"status: "+status)
-	lines = append(lines, recapEntries(recapIndent2, "coverage", recapCoverageEntries(summary.Coverage))...)
-	lines = append(lines, recapEntries(recapIndent2, "key files created", summary.KeyFiles.Created)...)
-	lines = append(lines, recapEntries(recapIndent2, "key files modified", summary.KeyFiles.Modified)...)
+	line := render.RecapIndent + render.Style("status:", toneDim, on) + " " +
+		render.Style(status, recapPlanStatusTone(summary.Status), on)
+	lines = append(lines, line)
+	lines = append(lines, recapEntries(m.profile, render.RecapIndent, "coverage", recapCoverageEntries(summary.Coverage))...)
+	lines = append(lines, recapEntries(m.profile, render.RecapIndent, "key files created", summary.KeyFiles.Created)...)
+	lines = append(lines, recapEntries(m.profile, render.RecapIndent, "key files modified", summary.KeyFiles.Modified)...)
 	return lines
 }
 
@@ -1927,6 +2002,18 @@ func recapPlanCoverage(plan gsd.Plan) string {
 		return "0/1 plan"
 	}
 	return "1/1 plan"
+}
+
+// recapPlanCoverageTone reads the plan page's own coverage figure in the register
+// recapCoverageTone states for every other coverage figure: green at the whole,
+// amber below it — a plan with no countable summary is in progress, and one whose
+// summary pairs and counts is not. One plan is one unit, so the whole is the
+// counted plan and nothing else is.
+func recapPlanCoverageTone(plan gsd.Plan) string {
+	if plan.SummaryCounted {
+		return toneOK
+	}
+	return toneWarn
 }
 
 // recapCoverageEntries is the summary's coverage list as lines: each entry's id
@@ -1949,13 +2036,16 @@ func recapCoverageEntries(coverage []gsd.SummaryCoverage) []string {
 // recapEntries renders one labelled list at one indent: the label, then one line
 // per entry one step deeper, and the explicit `none` when the artifact declares
 // nothing — a list's emptiness is said, never left to read as a section that was
-// not rendered.
-func recapEntries(indent, label string, entries []string) []string {
+// not rendered. The label token and the explicit `none` read dim — the one is the
+// name for what follows, the other the absence of any — while the entries are
+// artifact text rendered verbatim and are not restyled.
+func recapEntries(profile render.Profile, indent, label string, entries []string) []string {
 	if len(entries) == 0 {
-		return []string{indent + label + ": " + recapNone}
+		return []string{indent + render.Style(label+":", toneDim, profile.Enabled) +
+			" " + render.Style(recapNone, toneDim, profile.Enabled)}
 	}
 	lines := make([]string, 0, len(entries)+1)
-	lines = append(lines, indent+label+":")
+	lines = append(lines, indent+render.Style(label+":", toneDim, profile.Enabled))
 	for _, entry := range entries {
 		lines = append(lines, indent+render.RecapIndent+"- "+entry)
 	}

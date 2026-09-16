@@ -10,15 +10,15 @@ Plan 02-01
 │                                                        │  │                  │
 └────────────────────────────────────────────────────────┘  └──────────────────┘
 ┌─ Must haves ────────────────────────┐  ┌─ Summary ───────────────────────────┐
-│   must_haves:                       │  │   coverage: 0/1 plan                │
-│   truths:                           │  │   summary: none                     │
-│     - The phase carries one plan    │  │                                     │
+│   Truths:                           │  │   coverage: 0/1 plan                │
+│     - The phase carries one plan    │  │   summary: none                     │
 │ and no summary, so its declared     │  │                                     │
 │ counts agree with its artifacts.    │  │                                     │
-│   artifacts:                        │  │                                     │
+│   Artifacts:                        │  │                                     │
 │     - internal/fixture/phase.go —   │  │                                     │
 │ the phase's one artifact            │  │                                     │
-│   key_links:                        │  │                                     │
+│   Key links:                        │  │                                     │
 │     - 02-01-PLAN.md ->              │  │                                     │
+│ 02-VERIFICATION.md ->               │  │                                     │
 └─────────────────────────────────────┘  └─────────────────────────────────────┘
 j/k move  tab next block  esc back  ? help

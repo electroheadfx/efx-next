@@ -1661,14 +1661,18 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// Second reason (task 2 moved the body, not just the footer): the
 			// 80x24 phase page is the identity row, the three-card band and the
 			// wave blocks now — the flat report's rows are gone, and the page's
-			// footer is task 1's ladder.
-			"golden-recap-phase-80x24.golden": "912691de7557bda10b018acd65d9893dca164b076ad76f20173e7c605ba035e3",
+			// footer is task 1's ladder. Third reason (this quick's task 3): the
+			// plan row under its wave header carries the status's own glyph, so the
+			// one plan row this fixture draws moved.
+			"golden-recap-phase-80x24.golden": "f844eefdc6af0826d6700aae4d952e15f3e4d9e2bb9648b1a4eadffed0252305",
 			// Third reason (task 3 placed the page), fourth (round 2), fifth (this
 			// quick's task 2): the 80x24 plan frame is two bands — the Execution pair
 			// beside the merged Status box on the first, the must-haves beside the
 			// summary on the second — so the card band and the four-fact grid of the
-			// reasons above are gone.
-			"golden-recap-plan-80x24.golden": "5ca9992637c2e59971ebfcddab7fdec21d3b3336c813edf8268962e0da98d013",
+			// reasons above are gone. Sixth (this quick's task 3): the must-haves
+			// sub-headings are the human words now and the dropped container line
+			// lets the list draw one further wrapped line inside the same window.
+			"golden-recap-plan-80x24.golden": "9f3dda28c779dcf600379cd671fe51c1b10d257df3fbbe2c4cc699f7f665f85b",
 			// Third reason (task 3 placed the page): the 80x24 output frame is one
 			// boxed block titled from its command now, its heading row lifted into
 			// the box's top rule, with the footer's ladder beneath it.
@@ -1684,8 +1688,9 @@ func TestJoinedFrameIntegrity(t *testing.T) {
 			// Second reason (task 2 moved the body): the 45-cell phase frame is
 			// the stacked card band and its wave blocks now, so it leaves the
 			// legacy path's bytes behind rather than keeping them under a new
-			// last row.
-			"golden-recap-kpi-phase-45x24.golden": "16a5556b864f505a09af213193224f341db81b2449e8857b6d0a575b2beba2f2",
+			// last row. Third (this quick's task 3): the one plan row this tier
+			// draws carries the status glyph its status earns.
+			"golden-recap-kpi-phase-45x24.golden": "312351d9f9cb3d45059deff5dde0db85628f496568050667b388fdf48b681ef7",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -1788,8 +1793,10 @@ func TestRecapFoldBoundary(t *testing.T) {
 			"golden-recap-measured-45x24.golden": "9868fe0806dcc301b880180dacbd4a088f10dddd061f13270f43da23cd4499b2",
 			// Second reason (task 2 moved the body): the 45-cell phase frame's
 			// cards stack and its wave blocks draw now, so it no longer carries
-			// the legacy path's bytes under a new last row.
-			"golden-recap-kpi-phase-45x24.golden": "16a5556b864f505a09af213193224f341db81b2449e8857b6d0a575b2beba2f2",
+			// the legacy path's bytes under a new last row. Third (this quick's
+			// task 3): its one drawn plan row is marked with the status glyph now,
+			// and nothing else on this frame moved.
+			"golden-recap-kpi-phase-45x24.golden": "312351d9f9cb3d45059deff5dde0db85628f496568050667b388fdf48b681ef7",
 			// The canary: the log's own frame, untouched by both tasks.
 			"compact-30x10.golden": "4cdc4161feabaf06d6242c844efd9a07b98ff5ddc7600e2528f1b1f583238ac7",
 		}
@@ -3292,8 +3299,12 @@ func TestRecapKPIRules(t *testing.T) {
 			// two across, which is a change inside the window these bytes carry.
 			// This quick's task 2 (moved again): the page is two bands — the
 			// Execution pair beside the merged Status box, the must-haves beside
-			// the summary — so both rows and every column origin moved.
-			"golden-recap-plan-80x24.golden": "5ca9992637c2e59971ebfcddab7fdec21d3b3336c813edf8268962e0da98d013",
+			// the summary — so both rows and every column origin moved. This
+			// quick's task 3 (moved again): the must-haves sub-headings are the
+			// human words — `Truths`, `Artifacts`, `Key links`, `Prohibitions` —
+			// and dropping the container line lets the list draw one further
+			// wrapped line in the same window.
+			"golden-recap-plan-80x24.golden": "9f3dda28c779dcf600379cd671fe51c1b10d257df3fbbe2c4cc699f7f665f85b",
 		}
 		for name, want := range frozen {
 			raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -5173,6 +5184,22 @@ func TestRecapPhaseBody(t *testing.T) {
 				t.Errorf("the right block's header at row %d reads %q, want it to state %q", i, text, want)
 			}
 		}
+		// The header's two runs read in their own registers: the name — the wave the
+		// row is — takes the accent the block chrome is drawn in, and the count
+		// clause dims. Colour is an overlay on the one plain header, so the coloured
+		// row strips back to the bytes the monochrome page draws.
+		coloured := phaseLevelModel(t)
+		coloured.profile = render.Profile{Enabled: true}
+		chead := coloured.recapPage().blocks[0].rows[0].text
+		header, clause := render.Style("Wave 1", toneAccent, true), render.Style("· 2 plans", toneDim, true)
+		if !strings.Contains(chead, header) || !strings.Contains(chead, clause) {
+			t.Errorf("the coloured header %q does not carry the wave's name in the accent and its count dim", chead)
+		} else if strings.Index(chead, header) > strings.Index(chead, clause) {
+			t.Errorf("the coloured header reads its count before its name: %q", chead)
+		}
+		if got := stripSGR(chead); got != left.rows[0].text {
+			t.Errorf("the coloured header strips to %q, want the plain header's bytes %q", got, left.rows[0].text)
+		}
 		// The plan rows carry the status the model derived and the ID the model
 		// published, in the order the model lists them.
 		if text := left.rows[1].text; !strings.Contains(text, "01-02") {
@@ -5225,6 +5252,44 @@ func TestRecapPhaseBody(t *testing.T) {
 		}
 		if fr.y <= fl.y {
 			t.Errorf("the folded right box sits at row %d, want it below the left box's row %d", fr.y, fl.y)
+		}
+	})
+
+	t.Run("a plan row carries its status glyph, and none when the status is absent", func(t *testing.T) {
+		m := phaseLevelModel(t)
+		page := m.recapPage()
+
+		// The mark is read off the rows the page builds — one per plan, keyed by the
+		// plan's own id — never off a frame: the glyph and the word come from the one
+		// status the model published, so the two cannot disagree.
+		rows := map[string]string{}
+		for _, block := range page.blocks {
+			for _, row := range block.rows {
+				if row.kind == recapRowPlan {
+					rows[row.id] = row.text
+				}
+			}
+		}
+		for _, leg := range []struct{ id, glyph string }{
+			{"01-01", "✓"}, // complete
+			{"01-02", "●"}, // planned
+		} {
+			text, ok := rows[leg.id]
+			if !ok {
+				t.Fatalf("the phase page builds no row for plan %s: %q", leg.id, rowTexts(page.blocks[0].rows))
+			}
+			if !strings.Contains(text, leg.glyph+" ") {
+				t.Errorf("plan %s's row reads %q, want the %q its status earns", leg.id, text, leg.glyph)
+			}
+		}
+		// The rest of the ladder, read through the same builder on the same model:
+		// the loud mark for the halted state the model can yield, and nothing at all
+		// — no glyph, no word — for a plan whose status is absent.
+		if got := m.recapPlanRow(gsd.Plan{ID: "01-06", Status: "halted"}); !strings.Contains(got, "✗ ") {
+			t.Errorf("a halted plan's row reads %q, want the loud mark", got)
+		}
+		if got := m.recapPlanRow(gsd.Plan{ID: "01-06"}); strings.ContainsAny(got, "✓●✗") {
+			t.Errorf("a plan with no status reads %q, want no mark at all", got)
 		}
 	})
 
@@ -5619,11 +5684,13 @@ func TestRecapPlanPage(t *testing.T) {
 			// the human label rather than becoming a label plus a bullet per entry.
 			"Depends on: 01-01, 01-02",
 			"autonomy: human",
-			"must_haves:",
-			"truths:",
-			"artifacts:",
-			"key_links:",
-			"prohibitions:",
+			// The must-haves sub-headings are the human words, not the frontmatter's
+			// own keys: the box's title already names the section, so the page reads
+			// the plan rather than restating its frontmatter.
+			"Truths:",
+			"Artifacts:",
+			"Key links:",
+			"Prohibitions:",
 			"coverage: 0/1 plan",
 			"summary: " + recapNone,
 		} {
@@ -5726,7 +5793,7 @@ func TestRecapPlanPage(t *testing.T) {
 			// `Depends on:` is the prefix of the joined row that reads whole in
 			// the frame at 80 cells: the fixture's own two short ids.
 			"Depends on: 01-01, 01-02",
-			"must_haves:",
+			"Truths:",
 			"coverage: 0/1 plan",
 		} {
 			if !strings.Contains(got, want) {
@@ -5809,7 +5876,6 @@ func TestRecapPlanPage(t *testing.T) {
 
 		for _, want := range []string{
 			"coverage: 1/1 plan",
-			"summary:",
 			"status: complete",
 			"coverage:",
 			"T1 — the page renders",
@@ -5817,13 +5883,13 @@ func TestRecapPlanPage(t *testing.T) {
 			"- internal/tui/recap.go",
 			"key files modified:",
 			"- internal/tui/model.go",
-			"truths:",
+			"Truths:",
 			"- the page renders every published field",
-			"artifacts:",
+			"Artifacts:",
 			"internal/tui/recap.go — the plan page",
-			"key_links:",
+			"Key links:",
 			"Plan.MustHaves -> the page's blocks via recapMustHaves",
-			"prohibitions:",
+			"Prohibitions:",
 			"- the page never evaluates a prohibition",
 		} {
 			if !strings.Contains(body, want) {
@@ -5873,7 +5939,6 @@ func TestRecapPlanPage(t *testing.T) {
 		for _, want := range []string{
 			"status: planned",
 			"coverage: 0/1 plan",
-			"summary:",
 			"status: blocked",
 		} {
 			if !strings.Contains(body, want) {
@@ -5908,10 +5973,10 @@ func TestRecapPlanPage(t *testing.T) {
 			"Depends on: " + recapNone,
 			"coverage: 0/1 plan",
 			"summary: " + recapNone,
-			"truths: " + recapNone,
-			"artifacts: " + recapNone,
-			"key_links: " + recapNone,
-			"prohibitions: " + recapNone,
+			"Truths: " + recapNone,
+			"Artifacts: " + recapNone,
+			"Key links: " + recapNone,
+			"Prohibitions: " + recapNone,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("the bare plan's page lacks %q:\n%s", want, body)
@@ -6058,7 +6123,7 @@ func TestRecapPlanPageFallsBack(t *testing.T) {
 			t.Errorf("the plan page stopped naming the plan it is on:\n%s", head)
 		}
 		body := strings.Join(rowTexts(m.recapBody()), "\n")
-		if !strings.Contains(body, "must_haves:") {
+		if !strings.Contains(body, "Truths:") {
 			t.Errorf("the plan page stopped rendering the plan it is on:\n%s", body)
 		}
 		if body == rootRows(m) {
