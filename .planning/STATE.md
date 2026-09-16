@@ -20,10 +20,10 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-09-15)
+See: .planning/PROJECT.md (updated 2026-09-16)
 
 **Core value:** The project's state — live commits and GSD progress — is always visible and current in a narrow pane, without ever relaunching anything.
-**Current focus:** Phase 05 — Measured KPIs & Hardening
+**Current focus:** Milestone v2.0.5 complete — all 5 phases done; awaiting milestone close-out and the follow-up UI quicks
 
 ## Current Position
 
@@ -279,7 +279,8 @@ None yet.
 
 - [Phase 1, two of three closed by 02-02] Parse-side data-quality: `graphAlphabet` no longer omits `-`/`.` (widened to git's drawing set `*|\/_ -.`) and the surplus-`fieldSep` rejoin is anchored from the end — both fixed in Phase 2 with tests. Still accepted, not fixed: dates bypass sanitization (measured 0 ESC bytes).
 - [Phase 4 UAT follow-up] The recap's fold default is expanded-by-default as planned; Laurent prefers waves collapsed by default. Routed as a `## Deferred Follow-Ups` entry in 04-UAT.md — flip via `/gsd-quick` (not a phase-04 gap).
-- [Phase 5 config location, closed by 05-03] Resolved: the on-demand build/test command lives in `.efx-next.yaml` at the worktree root (D-01), never in `.planning/config.json` — the loader is in `internal/measured` and refuses a symlinked, escaping or malformed file. The remaining work is the key-press path and the output page (05-06).
+- [Phase 5 UI re-audit, open] Five layout findings from the post-gap-closure UI audit are recorded in `05-measured-kpis-hardening/deferred-items.md` as W-10…W-14: the 60-78-cell fold's ratio is not a floor (both columns narrower than the git figure needs); Attention sits below the 45x24 band with no affordance; folded continuations drop the row indent; the cue marker replaces a selected run card's left rail; and `measuredMarker`'s doc plus `05-06-SUMMARY.md:253` still contradict the UAT-accepted marker-less run row. Laurent is routing these through `/gsd-quick` as design feedback — not phase gaps.
+- [Phase 5 code review, open] WR-01: `measuredRunLine` (`internal/tui/recap.go:1803-1809`) writes through `rows[at]` unguarded while `render.Box` returns nil for width <= 0. Unreachable today (the saving invariant lives in `syncRecap`), accepted in UAT test 14; a one-line guard is the cheap hardening for whichever plan next touches `recap.go`.
 - Toolchain: Go 1.27.1 installed; the four `charm.land/*/v2` modules are pinned (bubbletea v2.0.9, bubbles v2.2.1, lipgloss v2.0.5, x/ansi v0.11.7) and resolve from the local cache — the offline `GOPROXY=off` build was verified in Phase 2.
 
 ### Quick Tasks Completed
@@ -300,6 +301,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-09-15T21:22:48.061Z
-Stopped at: Phase 05 complete — all phases complete
+Last session: 2026-09-16T05:40:00.000Z
+Stopped at: Phase 05 complete — milestone v2.0.5 100% (34/34 plans). UAT approved for all 14 items (2026-09-16). Next: close out the milestone and route the UI design feedback through `/gsd-quick`.
 Resume file: None

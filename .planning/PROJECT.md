@@ -32,12 +32,13 @@ The project's state — live commits and GSD progress — is always visible and 
 - ✓ Outside a GSD project the recap shows an intentional empty state (an existing `.planning/` with zero phases still renders the ordinary report) — Phase 4
 - ✓ Progress KPI under one documented precedence rule (`coverage 42% (5/12 plans)`, `phases 3/5 · plans 5/12`), with source divergences as dim inline diagnostics rather than warnings — Phase 4
 - ✓ Verification failures, human checkpoints and blocked UAT items counted on every recap level and refreshed with the recap — Phase 4
+- ✓ Measured KPIs on the dashboard: lines of code (git-tracked only, vendor/generated/minified excluded, cached by commit, computed off the UI thread) and git state (conflicts, modified/untracked counts) refreshing automatically — Phase 5
+- ✓ Build/test error KPI on explicit key press: the per-project `.efx-next.yaml` command runs non-blocking with a timeout and a process-group kill on quit, bounded output, and visible last-run time and classification method — Phase 5
+- ✓ Every KPI visibly sourced as derived or measured; measured values carry a `counted` marker and a staleness age, and the measured surface reads as the recap's leading KPI block (bordered cards; two columns at ≥60 cells) — Phase 5
+- ✓ Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing — Phase 5
 
 ### Active
 
-- [ ] Measured KPIs on the dashboard: lines of code (git-tracked only, cached by HEAD sha, computed off the UI thread) and git state (conflicts, modified/untracked counts) refreshing automatically
-- [ ] Build/test error KPI on explicit key press: per-project configured command with a timeout, process-group kill on quit, bounded output, and visible last-run time and classification method
-- [ ] Every KPI visibly sourced as derived or measured; measured values display staleness
 - [ ] Log follower works inside a linked worktree — refs written to the shared git common dir refresh, with the two-root layout (`.git` + common dir) and its containment rules — emerged in Phase 1
 
 ### Out of Scope
@@ -104,6 +105,10 @@ The project's state — live commits and GSD progress — is always visible and 
 | Divergences are counts-based and one shape for both kinds: the ROADMAP checkbox outranks artifact-derived display fields, `DeclaredPlans <= 0` means unclassified (no divergence against zero), and the completion claim publishes both sides as X/1 | A single-shape comparison keeps the presenter free of comparison logic and the zero case honest instead of noisy | ✓ Phase 4 |
 | The planning watcher is debounced and poll-free with keep-last-good: a torn parse never displaces a good model, `planningErr` retires only on a successful registration, and no key press clears a freshness literal | The same zero-polling discipline as the git side; a torn write during agent work must degrade the badge, not blank the view | ✓ Phase 4 |
 | The recap text mirror and JSON envelope grow by insertion only — no existing line's bytes change as new KPIs land | A scripted consumer and the golden frames stay byte-stable while the dashboard gains fields | ✓ Phase 4 |
+| The Measured block leads the recap root as bordered KPI cards, and the root folds to two columns at ≥60 cells (the help overlay's existing boundary) with each column wrapped to its own width before joining | The user's UAT (G-05-1) superseded the pinned decision that reserved the band for after Attention: measured KPIs are the dashboard's headline, not a footnote. Wrap-before-join is what keeps the soft-wrapping viewport from interleaving the columns | ✓ Phase 5 |
+| The measured command is configured in a separate read-only project file (`.efx-next.yaml` at the worktree root), never in `.planning/config.json`; a refused configuration is stated on the recap as a fact about the project, and the tool never re-reads it | `.planning/` is read-only by contract, and a binding is a promise to run something — so a configuration that cannot be honoured must be said out loud rather than silently dropped | ✓ Phase 5 |
+| The fold threshold is a single shared constant governing both the help overlay and the recap root; colour is never the only signal in the measured cards (borders are printable Unicode, structure survives monochrome) | One boundary cannot drift from itself, and the monochrome golden path must still distinguish measured from derived figures | ✓ Phase 5 |
+| Below the threshold the root stacks in the order Measured, Position, Phases, Attention, and the narrow-tier frames stay byte-identical to the single-column shapes | The narrow herdr pane is the primary environment; a fold that changes what the narrow tier renders would be a regression dressed as a feature | ✓ Phase 5 |
 
 ## Evolution
 
@@ -123,4 +128,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-15 after Phase 04*
+*Last updated: 2026-09-16 after Phase 05*
