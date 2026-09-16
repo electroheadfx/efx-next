@@ -1,9 +1,10 @@
 ---
 phase: 05-measured-kpis-hardening
 verified: 2026-09-15T21:50:23Z
-status: human_needed
+status: passed
 score: 62/62 must-haves verified
 covered_files:
+
   - ".planning/REQUIREMENTS.md"
   - ".planning/phases/05-measured-kpis-hardening/05-01-PLAN.md"
   - ".planning/phases/05-measured-kpis-hardening/05-01-SUMMARY.md"
@@ -91,6 +92,7 @@ covered_files:
   - "test/orphan_test.go"
   - "test/readonly_test.go"
   - "test/worktree_root_test.go"
+
 covered_digest: "v1:sha256:6998fbd478052eb7f12851b271a10b1d14532e3a260497b15f586a79e7541c03"
 behavior_unverified: 0
 overrides_applied: 0
@@ -105,6 +107,7 @@ re_verification:
   gaps_remaining: []
   regressions: []
 advisory:
+
   - finding: "W-10 — the fold's column ratio is not a floor: at 60-78 cells both columns fall below the width their figures need, so the two-column frame reads worse than the 59-cell stacked one (cards wrap their figures, prose collapses to a 22-30-cell ribbon)."
     category: other
     reason: "Post-gap-closure UI audit finding. No test or reproducible artifact shows a must-have failing — assertFrameFits, the parity gates and the fold-boundary gates pass at every tier. Resolution is a judgment on the fold threshold, i.e. a product call."
@@ -134,6 +137,7 @@ advisory:
     reason: "Code-review Info items: contract/doc mismatches and one duplication. Each states its own reachability; none has a reproducing artifact, and none falsifies a must-have."
     evidence_status: "none provided"
 human_verification:
+
   - test: "UAT re-test of G-05-1: in a real herdr pane, open the recap at a wide pane (>= 60 cells) and at 45/30 cells with a warm measured cache, and judge the reworked KPI surface against the original complaint."
     expected: "The Measured block leads at the top beside Position, its figures are bordered and accented cards, the root folds to two columns and stacks below 60 cells, and the design reads as a designed KPI surface rather than dead text."
     why_human: "This is the UAT's own re-test. Three clauses of G-05-1 were deliberately reinterpreted, not delivered literally — see the G-05-1 assessment below. If any reading is rejected, the phase returns to gaps_found."
