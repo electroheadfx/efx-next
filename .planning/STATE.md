@@ -4,10 +4,10 @@ milestone: v2.0.5
 current_phase: 05
 status: completed
 stopped_at: Phase 05 complete — all phases complete
-last_updated: "2026-09-16T05:31:04.338Z"
+last_updated: "2026-09-16T10:23:23.036Z"
 last_activity: 2026-09-16
-last_activity_desc: Phase 05 complete
-state_head: 33cba4cfb2c164aa59b175a92db0eb8eeb905fc6
+last_activity_desc: "Completed quick task 260916-bej: Design UI enhancement (recap/phase/plan redesign)"
+state_head: e8af04a013d382dba6aaa398e2c6185deb5eacf7
 progress:
   total_phases: 5
   completed_phases: 5
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-09-16)
 Phase: 05
 Plan: Not started
 Status: All phases complete
-Last activity: 2026-09-16 — Phase 05 complete
+Last activity: 2026-09-16 — Completed quick task 260916-bej: Design UI enhancement (recap/phase/plan redesign)
 
 Progress: [██████████] 100%
 
@@ -290,6 +290,7 @@ None yet.
 | 260913-u1i | Fix LOG-08 freeze gap in Phase 2: a commit arriving while the user reads older history must not move the visible band (compensate the frozen YOffset by the prepended rows in `setWindow`) | 2026-09-13 | 1785547 | [260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi](./quick/260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi/) |
 | 260915-c5e | Re-measure the live-tree literals after phase 05's directory landed (5 directories, 0 declared phases without one) and repoint the stale comments at the three fixture tests pinning the declared-without-a-directory property | 2026-09-15 | 0736266 | [260915-c5e-re-measure-the-live-tree-test-literals-b](./quick/260915-c5e-re-measure-the-live-tree-test-literals-b/) |
 | 260915-qg1 | Fix the recap root's keyboard reachability defect (WINDOWS #36 / 05-UI-REVIEW B-1): a movement key at the end of the cursor's path falls through to the viewport, so the Measured rows below the last selectable row are reachable at 45x24 — the golden now freezes the scrolled frame | 2026-09-15 | 56ca59a | [260915-qg1-fix-the-recap-root-keyboard-reachability](./quick/260915-qg1-fix-the-recap-root-keyboard-reachability/) |
+| 260916-bej | Redesign the three recap surfaces (root/phase/plan) as titled per-block dashboards — KPI/Warming renames, accent+semantic color, Tab focus with per-block scroll, KPI band + two wave columns | 2026-09-16 | e8af04a | [260916-bej-design-ui-enhancement-the-3-screens-reca](./quick/260916-bej-design-ui-enhancement-the-3-screens-reca/) |
 
 ## Deferred Items
 
