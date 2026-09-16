@@ -5060,6 +5060,46 @@ func assertRows(t *testing.T, rows []recapRow, want []wantRow) {
 	}
 }
 
+// TestRecapBandLayoutsClamp pins the out-of-range clamp's write-back: a spec
+// naming a band the page does not declare is placed in the nearest declared
+// band AND its own band field is corrected, because the composer selects a
+// band's drawn blocks by that field — a clamped copy still naming the missing
+// band would be placed and never drawn.
+func TestRecapBandLayoutsClamp(t *testing.T) {
+	bands := []recapBandSpec{
+		{weight: 1, num: 3, den: 5},
+		{weight: 1, num: 1, den: 2},
+	}
+	cases := []struct {
+		name   string
+		band   int
+		wantAt int
+	}{
+		{"past the last band clamps to the last", 5, 1},
+		{"a negative band clamps to the first", -1, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			specs := []recapBlockSpec{{id: "a", band: tc.band}}
+			layouts := recapBandLayouts(specs, 80, bands)
+			for i, layout := range layouts {
+				if i == tc.wantAt {
+					if got := len(layout.specs); got != 1 {
+						t.Fatalf("band %d holds %d specs, want the clamped one", i, got)
+					}
+					if got := layout.specs[0].band; got != tc.wantAt {
+						t.Fatalf("the clamped spec still names band %d, want %d — the composer would skip it", got, tc.wantAt)
+					}
+					continue
+				}
+				if got := len(layout.specs); got != 0 {
+					t.Fatalf("band %d holds %d specs, want none", i, got)
+				}
+			}
+		})
+	}
+}
+
 // TestRecapPhaseBody is D-01 and D-02's in-process proof at the second level:
 // Enter on a phase row opens that phase's own full-body page — the mirror's phase
 // row, then its plans grouped under the wave headers their own frontmatter

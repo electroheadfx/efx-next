@@ -1591,8 +1591,7 @@ func recapWavesTitle(groups []recapWaveGroup) string {
 // and the group's plan count, always both, folded or not (D-02). The name reads
 // in the accent the block chrome is drawn in and the count clause reads dim: the
 // wave is what the row is, the magnitude is what it says about it. The two runs
-// are joined by the one space recapWaveLabel joins them with, so the coloured and
-// the plain header are the same bytes.
+// are joined by a single space.
 func (m *model) recapWaveHeader(key string, group recapWaveGroup, folded bool) recapRow {
 	fold := recapFoldOpen
 	if folded {
@@ -1671,13 +1670,6 @@ func recapWaveCount(group recapWaveGroup) string {
 		count = "plan"
 	}
 	return fmt.Sprintf("· %d %s", len(group.plans), count)
-}
-
-// recapWaveLabel is the header's own text in plain form: the name and the count
-// clause joined by one space. Naming the join once is what keeps the coloured
-// header — which styles the two runs separately — the same bytes as this one.
-func recapWaveLabel(group recapWaveGroup) string {
-	return recapWaveName(group) + " " + recapWaveCount(group)
 }
 
 // recapPlanStatusGlyph reads a plan's status as its single-width mark, through

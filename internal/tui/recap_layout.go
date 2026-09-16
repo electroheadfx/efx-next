@@ -414,6 +414,10 @@ func recapBandLayouts(specs []recapBlockSpec, width int, bands []recapBandSpec) 
 		if at >= len(bands) {
 			at = len(bands) - 1
 		}
+		// Write the clamp back: the composer selects a band's drawn blocks by
+		// this field, so a clamped copy still naming the missing band would be
+		// placed and never drawn.
+		spec.band = at
 		grouped[at] = append(grouped[at], spec)
 	}
 	layouts := make([]recapBandLayout, len(bands))
