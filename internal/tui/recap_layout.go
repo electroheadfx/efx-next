@@ -222,26 +222,40 @@ func recapPlanAutonomyTone(autonomous *bool) string {
 	return toneWarn
 }
 
+// recapBandSpec is one row of a page's block band: its share of the rows the
+// head and the cards leave, and the ratio its columns split at. A page that
+// declares no bands has exactly one, taking every leftover row at the three
+// fifths the root's columns are budgeted at, so a single-band page keeps the
+// arithmetic and the bytes it has always had.
+type recapBandSpec struct {
+	weight int
+	num    int
+	den    int
+}
+
 // recapBlockSpec is one block of a level's page, before placement. id is the
 // block's stable name; rows are the level's own rows in order, with the
 // section's heading left out (the title lives in the border now); weight is the
-// block's share of the band, column and stack are its places in the two
-// layouts, span is how many of a row's columns the block fills — 1 everywhere
-// but a page's lone full-width block — and primary marks the block the page
-// focuses when no stored focus stands.
+// block's share of its band's rows; the block's place is band + column + stack —
+// the band it sits in, its column inside that band and its order inside that
+// column — span is how many of a row's columns the block fills, 1 everywhere
+// but a page's lone full-width block, and primary marks the block the page
+// focuses when no stored focus stands. band's zero value is the page's first
+// band, so a single-band page sets no field.
 //
 // pair declares the block's rows a grid of facts laid two across. It is the
 // rows' own statement about their shape and not a layout instruction: the
 // composer seats a pair in one line when the interior has the cells for both
 // and draws them one per line when it does not, so the flag never decides a
 // width. The plan page's Execution block is the one block that sets it — its
-// four facts are status, wave, depends_on and autonomous, and two facts per
-// line is what makes them a table instead of a list.
+// facts are status and depends_on, and two facts per line is what makes them a
+// table instead of a list.
 type recapBlockSpec struct {
 	id      string
 	title   string
 	rows    []recapRow
 	weight  int
+	band    int
 	column  int
 	stack   int
 	span    int
@@ -259,12 +273,19 @@ type recapCardSpec struct {
 }
 
 // recapPage is a level's whole body: the head chrome above the band, the KPI
-// band, and the blocks. A page with a head and nothing else is a pre-page state
-// (rule 11) — the composer draws it without a border, a title or a viewport.
+// band, and the blocks laid into the band rows the page declares. A page with a
+// head and nothing else is a pre-page state (rule 11) — the composer draws it
+// without a border, a title or a viewport.
+//
+// The bands are the page's own geometry and its ratio budget: nil means one
+// band, taking every leftover row at the three fifths the root's columns are
+// budgeted at, so a page that declares none keeps the arithmetic and the bytes
+// it has always had.
 type recapPage struct {
 	head   []recapRow
 	cards  []recapCardSpec
 	blocks []recapBlockSpec
+	bands  []recapBandSpec
 }
 
 // recapBlockPlace is one block's stored place at one level: the identity its
@@ -293,13 +314,17 @@ type recapPlacedBlock struct {
 // recapPlacement is a placed page: the composed head and card lines, the drawn
 // blocks, the page's focus order and the band's dimensions. order names every
 // block of the page — drawn or not — because single-block mode draws one block
-// while the focus cycle still walks the whole page's reading order.
+// while the focus cycle still walks the whole page's reading order. bands holds
+// the rows each page band was given, in page order, and is nil when the page
+// drew no block; the composer draws each band at exactly the rows recorded here
+// and derives no height of its own.
 type recapPlacement struct {
 	head   []string
 	cards  []string
 	blocks []recapPlacedBlock
 	order  []string
 	focus  string
+	bands  []int
 	width  int
 	height int
 }
@@ -346,8 +371,8 @@ func recapBlockRows(specs []recapBlockSpec, id string) []recapRow {
 	return nil
 }
 
-// recapSpansFullWidth reports whether a page carries a block that fills every
-// column of its row. Such a page is drawn as one full-width column: the lone
+// recapSpansFullWidth reports whether a band carries a block that fills every
+// column of its row. Such a band is drawn as one full-width column: the lone
 // spanning block is the only one the product builds, and a third layout for a
 // single case would be a branch nothing else exercises.
 func recapSpansFullWidth(specs []recapBlockSpec) bool {
@@ -359,18 +384,56 @@ func recapSpansFullWidth(specs []recapBlockSpec) bool {
 	return false
 }
 
-// recapColumns groups a page's blocks into the columns they are drawn in and
+// recapBandLayout is one band of a page laid out: the specs that sit in it, the
+// columns they are drawn in, and each column's cells. It is the one answer about
+// a band — the focus order and the placing pass both read it — so the two cannot
+// disagree about which column a block is in or how wide it was given.
+type recapBandLayout struct {
+	specs   []recapBlockSpec
+	columns [][]int
+	widths  []int
+	xs      []int
+}
+
+// recapBandLayouts groups a page's specs by the band each one names and lays
+// each band out at its own ratio. A spec naming a band the page does not
+// declare is clamped to the last one rather than dropped: a page's bands and the
+// band its blocks name are written together by the page builders, and a block
+// the arithmetic cannot seat is a page that shows less than it built.
+func recapBandLayouts(specs []recapBlockSpec, width int, bands []recapBandSpec) []recapBandLayout {
+	grouped := make([][]recapBlockSpec, len(bands))
+	for _, spec := range specs {
+		at := spec.band
+		if at < 0 {
+			at = 0
+		}
+		if at >= len(bands) {
+			at = len(bands) - 1
+		}
+		grouped[at] = append(grouped[at], spec)
+	}
+	layouts := make([]recapBandLayout, len(bands))
+	for i := range grouped {
+		columns, widths, xs := recapColumns(grouped[i], width, bands[i].num, bands[i].den)
+		layouts[i] = recapBandLayout{specs: grouped[i], columns: columns, widths: widths, xs: xs}
+	}
+	return layouts
+}
+
+// recapColumns groups a band's blocks into the columns they are drawn in and
 // returns each column's cells: the columns in reading order, then their widths
 // and x offsets. Specs are in stack order, so the blocks inside a column come
 // out in that order and the focus order — columns left to right, blocks top to
-// bottom — is the flattening of the result.
+// bottom — is the flattening of the result. num/den are the band's own ratio:
+// the fold and the share are the band's properties, and this function states
+// neither.
 //
-// The wide layout folds at the shared two-column threshold; below it, on a page
-// whose blocks span a row, and on a page that populates a single column, the
-// page is one full-width column. A page with more columns than the arithmetic
+// The wide layout folds at the shared two-column threshold; below it, on a band
+// whose blocks span a row, and on a band that populates a single column, the
+// band is one full-width column. A band with more columns than the arithmetic
 // can open — it is asked for only what the page builders declare — falls back to
 // that same single column rather than drawing cells nobody can read.
-func recapColumns(specs []recapBlockSpec, width int) (columns [][]int, widths, xs []int) {
+func recapColumns(specs []recapBlockSpec, width, num, den int) (columns [][]int, widths, xs []int) {
 	all := make([]int, len(specs))
 	for i := range specs {
 		all[i] = i
@@ -392,11 +455,12 @@ func recapColumns(specs []recapBlockSpec, width int) (columns [][]int, widths, x
 		columns = append(columns, byKey[key])
 	}
 	if len(columns) == 1 {
-		// A page that populates one column — the build page's single block — is
-		// that column, and the split would leave three fifths of the pane empty.
+		// A band that populates one column — the build page's single block, a
+		// page's first band of one — is that column, and the split would leave
+		// three fifths of the pane empty.
 		return columns, []int{width}, []int{0}
 	}
-	widths, ok := columnWidthsN(width, columnGap, len(columns))
+	widths, ok := columnWidthsN(width, columnGap, len(columns), num, den)
 	if !ok {
 		return [][]int{all}, []int{width}, []int{0}
 	}
@@ -459,16 +523,19 @@ func recapAllocate(weights []int, band int) []int {
 }
 
 // recapPlacePage places a page in a pane: it wraps the head at the pane's width,
-// composes the card band, divides the band left over between the blocks, and
-// builds one viewport per drawn block. It is a pure function of its arguments —
-// the page, the pane, the profile and the focus — so the same page at the same
-// size places identically however it was reached.
+// composes the card band, divides the rows left over between the page's bands,
+// and lays each band's blocks into its columns, building one viewport per drawn
+// block. It is a pure function of its arguments — the page, the pane, the
+// profile and the focus — so the same page at the same size places identically
+// however it was reached.
 //
-// The layout ladder, in order: the head and the card band are spent first; a
-// band that cannot hold every block at the minimum height degrades to
-// single-block mode, where only the focused block is drawn and it fills the
-// band; the blocks then take their column's rows by weight. Nothing is written
-// to the model: the caller publishes what this returns.
+// The layout ladder, in order: the head and the card band are spent first; the
+// leftover rows are divided between the page's bands by weight, the last band
+// taking the remainder; a band that cannot hold its own blocks at the minimum
+// height degrades the page to single-block mode, where only the focused block is
+// drawn and it fills the whole leftover; otherwise each band's blocks take their
+// column's rows by weight, band after band, top to bottom. Nothing is written to
+// the model: the caller publishes what this returns.
 func recapPlacePage(page recapPage, width, height int, profile render.Profile, focused string) recapPlacement {
 	if width <= 0 || height <= 0 {
 		return recapPlacement{}
@@ -487,48 +554,72 @@ func recapPlacePage(page recapPage, width, height int, profile render.Profile, f
 		pl.cards = pl.cards[:max(0, len(pl.cards)-extra)]
 	}
 
-	band := height - len(pl.head) - len(pl.cards)
+	leftover := height - len(pl.head) - len(pl.cards)
 	specs := page.blocks
-	if band < recapBlockMinRows || len(specs) == 0 {
+	if leftover <= 0 || len(specs) == 0 {
 		return pl
 	}
-	columns, widths, xs := recapColumns(specs, width)
+	bands := page.bands
+	if len(bands) == 0 {
+		bands = []recapBandSpec{{weight: 1, num: 3, den: 5}}
+	}
+	layouts := recapBandLayouts(specs, width, bands)
 	pl.order = make([]string, 0, len(specs))
-	for _, column := range columns {
-		for _, i := range column {
-			pl.order = append(pl.order, specs[i].id)
+	for _, layout := range layouts {
+		for _, column := range layout.columns {
+			for _, i := range column {
+				pl.order = append(pl.order, layout.specs[i].id)
+			}
 		}
 	}
 	pl.focus = recapResolvedFocus(specs, focused)
 
-	if band < len(specs)*recapBlockMinRows {
-		// Single-block mode: the pane cannot hold every block at the minimum
-		// height, so only the focused one is drawn — at the pane's full width
-		// and the whole band, because the pane that is short of rows is not short
-		// of cells. The focus order above stays whole, so the cycle still walks
-		// the page.
+	weights := make([]int, len(bands))
+	for i := range bands {
+		weights[i] = bands[i].weight
+	}
+	pl.bands = recapAllocate(weights, leftover)
+
+	for i, layout := range layouts {
+		if pl.bands[i] >= len(layout.specs)*recapBlockMinRows {
+			continue
+		}
+		// Single-block mode: the pane cannot hold a band's blocks at the minimum
+		// height, so only the focused one is drawn — at the pane's full width and
+		// over the whole leftover, because the pane that is short of rows is not
+		// short of cells, and a band that cannot seat its blocks must not be
+		// handed a zero-height one. There is one run to find the block in, so its
+		// spec is copied with band 0 and the placement records that one run. The
+		// focus order above stays whole, so the cycle still walks the page.
 		at := 0
-		for i := range specs {
-			if specs[i].id == pl.focus {
-				at = i
+		for j := range specs {
+			if specs[j].id == pl.focus {
+				at = j
 				break
 			}
 		}
-		pl.blocks = append(pl.blocks, recapPlaceBlock(specs[at], 0, 0, width, band))
+		spec := specs[at]
+		spec.band = 0
+		pl.bands = []int{leftover}
+		pl.blocks = []recapPlacedBlock{recapPlaceBlock(spec, 0, 0, width, leftover)}
 		return pl
 	}
 
-	for ci, column := range columns {
-		weights := make([]int, 0, len(column))
-		for _, i := range column {
-			weights = append(weights, specs[i].weight)
+	y := 0
+	for i, layout := range layouts {
+		for ci, column := range layout.columns {
+			weights := make([]int, 0, len(column))
+			for _, j := range column {
+				weights = append(weights, layout.specs[j].weight)
+			}
+			heights := recapAllocate(weights, pl.bands[i])
+			columnY := y
+			for k, j := range column {
+				pl.blocks = append(pl.blocks, recapPlaceBlock(layout.specs[j], layout.xs[ci], columnY, layout.widths[ci], heights[k]))
+				columnY += heights[k]
+			}
 		}
-		heights := recapAllocate(weights, band)
-		y := 0
-		for k, i := range column {
-			pl.blocks = append(pl.blocks, recapPlaceBlock(specs[i], xs[ci], y, widths[ci], heights[k]))
-			y += heights[k]
-		}
+		y += pl.bands[i]
 	}
 	return pl
 }
@@ -726,27 +817,51 @@ func recapCompose(pl recapPlacement, profile render.Profile, marked recapMarkedL
 	return lines
 }
 
-// recapBlockBand draws the block band: each column of blocks composed into a run
-// of exactly band lines, the runs joined by the shared gap.
+// recapBlockBand draws the block band: each page band taken at exactly the rows
+// the placement gave it, its own columns composed into runs of that height and
+// the runs joined by the shared gap, the bands stacked in page order. The
+// composer derives no height of its own — the rows it draws are the rows
+// recapPlacePage allocated — so the join and the placement cannot disagree about
+// where a band ends. A band with no block draws the rows it was given as blanks.
 func recapBlockBand(pl recapPlacement, band int, profile render.Profile, marked recapMarkedLine) []string {
-	columns := recapPlacedColumns(pl.blocks)
-	runs := make([][]string, len(columns))
-	for i, column := range columns {
-		runs[i] = recapColumnRun(column, band, profile, marked, pl.focus)
-	}
 	gap := strings.Repeat(" ", ansi.StringWidth(columnGap))
 	lines := make([]string, 0, band)
-	for line := 0; line < band; line++ {
-		var b strings.Builder
-		for i, run := range runs {
-			if i > 0 {
-				b.WriteString(gap)
-			}
-			b.WriteString(run[line])
+	for i, height := range pl.bands {
+		if len(lines) >= band {
+			break
 		}
-		lines = append(lines, b.String())
+		var runs [][]string
+		for _, column := range recapPlacedColumns(recapBandBlocks(pl.blocks, i)) {
+			runs = append(runs, recapColumnRun(column, height, profile, marked, pl.focus))
+		}
+		for line := 0; line < height && len(lines) < band; line++ {
+			var b strings.Builder
+			for j, run := range runs {
+				if j > 0 {
+					b.WriteString(gap)
+				}
+				b.WriteString(run[line])
+			}
+			lines = append(lines, b.String())
+		}
+	}
+	for len(lines) < band {
+		lines = append(lines, strings.Repeat(" ", pl.width))
 	}
 	return lines
+}
+
+// recapBandBlocks selects one band's drawn blocks in placement order: the
+// blocks whose spec names that band. A block the placement did not draw is not
+// here, and a band with no block draws its rows as blanks.
+func recapBandBlocks(blocks []recapPlacedBlock, band int) []recapPlacedBlock {
+	var out []recapPlacedBlock
+	for _, block := range blocks {
+		if block.spec.band == band {
+			out = append(out, block)
+		}
+	}
+	return out
 }
 
 // recapPlacedColumns groups the drawn blocks by the x they start at: the

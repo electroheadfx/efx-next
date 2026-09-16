@@ -1500,6 +1500,9 @@ func (m *model) recapPhaseBody(mdl gsd.Model, phase *gsd.Phase, collapsed map[st
 	}
 	half := (len(groups) + 1) / 2
 	left, right := groups[:half], groups[half:]
+	// The two wave boxes split their row evenly: the page is one band at one
+	// half, the ratio the waves page is drawn at.
+	page.bands = []recapBandSpec{{weight: 1, num: 1, den: 2}}
 	page.blocks = []recapBlockSpec{
 		{
 			id:      recapBlockWavesLeft,

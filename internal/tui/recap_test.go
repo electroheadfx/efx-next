@@ -1147,12 +1147,20 @@ func cellOf(t *testing.T, frame, needle string) (row, cell int) {
 // read the zero block would assert it about nothing.
 func placedBlock(t *testing.T, m *model, id string) recapPlacedBlock {
 	t.Helper()
-	for i := range m.recap.placement.blocks {
-		if m.recap.placement.blocks[i].spec.id == id {
-			return m.recap.placement.blocks[i]
+	return placedBlockOf(t, m.recap.placement, id)
+}
+
+// placedBlockOf is placedBlock against a placement a leg holds itself rather
+// than the standing one: a test that places a page at a size the model does not
+// stand at reads the geometry off the placement it asked for.
+func placedBlockOf(t *testing.T, pl recapPlacement, id string) recapPlacedBlock {
+	t.Helper()
+	for i := range pl.blocks {
+		if pl.blocks[i].spec.id == id {
+			return pl.blocks[i]
 		}
 	}
-	t.Fatalf("the standing page draws no %q block; it draws %v", id, placedIDs(m.recap.placement))
+	t.Fatalf("the page draws no %q block; it draws %v", id, placedIDs(pl))
 	return recapPlacedBlock{}
 }
 
@@ -5173,6 +5181,46 @@ func TestRecapPhaseBody(t *testing.T) {
 		}
 		if right.title != "Waves 3–?" {
 			t.Errorf("the right block is titled %q, want the run it holds with the undeclared group flagged", right.title)
+		}
+
+		// The page's band is its own: the two boxes split the 80-cell body evenly
+		// — 39 cells each, the second opening past the 2-cell gap — where the
+		// shared three fifths a page that declares no band takes would draw 46
+		// and 32. The expectation is the band's own ratio read through the helper
+		// the placement reads it through, so the leg cannot pin a width the
+		// arithmetic does not produce.
+		half, _, ok := columnWidthsRatio(80, columnGap, 1, 2)
+		if !ok {
+			t.Fatalf("the 80-cell body did not split at the phase page's half")
+		}
+		placed := recapPlacePage(page, 80, 24, render.Profile{}, "")
+		if got := placedColumnCount(placed); got != 2 {
+			t.Fatalf("the 80-cell phase page drew %d columns, want the two wave boxes side by side: %v",
+				got, placedIDs(placed))
+		}
+		lp, rp := placedBlockOf(t, placed, recapBlockWavesLeft), placedBlockOf(t, placed, recapBlockWavesRight)
+		rightX := half + ansi.StringWidth(columnGap)
+		if lp.x != 0 || lp.w != half || rp.x != rightX || rp.w != half {
+			t.Errorf("the 80-cell phase page draws its wave boxes at %d+%d and %d+%d, want the even halves 0+%d and %d+%d",
+				lp.x, lp.w, rp.x, rp.w, half, rightX, half)
+		}
+		if lp.h != rp.h {
+			t.Errorf("the two wave boxes draw %d and %d rows tall, want the band's even split", lp.h, rp.h)
+		}
+
+		// One cell under the shared threshold the band folds: the page is one
+		// full-width column and the two boxes stack in reading order.
+		folded := recapPlacePage(page, 45, 24, render.Profile{}, "")
+		if got := placedColumnCount(folded); got != 1 {
+			t.Fatalf("the 45-cell phase page drew %d columns, want the folded one: %v", got, placedIDs(folded))
+		}
+		fl, fr := placedBlockOf(t, folded, recapBlockWavesLeft), placedBlockOf(t, folded, recapBlockWavesRight)
+		if fl.x != 0 || fl.w != 45 || fr.x != 0 || fr.w != 45 {
+			t.Errorf("the 45-cell phase page draws its wave boxes at %d+%d and %d+%d, want both full width at 0+45",
+				fl.x, fl.w, fr.x, fr.w)
+		}
+		if fr.y <= fl.y {
+			t.Errorf("the folded right box sits at row %d, want it below the left box's row %d", fr.y, fl.y)
 		}
 	})
 
