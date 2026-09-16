@@ -37,7 +37,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Live Log View** - Keyboard-driven, narrow-pane commit log that keeps itself current without relaunching (completed 2026-09-14)
 - [x] **Phase 3: GSD Parser (Headless)** - Deterministic, tolerant parser for `.planning/` artifacts, exposed as `efx-next recap --json` (completed 2026-09-14)
 - [x] **Phase 4: Recap Dashboard & Derived KPIs** - Waves → phases → plans drill-down, live `.planning/` refresh, progress and error KPIs from artifacts (completed 2026-09-15)
-- [ ] **Phase 5: Measured KPIs & Hardening** - Lines of code, git state, on-demand build/test command with provenance, plus soak/leak guarantees
+- [x] **Phase 5: Measured KPIs & Hardening** - Lines of code, git state, on-demand build/test command with provenance, plus soak/leak guarantees (completed 2026-09-16)
 
 ## Phase Details
 
@@ -264,4 +264,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 2. Live Log View | 6/6 | Complete    | 2026-09-14 |
 | 3. GSD Parser (Headless) | 5/5 | Complete    | 2026-09-14 |
 | 4. Recap Dashboard & Derived KPIs | 6/6 | Complete    | 2026-09-15 |
-| 5. Measured KPIs & Hardening | 12/12 | In Progress|  |
+| 5. Measured KPIs & Hardening | 12/12 | Complete    | 2026-09-16 |
