@@ -1,0 +1,7 @@
+# The GSD tooling under .claude/ is vendored — it drives the planning workflow
+# this repository uses and is not this product's source. Without this, GitHub
+# Linguist counts its Node sources and reports the repository as JavaScript.
+.claude/** linguist-vendored
+
+# Planning artifacts are documentation, never product code.
+.planning/** linguist-documentation
