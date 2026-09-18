@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/lmarques/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/gsd"
 )
 
 // The three phase glyphs, as agreed in the context session's mockup. They are

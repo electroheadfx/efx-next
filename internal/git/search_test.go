@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/git"
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // emptyCommit adds one commit with an explicit message and no file change, so

@@ -22,7 +22,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // relPlanning is the sanitized-relative spelling the torn problem reports.

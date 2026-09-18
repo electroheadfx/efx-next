@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
-	"github.com/lmarques/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/git"
 )
 
 // TestParseQuery pins the prompt's grammar: plain text scopes to the subject,

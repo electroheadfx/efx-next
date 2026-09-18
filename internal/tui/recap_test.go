@@ -15,10 +15,10 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/lmarques/efx-next/internal/gsd"
-	"github.com/lmarques/efx-next/internal/log"
-	"github.com/lmarques/efx-next/internal/measured"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/measured"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // switchFixture is the parsed model the view-switch tests render: three phases

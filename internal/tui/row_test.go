@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/log"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // raccordWindow is the D-01 fixture: three commits where only the middle one

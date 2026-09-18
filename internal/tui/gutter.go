@@ -24,7 +24,7 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // panStep is the number of cells one pan key press moves the body. It is the

@@ -35,9 +35,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/lmarques/efx-next/internal/follow"
-	"github.com/lmarques/efx-next/internal/render"
-	"github.com/lmarques/efx-next/internal/watch"
+	"github.com/electroheadfx/efx-next/internal/follow"
+	"github.com/electroheadfx/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/watch"
 )
 
 // soakIterations is how many times each stressor repeats. A single iteration of

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/lmarques/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/gsd"
 )
 
 // recapSchemaVersion is the published `efx-next recap --json` contract's own

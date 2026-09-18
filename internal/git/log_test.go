@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/git"
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // testClock is the fixed seed time for the test repositories' commits

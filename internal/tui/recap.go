@@ -45,10 +45,10 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/lmarques/efx-next/internal/gsd"
-	"github.com/lmarques/efx-next/internal/log"
-	"github.com/lmarques/efx-next/internal/measured"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/measured"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // recapLoadError is the recap's no-model failure state: one fixed literal, the

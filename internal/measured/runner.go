@@ -3,10 +3,11 @@ package measured
 // This file is the one place in efx-next that starts a process, and every line
 // of it is shaped by that fact. The command is an argv the loader produced and
 // never a string a shell could re-interpret (D-02); the run is bounded by
-// D-04's timeout; the whole process group it starts dies with it, so a build
-// that leaves a compiler and a watcher behind cannot outlive the pane
-// (ROBUST-02, T-05-13); and its output crosses the project's sanitization
-// boundary before anything downstream looks at it (T-05-15).
+// D-04's timeout; the process group it starts dies with it wherever the
+// platform has process groups, so a build that leaves a compiler and a watcher
+// behind cannot outlive the pane (ROBUST-02, T-05-13); and its output crosses
+// the project's sanitization boundary before anything downstream looks at it
+// (T-05-15).
 //
 // Two disciplines hold the rest of the shape. The stream is read to its end —
 // abandoning it would leave the child blocked on a full pipe, which is a hang
@@ -22,13 +23,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // groupWaitDelay bounds how long the runtime waits, after the context is done,
@@ -241,19 +240,11 @@ func (r *Runner) Run(ctx context.Context, argv []string) (Result, error) {
 	start := time.Now()
 	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
 	cmd.Dir = r.root
-	// Its own group, so the kill below reaches everything the command starts.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Its own group, so the kill below reaches everything the command starts,
+	// wherever the platform has process groups (attachProcessGroup).
+	attachProcessGroup(cmd)
 	cmd.Cancel = func() error {
-		// The negative pid is the group. A group that is already gone is not a
-		// failure: the command finished between the context ending and this
-		// call, and ErrProcessDone is the runtime's own way of being told so.
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
-			if errors.Is(err, syscall.ESRCH) {
-				return os.ErrProcessDone
-			}
-			return err
-		}
-		return nil
+		return killProcessGroup(cmd)
 	}
 	cmd.WaitDelay = groupWaitDelay
 

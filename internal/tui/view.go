@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // The UI-SPEC's hard floor. Below it the frame is the guard view and nothing

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // Layout labels. Detection is a read of the headings, never a count of

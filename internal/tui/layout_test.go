@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // hashCommits builds a region fixture from bare hashes: the region arithmetic

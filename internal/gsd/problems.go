@@ -3,7 +3,7 @@ package gsd
 import (
 	"fmt"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // Problem kinds. A kind names the *damage class*, not the file: the same

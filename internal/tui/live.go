@@ -18,8 +18,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/lmarques/efx-next/internal/log"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // labelTickInterval is LOG-09's tick period. It is a named constant so the

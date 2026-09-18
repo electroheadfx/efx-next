@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lmarques/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/git"
 )
 
 // head is the scratch repository's current commit id.

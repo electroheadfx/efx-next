@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/git"
 )
 
 // gitTry runs one git command in the scratch repository with the same hermetic

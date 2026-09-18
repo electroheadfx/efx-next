@@ -9,7 +9,7 @@ import (
 
 	"github.com/hhatto/gocloc"
 
-	"github.com/lmarques/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/git"
 )
 
 // Exclusion is one file the chain kept out of the measurement, and the rule

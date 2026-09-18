@@ -12,12 +12,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/lmarques/efx-next/internal/follow"
-	"github.com/lmarques/efx-next/internal/git"
-	"github.com/lmarques/efx-next/internal/gsd"
-	"github.com/lmarques/efx-next/internal/log"
-	"github.com/lmarques/efx-next/internal/render"
-	"github.com/lmarques/efx-next/internal/watch"
+	"github.com/electroheadfx/efx-next/internal/follow"
+	"github.com/electroheadfx/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/watch"
 )
 
 // This file pins the liveness state machine live.go implements: D-02's

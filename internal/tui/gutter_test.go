@@ -6,7 +6,7 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // cursorRowAt pins a gutter's cursor row for a test: the production closure

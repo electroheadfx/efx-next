@@ -7,7 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // TestFooterZones pins the footer's zone arithmetic as a pure function of

@@ -34,7 +34,7 @@ import (
 	"charm.land/bubbletea/v2"
 	"github.com/fsnotify/fsnotify"
 
-	"github.com/lmarques/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/gsd"
 )
 
 // planningDebounceWindow is how long the planning source waits for a burst of

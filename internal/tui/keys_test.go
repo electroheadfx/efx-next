@@ -22,10 +22,10 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/lmarques/efx-next/internal/follow"
-	"github.com/lmarques/efx-next/internal/measured"
-	"github.com/lmarques/efx-next/internal/render"
-	"github.com/lmarques/efx-next/internal/watch"
+	"github.com/electroheadfx/efx-next/internal/follow"
+	"github.com/electroheadfx/efx-next/internal/measured"
+	"github.com/electroheadfx/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/watch"
 )
 
 // runConfig is the configuration the run-key tests declare: two commands whose

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // fixedNow keeps every relative-date assertion independent of the wall clock.

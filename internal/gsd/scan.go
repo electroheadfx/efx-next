@@ -6,9 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // errNotRegular reports an artifact path that exists but is not a regular file
@@ -351,19 +350,4 @@ func underDir(dir, path string) bool {
 		return false
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
-}
-
-// inodeOf returns a file's inode number, or 0 when the platform's stat
-// structure does not carry one.
-//
-// The inode is what makes a same-size, same-mtime replacement visible to the
-// fingerprint: rewriting a file in place keeps its size and can keep a coarse
-// mtime, but never its identity. The package is Unix-only already (it shares
-// internal/watch's reliance on syscall.EMFILE), so syscall.Stat_t is the
-// available structure rather than a portability compromise.
-func inodeOf(info os.FileInfo) uint64 {
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		return uint64(st.Ino)
-	}
-	return 0
 }

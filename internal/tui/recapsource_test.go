@@ -18,7 +18,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/lmarques/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/gsd"
 )
 
 // parseProbe is the parse seam the tests drive: it counts every call and the

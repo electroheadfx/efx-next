@@ -22,7 +22,7 @@ package measured
 import (
 	"time"
 
-	"github.com/lmarques/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/git"
 )
 
 // Measurement is a value's provenance: the instant it was derived.

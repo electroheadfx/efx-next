@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // SGR sequences reproducing the lg1 look. These constants are the only escape

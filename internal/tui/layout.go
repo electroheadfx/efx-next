@@ -15,7 +15,7 @@ package tui
 // landing on the last loaded commit or by a resize, never by a schedule.
 
 import (
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // maxFillAttempts caps *consecutive* fill requests that made no progress: the

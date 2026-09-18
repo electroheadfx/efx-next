@@ -33,8 +33,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/lmarques/efx-next/internal/gsd"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // The block ids: the stable names of the blocks the pages draw. An id is what

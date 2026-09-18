@@ -30,8 +30,8 @@ import (
 
 	"charm.land/bubbletea/v2"
 
-	"github.com/lmarques/efx-next/internal/git"
-	"github.com/lmarques/efx-next/internal/measured"
+	"github.com/electroheadfx/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/measured"
 )
 
 // gitDeriveFunc and locDeriveFunc are the measured side's two traversals as

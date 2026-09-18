@@ -1,4 +1,4 @@
-module github.com/lmarques/efx-next
+module github.com/electroheadfx/efx-next
 
 go 1.25.8
 

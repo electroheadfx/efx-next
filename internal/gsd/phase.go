@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // The three derived plan statuses and the four derived phase statuses. They are

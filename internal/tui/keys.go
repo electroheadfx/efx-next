@@ -4,7 +4,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/lmarques/efx-next/internal/measured"
+	"github.com/electroheadfx/efx-next/internal/measured"
 )
 
 // keyMatches is key.Matches over a call site's binding list, kept as a named

@@ -12,9 +12,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/lmarques/efx-next/internal/git"
-	"github.com/lmarques/efx-next/internal/log"
-	"github.com/lmarques/efx-next/internal/measured"
+	"github.com/electroheadfx/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/measured"
 )
 
 // plantedGitState is the git state the recap fixture renders: three modified

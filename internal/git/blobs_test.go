@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/git"
 )
 
 // absentOID is an object id no repository can contain: git rejects the all-zero

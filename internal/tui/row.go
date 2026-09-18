@@ -14,8 +14,8 @@ package tui
 import (
 	"strings"
 
-	"github.com/lmarques/efx-next/internal/log"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // rowKind classifies one body line structurally, never by scanning its text

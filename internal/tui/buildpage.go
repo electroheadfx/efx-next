@@ -20,8 +20,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lmarques/efx-next/internal/measured"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/measured"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // The page's two empty states. They are different sentences because they are

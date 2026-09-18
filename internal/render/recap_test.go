@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lmarques/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/gsd"
 )
 
 // TestWriteRecapEnvelopeEmptyModel is the D-04 contract at the wire: a zero

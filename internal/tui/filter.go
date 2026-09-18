@@ -29,8 +29,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/lmarques/efx-next/internal/git"
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 // The grammar's two recognized prefixes. Everything else is plain text: there

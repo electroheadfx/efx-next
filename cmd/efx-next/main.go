@@ -14,13 +14,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lmarques/efx-next/internal/follow"
-	"github.com/lmarques/efx-next/internal/git"
-	"github.com/lmarques/efx-next/internal/gsd"
-	"github.com/lmarques/efx-next/internal/log"
-	"github.com/lmarques/efx-next/internal/render"
-	"github.com/lmarques/efx-next/internal/tui"
-	"github.com/lmarques/efx-next/internal/watch"
+	"github.com/electroheadfx/efx-next/internal/follow"
+	"github.com/electroheadfx/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/gsd"
+	"github.com/electroheadfx/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/tui"
+	"github.com/electroheadfx/efx-next/internal/watch"
 )
 
 // defaultLimit is the size of the bounded first window (D-08).

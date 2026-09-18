@@ -23,7 +23,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/lmarques/efx-next/internal/render"
+	"github.com/electroheadfx/efx-next/internal/render"
 )
 
 // mouseClick presses the left button at a terminal cell and returns the command

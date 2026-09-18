@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lmarques/efx-next/internal/git"
-	"github.com/lmarques/efx-next/internal/log"
+	"github.com/electroheadfx/efx-next/internal/git"
+	"github.com/electroheadfx/efx-next/internal/log"
 )
 
 func TestReadHead(t *testing.T) {
