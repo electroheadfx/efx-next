@@ -93,17 +93,20 @@ func recapIndex(phases []recapPhase) map[string]recapPhase {
 	return idx
 }
 
-// liveProblem is the one damage entry this repository's own tree publishes: a
-// pre-existing malformed frontmatter in a finished phase-2 artifact (its
+// liveProblemFile is the one damage entry this repository's own tree publishes:
+// a pre-existing malformed frontmatter in a finished phase-2 artifact (its
 // frontmatter carries a bare backtick, a reserved YAML token), recorded at
 // 03-04 and tracked in .planning/WINDOWS.md. It is the EXPECTED exception to
 // "no problems on a clean tree", and it is deliberately not fixed: rewriting a
-// phase-2 artifact would perturb phase 2's coverage fingerprint.
-const liveProblemFile = ".planning/phases/02-live-log-view/02-06-SUMMARY.md"
+// phase-2 artifact would perturb phase 2's coverage fingerprint. Its path
+// follows the artifact into the v1.0.0 archive.
+const liveProblemFile = ".planning/milestones/v1.0.0-phases/02-live-log-view/02-06-SUMMARY.md"
 
 // TestRecapCurrentRepository is criterion 4's unconditional half: this
-// repository's own flat tree, parsed by the built artifact, asserted against
-// counted values measured from the tree rather than from the parser.
+// repository's own tree, parsed by the built artifact, asserted against
+// counted values measured from the tree rather than from the parser. The
+// v1.0.0 close-out archived the phase directories under .planning/milestones/,
+// so the tree it exercises is the milestone-grouped one.
 func TestRecapCurrentRepository(t *testing.T) {
 	// The test package's own directory is a child of the repository root.
 	root, err := filepath.Abs("..")
@@ -133,8 +136,8 @@ func TestRecapCurrentRepository(t *testing.T) {
 	if !env.Project.HasPlanning {
 		t.Error("hasPlanning = false for a tree that has a .planning/ directory")
 	}
-	if env.Project.Layout != "flat" {
-		t.Errorf("layout = %q, want the flat one", env.Project.Layout)
+	if env.Project.Layout != "milestone-grouped" {
+		t.Errorf("layout = %q, want the milestone-grouped one", env.Project.Layout)
 	}
 
 	// The count is a literal measured from the ROADMAP's own checkbox bullets:
@@ -162,17 +165,18 @@ func TestRecapCurrentRepository(t *testing.T) {
 		}
 	}
 	for _, p := range env.Phases {
-		if p.Milestone != "" {
-			t.Errorf("phase %s carries milestone %q in a flat tree", p.ID, p.Milestone)
+		if p.Milestone != "v1.0.0" {
+			t.Errorf("phase %s carries milestone %q, want the archived v1.0.0", p.ID, p.Milestone)
 		}
 	}
 
 	// The directories are a subset of the declared phases, and the phases whose
 	// directory is absent are state rather than damage: they are inventoried and
 	// they owe no problem entry, as the three fixtures named above pin. The
-	// literal was re-measured when phase 05's own directory landed: it holds
-	// five directories and no phase without one.
-	dirTokens, dirCount := phaseDirTokens(t, filepath.Join(planning, "phases"))
+	// literal was re-measured at the v1.0.0 archive, which moved the five
+	// directories under .planning/milestones/v1.0.0-phases/ and left no phase
+	// declared without one.
+	dirTokens, dirCount := phaseDirTokens(t, filepath.Join(planning, "milestones", "v1.0.0-phases"))
 	if dirCount != 5 {
 		t.Errorf("the tree holds %d phase directories, want the counted 5", dirCount)
 	}
@@ -244,7 +248,7 @@ func TestRecapLiveTree(t *testing.T) {
 	root := os.Getenv("EFX_RECAP_LIVE_TREE")
 	if root == "" {
 		t.Skip("EFX_RECAP_LIVE_TREE is not set: skipping the milestone-grouped predecessor tree; " +
-			"on this run that layout is exercised only by the committed fixture. " +
+			"on this run that layout is exercised by the committed fixture and by this repository's own archived tree. " +
 			"Run: EFX_RECAP_LIVE_TREE=/path/to/project go test ./test/ -run TestRecapLiveTree -count=1")
 	}
 	planning := filepath.Join(root, ".planning")
