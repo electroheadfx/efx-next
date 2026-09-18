@@ -9,6 +9,17 @@ It reads and never writes. No command below modifies the repository, `.planning/
 the tool opens. Redrawing is event-driven: the tool never polls, and an idle pane costs
 essentially nothing.
 
+## Install
+
+Prebuilt binaries for macOS, Linux and Windows (amd64 and arm64) are attached to each
+[release](https://github.com/electroheadfx/efx-next/releases).
+
+With a Go toolchain (1.25.8 or newer):
+
+```sh
+go install github.com/electroheadfx/efx-next/cmd/efx-next@latest
+```
+
 ## Build and run
 
 Requires Go 1.25.8 or newer (glamour v2's own requirement; 1.27.1 is recommended).
@@ -81,3 +92,7 @@ the way you would treat a shell script you keep in the repository.
 
 The key overlay says the same thing where you need it: with a configuration loaded, the recap's
 overlay closes with `commands run as written, with your privileges`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

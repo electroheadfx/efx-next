@@ -2,3 +2,14 @@
 # GSD local tool state — regenerated machine bookkeeping, never shared artifacts
 .gsd/
 .planning/state.json
+
+# Claude Code local settings — permissions and machine paths, never shared
+.claude/settings.local.json
+
+# Built binary (go build ./cmd/efx-next) and release artifacts (make dist)
+/efx-next
+/efx-next.exe
+/dist/
+
+# macOS
+.DS_Store
