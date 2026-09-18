@@ -342,7 +342,7 @@ go vet ./...
 - **Packages:** 1 command + 8 `internal/` packages + 1 test package
 - **Verification:** 152 must-have truths verified · 0 open security threats (ASVS L1) · 23/23 UAT items passed
 - **Quick tasks:** 9 completed (1 in Phase 2, 1 re-measurement, 7 UI design/polish rounds)
-- **Dependencies:** 8 direct (`bubbletea`, `bubbles`, `lipgloss`, `x/ansi`, `fsnotify`, `yaml/v3`, `x/term`, `gocloc`) + glamour and chroma via the render path; `CGO_ENABLED=0` static binary, offline `GOPROXY=off` build verified
+- **Dependencies:** 8 direct (`bubbletea`, `bubbles`, `lipgloss`, `x/ansi`, `fsnotify`, `yaml/v3`, `x/term`, `gocloc`) — **no glamour, no chroma**: the recap structured-renders artifact data, and glamour is reserved for the v2 file viewer; `CGO_ENABLED=0` static binary, offline `GOPROXY=off` build verified
 
 ---
 
