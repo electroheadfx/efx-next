@@ -4,74 +4,33 @@ verified: 2026-09-14T09:56:00Z
 status: passed
 score: 33/33 must-haves verified
 covered_files:
-
-  - .planning/REQUIREMENTS.md
-  - .planning/ROADMAP.md
-  - .planning/WINDOWS.md
-  - .planning/phases/02-live-log-view/02-01-PLAN.md
-  - .planning/phases/02-live-log-view/02-01-SUMMARY.md
-  - .planning/phases/02-live-log-view/02-02-PLAN.md
-  - .planning/phases/02-live-log-view/02-02-SUMMARY.md
-  - .planning/phases/02-live-log-view/02-03-PLAN.md
-  - .planning/phases/02-live-log-view/02-03-SUMMARY.md
-  - .planning/phases/02-live-log-view/02-04-PLAN.md
-  - .planning/phases/02-live-log-view/02-04-SUMMARY.md
-  - .planning/phases/02-live-log-view/02-05-PLAN.md
-  - .planning/phases/02-live-log-view/02-05-SUMMARY.md
-  - .planning/phases/02-live-log-view/02-06-PLAN.md
-  - .planning/phases/02-live-log-view/02-06-SUMMARY.md
-  - .planning/phases/02-live-log-view/02-CONTEXT.md
-  - .planning/phases/02-live-log-view/02-RESEARCH.md
-  - .planning/phases/02-live-log-view/02-REVIEW.md
-  - .planning/phases/02-live-log-view/02-REVIEW-FIX.md
-  - .planning/phases/02-live-log-view/02-UI-SPEC.md
-  - .planning/phases/02-live-log-view/02-SECURITY.md
-  - .planning/phases/02-live-log-view/02-UAT.md
-  - .planning/phases/02-live-log-view/02-UI-REVIEW.md
-  - .planning/phases/02-live-log-view/02-VALIDATION.md
-  - .planning/phases/02-live-log-view/deferred-items.md
-  - .planning/quick/260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi/260913-u1i-PLAN.md
-  - .planning/quick/260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi/260913-u1i-SUMMARY.md
-  - cmd/efx-next/main.go
-  - go.mod
-  - go.sum
-  - internal/follow/follow.go
-  - internal/follow/follow_test.go
-  - internal/git/search.go
-  - internal/git/search_test.go
-  - internal/log/parse.go
-  - internal/log/parse_test.go
-  - internal/render/text.go
-  - internal/render/text_test.go
-  - internal/tui/filter.go
-  - internal/tui/filter_test.go
-  - internal/tui/golden_test.go
-  - internal/tui/gutter.go
-  - internal/tui/gutter_test.go
-  - internal/tui/keys.go
-  - internal/tui/layout.go
-  - internal/tui/layout_test.go
-  - internal/tui/live.go
-  - internal/tui/live_test.go
-  - internal/tui/model.go
-  - internal/tui/model_test.go
-  - internal/tui/row.go
-  - internal/tui/row_test.go
-  - internal/tui/view.go
-  - internal/tui/view_test.go
-  - internal/tui/testdata/compact-30x10.golden
-  - internal/tui/testdata/compact-44x20.golden
-  - internal/tui/testdata/full-45x24.golden
-  - internal/tui/testdata/guard-10x2.golden
-  - internal/tui/testdata/guard-20x3.golden
-  - internal/tui/testdata/live-log-24x4.golden
-  - internal/tui/testdata/live-log-80x24.golden
-  - internal/tui/testdata/search-zero-matches.golden
-  - test/cli_contract_test.go
-  - test/hostile_test.go
-  - test/tui_pty_test.go
-
-covered_digest: "v1:sha256:631c016e9d6871bd93b325078712f2b25aa1ad2bd180b729d22fa832b2cff75d"
+- .planning/milestones/v1.0.0-REQUIREMENTS.md
+- .planning/milestones/v1.0.0-ROADMAP.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-01-PLAN.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-01-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-02-PLAN.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-02-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-03-PLAN.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-03-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-04-PLAN.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-04-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-05-PLAN.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-05-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-06-PLAN.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-06-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-CONTEXT.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-RESEARCH.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-REVIEW-FIX.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-REVIEW.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-SECURITY.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-UAT.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-UI-REVIEW.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-UI-SPEC.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/02-VALIDATION.md
+- .planning/milestones/v1.0.0-phases/02-live-log-view/deferred-items.md
+- .planning/milestones/v1.0.0-quick/260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi/260913-u1i-PLAN.md
+- .planning/milestones/v1.0.0-quick/260913-u1i-fix-log-08-freeze-gap-in-phase-2-a-commi/260913-u1i-SUMMARY.md
+covered_digest: "v1:sha256:ea19e40865e4709c0f876804e301f41fb773c9c385669e9c1fe2f22a6d893bef"
 behavior_unverified: 0
 overrides_applied: 0
 flagged_prohibitions: 45 # plan prohibition statements across six plans (21 distinct families), all unflagged/unenforced (`status: flagged-unverified`, no `verification:` tier in any plan). Non-authoritative LLM-judge verdicts in the Prohibitions Review below; per ADR-550 they are NOT absorbed into a `passed` verdict — the project owner ratified them on 2026-09-14 (Human Verification Resolution).
@@ -82,7 +41,7 @@ re_verification:
   gaps_closed: [] # the previous report carried no gaps (the LOG-08 gap was closed by 260913-u1i before it)
   gaps_remaining: []
   regressions: []
-  digest_repair: "Covered-input refresh only; no code revision change. `git diff 78afd5b..HEAD -- '*.go' 'go.mod' 'go.sum' 'internal/tui/testdata/*'` is empty. Two covered documents changed after the previous fingerprint: 02-SECURITY.md (+1 re-audit row, commit 7b03ca2) and 02-VALIDATION.md (re-audit trail appended, commit a701216). covered_digest recomputed with `verification fingerprint` over the same 65-file set."
+  digest_repair: "v1.0.0 milestone close: covered inputs re-pointed to the frozen archive — `.planning/milestones/v1.0.0-phases/<phase>/` artefacts (and archived quick-task inputs where declared) plus the archived `v1.0.0-REQUIREMENTS.md`/`v1.0.0-ROADMAP.md`. Live paths (sources, testdata, `.planning/WINDOWS.md`) were dropped so the fingerprint guards archive integrity and does not re-stale as the tree evolves; no code was re-verified and the verdict remains historical. Recomputed at close with `verification fingerprint`."
   human_items_closed:
     - "OSC 52 paste in a real terminal — closed by 02-UAT.md test 1 (pass, 2026-09-14): the full 40-char HEAD hash b37fc3c09dc3978357e95337c7ae39084fafe3a2 pasted, frame showed `copied b37fc3c`"
     - "Real-pane layout and readability at 80 / 45 / 30 / 24x4 columns — closed by 02-UAT.md test 2 (pass, 2026-09-14)"

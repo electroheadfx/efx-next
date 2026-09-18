@@ -4,97 +4,36 @@ verified: 2026-09-15T21:50:23Z
 status: passed
 score: 62/62 must-haves verified
 covered_files:
-  - ".planning/REQUIREMENTS.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-01-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-01-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-02-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-02-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-03-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-03-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-04-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-04-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-05-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-05-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-06-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-06-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-07-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-07-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-08-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-08-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-09-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-09-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-10-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-10-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-11-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-11-SUMMARY.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-12-PLAN.md"
-  - ".planning/phases/05-measured-kpis-hardening/05-12-SUMMARY.md"
-  - "README.md"
-  - "cmd/efx-next/main.go"
-  - "go.mod"
-  - "go.sum"
-  - "internal/follow/follow.go"
-  - "internal/git/blobs.go"
-  - "internal/git/blobs_test.go"
-  - "internal/git/head_tree.go"
-  - "internal/git/head_tree_test.go"
-  - "internal/git/log.go"
-  - "internal/git/status.go"
-  - "internal/git/status_test.go"
-  - "internal/measured/classify.go"
-  - "internal/measured/classify_test.go"
-  - "internal/measured/config.go"
-  - "internal/measured/config_test.go"
-  - "internal/measured/exclude.go"
-  - "internal/measured/exclude_test.go"
-  - "internal/measured/language.go"
-  - "internal/measured/language_test.go"
-  - "internal/measured/loc.go"
-  - "internal/measured/loc_test.go"
-  - "internal/measured/model.go"
-  - "internal/measured/runner.go"
-  - "internal/measured/runner_test.go"
-  - "internal/measured/testdata/config-both/.efx-next.yaml"
-  - "internal/measured/testdata/config-build/.efx-next.yaml"
-  - "internal/measured/testdata/config-malformed/.efx-next.yaml"
-  - "internal/measured/testdata/config-none/README.md"
-  - "internal/measured/testdata/locfix/README.md"
-  - "internal/render/box.go"
-  - "internal/render/box_test.go"
-  - "internal/tui/buildpage.go"
-  - "internal/tui/columns.go"
-  - "internal/tui/columns_test.go"
-  - "internal/tui/keys.go"
-  - "internal/tui/keys_test.go"
-  - "internal/tui/live.go"
-  - "internal/tui/live_test.go"
-  - "internal/tui/measuredstate.go"
-  - "internal/tui/measuredstate_test.go"
-  - "internal/tui/model.go"
-  - "internal/tui/model_test.go"
-  - "internal/tui/recap.go"
-  - "internal/tui/recap_test.go"
-  - "internal/tui/soak_test.go"
-  - "internal/tui/testdata/golden-buildoutput-80x24.golden"
-  - "internal/tui/testdata/golden-recap-kpi-clear-80x24.golden"
-  - "internal/tui/testdata/golden-recap-measured-45x24.golden"
-  - "internal/tui/testdata/golden-recap-measured-80x24.golden"
-  - "internal/tui/testdata/golden-recap-measured-build-80x24.golden"
-  - "internal/tui/testdata/golden-recap-root-80x24.golden"
-  - "internal/tui/testdata/golden-recap-stale-80x24.golden"
-  - "internal/tui/testdata/golden-recap-updating-80x24.golden"
-  - "internal/tui/view.go"
-  - "internal/watch/watch.go"
-  - "test/cli_contract_test.go"
-  - "test/harness_test.go"
-  - "test/network_test.go"
-  - "test/orphan_test.go"
-  - "test/readonly_test.go"
-  - "test/worktree_root_test.go"
-covered_digest: "v1:sha256:e4c7a2d485ca2e7ed69ad5d85c7a5a9afe96e2999f260ec0a9a3efef5c0f8c6e"
+- .planning/milestones/v1.0.0-REQUIREMENTS.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-01-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-01-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-02-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-02-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-03-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-03-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-04-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-04-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-05-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-05-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-06-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-06-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-07-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-07-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-08-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-08-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-09-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-09-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-10-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-10-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-11-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-11-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-12-PLAN.md
+- .planning/milestones/v1.0.0-phases/05-measured-kpis-hardening/05-12-SUMMARY.md
+covered_digest: "v1:sha256:436a808cdab0904217e5c98a9c0704e7318bbfab40d0f887dfe9f90d4862020b"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
+  digest_repair: "v1.0.0 milestone close: covered inputs re-pointed to the frozen archive — `.planning/milestones/v1.0.0-phases/<phase>/` artefacts (and archived quick-task inputs where declared) plus the archived `v1.0.0-REQUIREMENTS.md`/`v1.0.0-ROADMAP.md`. Live paths (sources, testdata, `.planning/WINDOWS.md`) were dropped so the fingerprint guards archive integrity and does not re-stale as the tree evolves; no code was re-verified and the verdict remains historical. Recomputed at close with `verification fingerprint`."
   previous_status: human_needed
   previous_score: 52/52
   gaps_closed:

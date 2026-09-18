@@ -4,55 +4,20 @@ verified: 2026-09-15T05:24:09Z
 status: passed
 score: 12/12 must-haves verified
 covered_files:
-
-  - ".planning/REQUIREMENTS.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-01-PLAN.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-01-SUMMARY.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-02-PLAN.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-02-SUMMARY.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-03-PLAN.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-03-SUMMARY.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-04-PLAN.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-04-SUMMARY.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-05-PLAN.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-05-SUMMARY.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-06-PLAN.md"
-  - ".planning/phases/04-recap-dashboard-derived-kpis/04-06-SUMMARY.md"
-  - "cmd/efx-next/main.go"
-  - "internal/gsd/flags.go"
-  - "internal/gsd/frontmatter.go"
-  - "internal/gsd/gsd.go"
-  - "internal/gsd/metrics.go"
-  - "internal/gsd/model.go"
-  - "internal/gsd/order.go"
-  - "internal/gsd/phase.go"
-  - "internal/gsd/position.go"
-  - "internal/gsd/problems.go"
-  - "internal/gsd/roadmap.go"
-  - "internal/gsd/scan.go"
-  - "internal/gsd/state.go"
-  - "internal/gsd/uat.go"
-  - "internal/gsd/verify.go"
-  - "internal/gsd/vocabulary.go"
-  - "internal/render/recap.go"
-  - "internal/render/recap_text.go"
-  - "internal/tui/keys.go"
-  - "internal/tui/live.go"
-  - "internal/tui/model.go"
-  - "internal/tui/recap.go"
-  - "internal/tui/recapsource.go"
-  - "internal/tui/testdata/golden-recap-empty-80x24.golden"
-  - "internal/tui/testdata/golden-recap-root-80x24.golden"
-  - "internal/tui/view.go"
-  - "test/cli_contract_test.go"
-  - "test/hostile_test.go"
-  - "test/live_tree_test.go"
-  - "test/network_test.go"
-  - "test/readonly_test.go"
-  - "test/recap_pty_test.go"
-  - "test/tui_pty_test.go"
-
-covered_digest: "v1:sha256:882ffeac32522c1921e067c5874a608f3bf48805f7646bfb1ce46f67bede996b"
+- .planning/milestones/v1.0.0-REQUIREMENTS.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-01-PLAN.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-01-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-02-PLAN.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-02-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-03-PLAN.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-03-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-04-PLAN.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-04-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-05-PLAN.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-05-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-06-PLAN.md
+- .planning/milestones/v1.0.0-phases/04-recap-dashboard-derived-kpis/04-06-SUMMARY.md
+covered_digest: "v1:sha256:2d753f9e0f8f7872da647b1cb8397aaf1781f713a0d62bf82f3640711917f4a7"
 behavior_unverified: 0
 overrides_applied: 0
 human_verification:
@@ -75,6 +40,7 @@ human_verification:
   - test: "Ratify the phase's prohibitions against intent: read the 31 planner-authored must-NOT statements across 04-01..04-06 (no writes from any recap path, no timer/ticker refresh source, no mouse capture, no horizontal pan or truncation, presenters derive nothing, no glamour re-render, torn never displaces a good model, no freshness literal cleared by elapsed time, no golden hand-built, no silent golden regeneration)."
     expected: "Each reads as the developer actually wants it; any that does not is corrected before the phase's UAT closes."
     why_human: "No UI-SPEC exists for Phase 4, so the planner recorded these as recalled from CONTEXT.md and Phases 1-3 decisions rather than validated against a specification, and each plan asked for ratification here (the plans' own escalation, not a code defect)."
+digest_repair: "v1.0.0 milestone close: covered inputs re-pointed to the frozen archive — `.planning/milestones/v1.0.0-phases/<phase>/` artefacts (and archived quick-task inputs where declared) plus the archived `v1.0.0-REQUIREMENTS.md`/`v1.0.0-ROADMAP.md`. Live paths (sources, testdata, `.planning/WINDOWS.md`) were dropped so the fingerprint guards archive integrity and does not re-stale as the tree evolves; no code was re-verified and the verdict remains historical. Recomputed at close with `verification fingerprint`."
 ---
 
 # Phase 4: Recap Dashboard & Derived KPIs Verification Report

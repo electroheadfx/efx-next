@@ -4,101 +4,24 @@ verified: 2026-09-14T12:08:00Z
 status: passed
 score: 33/33 must-haves verified
 covered_files:
-
-  - .planning/REQUIREMENTS.md
-  - .planning/ROADMAP.md
-  - .planning/phases/03-gsd-parser-headless/03-01-PLAN.md
-  - .planning/phases/03-gsd-parser-headless/03-01-SUMMARY.md
-  - .planning/phases/03-gsd-parser-headless/03-02-PLAN.md
-  - .planning/phases/03-gsd-parser-headless/03-02-SUMMARY.md
-  - .planning/phases/03-gsd-parser-headless/03-03-PLAN.md
-  - .planning/phases/03-gsd-parser-headless/03-03-SUMMARY.md
-  - .planning/phases/03-gsd-parser-headless/03-04-PLAN.md
-  - .planning/phases/03-gsd-parser-headless/03-04-SUMMARY.md
-  - .planning/phases/03-gsd-parser-headless/03-05-PLAN.md
-  - .planning/phases/03-gsd-parser-headless/03-05-SUMMARY.md
-  - .planning/phases/03-gsd-parser-headless/03-CONTEXT.md
-  - .planning/phases/03-gsd-parser-headless/03-REVIEW.md
-  - .planning/phases/03-gsd-parser-headless/03-SECURITY.md
-  - .planning/phases/03-gsd-parser-headless/03-VALIDATION.md
-  - .planning/phases/03-gsd-parser-headless/deferred-items.md
-  - cmd/efx-next/main.go
-  - go.mod
-  - go.sum
-  - internal/gsd/flags.go
-  - internal/gsd/flags_test.go
-  - internal/gsd/frontmatter.go
-  - internal/gsd/frontmatter_test.go
-  - internal/gsd/gsd.go
-  - internal/gsd/gsd_test.go
-  - internal/gsd/model.go
-  - internal/gsd/order.go
-  - internal/gsd/order_test.go
-  - internal/gsd/phase.go
-  - internal/gsd/phase_test.go
-  - internal/gsd/position.go
-  - internal/gsd/position_test.go
-  - internal/gsd/problems.go
-  - internal/gsd/roadmap.go
-  - internal/gsd/roadmap_test.go
-  - internal/gsd/scan.go
-  - internal/gsd/state.go
-  - internal/gsd/state_test.go
-  - internal/gsd/testdata/current/ROADMAP.md
-  - internal/gsd/testdata/current/STATE.md
-  - internal/gsd/testdata/current/phases/01-headless-foundation/01-01-PLAN.md
-  - internal/gsd/testdata/current/phases/01-headless-foundation/01-01-SUMMARY.md
-  - internal/gsd/testdata/current/phases/01-headless-foundation/01-VERIFICATION.md
-  - internal/gsd/testdata/current/phases/02-live-log-view/02-01-PLAN.md
-  - internal/gsd/testdata/current/phases/02-live-log-view/02-01-SUMMARY.md
-  - internal/gsd/testdata/current/phases/02-live-log-view/02-HUMAN-UAT.md
-  - internal/gsd/testdata/current/phases/02-live-log-view/02-UAT.md
-  - internal/gsd/testdata/current/phases/02-live-log-view/02-VERIFICATION.md
-  - internal/gsd/testdata/degraded/ROADMAP.md
-  - internal/gsd/testdata/degraded/STATE.md
-  - internal/gsd/testdata/degraded/phases/01-alpha/01-01-PLAN.md
-  - internal/gsd/testdata/degraded/phases/01-alpha/01-01-SUMMARY.md
-  - internal/gsd/testdata/degraded/phases/01-alpha/01-VERIFICATION.md
-  - internal/gsd/testdata/empty/ROADMAP.md
-  - internal/gsd/testdata/milestone-grouped/ROADMAP.md
-  - internal/gsd/testdata/milestone-grouped/milestones/v0.1.0-ROADMAP.md
-  - internal/gsd/testdata/milestone-grouped/milestones/v0.1.0-phases/01-scaffold/01-01-PLAN.md
-  - internal/gsd/testdata/nested-plans/ROADMAP.md
-  - internal/gsd/testdata/nested-plans/phases/01-flat-convention/01-01-PLAN.md
-  - internal/gsd/testdata/nested-plans/phases/01-flat-convention/01-02-SUMMARY.md
-  - internal/gsd/testdata/nested-plans/phases/01-flat-convention/plans/01-01-SUMMARY.md
-  - internal/gsd/testdata/nested-plans/phases/01-flat-convention/plans/01-02-PLAN.md
-  - internal/gsd/testdata/nested-plans/phases/02-decimal-parent/02-01-PLAN.md
-  - internal/gsd/testdata/nested-plans/phases/02.1-decimal-child/02.1-01-PLAN.md
-  - internal/gsd/testdata/nested-plans/phases/02.2-decimal-sibling/02.2-01-PLAN.md
-  - internal/gsd/testdata/nested-plans/phases/02A-letter-suffix/02A-01-PLAN.md
-  - internal/gsd/testdata/nested-plans/phases/03-next-integer/03-01-PLAN.md
-  - internal/gsd/testdata/vocabulary-drift/ROADMAP.md
-  - internal/gsd/testdata/vocabulary-drift/phases/01-drift/01-01-PLAN.md
-  - internal/gsd/testdata/vocabulary-drift/phases/01-drift/01-UAT.md
-  - internal/gsd/testdata/vocabulary-drift/phases/01-drift/01-VERIFICATION.md
-  - internal/gsd/testdata/vocabulary-drift/phases/02-older-vintage/02-01-PLAN.md
-  - internal/gsd/testdata/vocabulary-drift/phases/02-older-vintage/02-01-SUMMARY.md
-  - internal/gsd/testdata/vocabulary-drift/phases/02-older-vintage/02-HUMAN-UAT.md
-  - internal/gsd/tolerance_test.go
-  - internal/gsd/uat.go
-  - internal/gsd/uat_test.go
-  - internal/gsd/verify.go
-  - internal/gsd/verify_test.go
-  - internal/gsd/vocabulary.go
-  - internal/gsd/vocabulary_test.go
-  - internal/gsd/walk_test.go
-  - internal/render/recap.go
-  - internal/render/recap_test.go
-  - internal/render/recap_text.go
-  - internal/render/recap_text_test.go
-  - test/cli_contract_test.go
-  - test/hostile_test.go
-  - test/live_tree_test.go
-  - test/network_test.go
-  - test/readonly_test.go
-
-covered_digest: "v1:sha256:1eacc4842bf46494afbbb5b6891f583687c026ea2809ede676322df1386b4e28"
+- .planning/milestones/v1.0.0-REQUIREMENTS.md
+- .planning/milestones/v1.0.0-ROADMAP.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-01-PLAN.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-01-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-02-PLAN.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-02-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-03-PLAN.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-03-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-04-PLAN.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-04-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-05-PLAN.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-05-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-CONTEXT.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-REVIEW.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-SECURITY.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/03-VALIDATION.md
+- .planning/milestones/v1.0.0-phases/03-gsd-parser-headless/deferred-items.md
+covered_digest: "v1:sha256:82ca5e56ecb0368c7fa53b77ecae031d40559745503bf2a7f8eae359087506d3"
 behavior_unverified: 0
 overrides_applied: 0
 flagged_prohibitions: 28 # plan prohibition statements across five plans, every one `status: flagged-unverified` with no `verification:` tier in any plan. Non-authoritative LLM-judge verdicts in the Prohibitions Review below; per ADR-550 they are NOT absorbed into a `passed` verdict and require a human ratification, which is this report's one open human item.
@@ -107,6 +30,7 @@ human_verification:
   - test: "Ratify the 28 flagged prohibition statements (five families per plan) listed in the Prohibitions Review"
     expected: "Each family's verdict is confirmed (or a violation is reported). All 28 carry `status: flagged-unverified` with no `verification:` tier, so no deterministic enforcement exists and the verdicts below are non-authoritative LLM-judge results backed by the named tests, greps and code reads."
     why_human: "ADR-550 routes untiered/flagged prohibitions to an explicit human resolution rather than silent absorption into `passed`. The evidence is documented and reproducible, but ratification is a human act; 03-SECURITY.md covers the overlapping threat families (29 threats, 0 open) and does not itself ratify the must-NOT statements."
+digest_repair: "v1.0.0 milestone close: covered inputs re-pointed to the frozen archive — `.planning/milestones/v1.0.0-phases/<phase>/` artefacts (and archived quick-task inputs where declared) plus the archived `v1.0.0-REQUIREMENTS.md`/`v1.0.0-ROADMAP.md`. Live paths (sources, testdata, `.planning/WINDOWS.md`) were dropped so the fingerprint guards archive integrity and does not re-stale as the tree evolves; no code was re-verified and the verdict remains historical. Recomputed at close with `verification fingerprint`."
 ---
 
 # Phase 03: GSD Parser (Headless) Verification Report

@@ -4,60 +4,28 @@ verified: 2026-09-13T14:42:33Z
 status: passed
 score: 12/12 must-haves verified
 covered_files:
-  - .planning/REQUIREMENTS.md
-  - .planning/ROADMAP.md
-  - .planning/phases/01-headless-foundation/01-01-PLAN.md
-  - .planning/phases/01-headless-foundation/01-01-SUMMARY.md
-  - .planning/phases/01-headless-foundation/01-02-PLAN.md
-  - .planning/phases/01-headless-foundation/01-02-SUMMARY.md
-  - .planning/phases/01-headless-foundation/01-03-PLAN.md
-  - .planning/phases/01-headless-foundation/01-03-SUMMARY.md
-  - .planning/phases/01-headless-foundation/01-04-PLAN.md
-  - .planning/phases/01-headless-foundation/01-04-SUMMARY.md
-  - .planning/phases/01-headless-foundation/01-05-PLAN.md
-  - .planning/phases/01-headless-foundation/01-05-SUMMARY.md
-  - .planning/phases/01-headless-foundation/01-CONTEXT.md
-  - .planning/phases/01-headless-foundation/01-RESEARCH.md
-  - .planning/phases/01-headless-foundation/01-REVIEW-FIX.md
-  - .planning/phases/01-headless-foundation/01-REVIEW.md
-  - .planning/phases/01-headless-foundation/01-UAT.md
-  - cmd/efx-next/main.go
-  - go.mod
-  - go.sum
-  - internal/follow/follow.go
-  - internal/follow/follow_test.go
-  - internal/git/discover.go
-  - internal/git/discover_test.go
-  - internal/git/env_test.go
-  - internal/git/format.go
-  - internal/git/log.go
-  - internal/git/log_test.go
-  - internal/git/refs.go
-  - internal/git/refs_test.go
-  - internal/log/model.go
-  - internal/log/parse.go
-  - internal/log/parse_test.go
-  - internal/log/sanitize.go
-  - internal/log/sanitize_test.go
-  - internal/log/window.go
-  - internal/log/window_test.go
-  - internal/render/color.go
-  - internal/render/json.go
-  - internal/render/json_test.go
-  - internal/render/text.go
-  - internal/render/text_test.go
-  - internal/watch/watch.go
-  - internal/watch/watch_test.go
-  - internal/watch/watchset.go
-  - test/cli_contract_test.go
-  - test/follow_integration_test.go
-  - test/harness_test.go
-  - test/hostile_test.go
-  - test/readonly_test.go
-covered_digest: "v1:sha256:80cd59a09a9c625b914f7e472af6bc55b7bd33a5cc2085a7c0f105dfd07bff2a"
+- .planning/milestones/v1.0.0-REQUIREMENTS.md
+- .planning/milestones/v1.0.0-ROADMAP.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-01-PLAN.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-01-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-02-PLAN.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-02-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-03-PLAN.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-03-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-04-PLAN.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-04-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-05-PLAN.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-05-SUMMARY.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-CONTEXT.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-RESEARCH.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-REVIEW-FIX.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-REVIEW.md
+- .planning/milestones/v1.0.0-phases/01-headless-foundation/01-UAT.md
+covered_digest: "v1:sha256:de5199191d27d8bd6734d15b7771c1d612b0a8aac16eb8e8fd408304912cc0a0"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
+  digest_repair: "v1.0.0 milestone close: covered inputs re-pointed to the frozen archive — `.planning/milestones/v1.0.0-phases/<phase>/` artefacts (and archived quick-task inputs where declared) plus the archived `v1.0.0-REQUIREMENTS.md`/`v1.0.0-ROADMAP.md`. Live paths (sources, testdata, `.planning/WINDOWS.md`) were dropped so the fingerprint guards archive integrity and does not re-stale as the tree evolves; no code was re-verified and the verdict remains historical. Recomputed at close with `verification fingerprint`."
   previous_status: human_needed
   previous_score: 12/12
   gaps_closed: []
