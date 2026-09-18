@@ -36,10 +36,13 @@ The project's state — live commits and GSD progress — is always visible and 
 - ✓ Build/test error KPI on explicit key press: the per-project `.efx-next.yaml` command runs non-blocking with a timeout and a process-group kill on quit, bounded output, and visible last-run time and classification method — Phase 5
 - ✓ Every KPI visibly sourced as derived or measured; measured values carry a `counted` marker and a staleness age, and the measured surface reads as the recap's leading KPI block (bordered cards; two columns at ≥60 cells) — Phase 5
 - ✓ Soak: repeated commits, checkouts and command runs leave goroutine and file-descriptor counts stable, with the watcher still firing — Phase 5
+- ✓ Log follower works inside a linked worktree — refs written to the shared git common dir refresh, with the two-root layout (`.git` + common dir) and its containment rules — Phase 1 (v1.0.0)
 
 ### Active
 
-- [ ] Log follower works inside a linked worktree — refs written to the shared git common dir refresh, with the two-root layout (`.git` + common dir) and its containment rules — emerged in Phase 1
+- [ ] Load-sensitive watcher test deadlines — `TestFollowWatcherDeathIsLoud` (3 s) and the `internal/watch` namespace-recovery deadlines (1 s) flake under full-suite load; widen the windows or poll instead of sleeping — emerged across Phases 1–5
+- [ ] Narrow-pane recap polish from the Phase 5 UI audits — word-wrap published recap lines at band width (UA-02), fold threshold as a floor (W-10), a fold affordance/offset at 45×24 (W-11), continuation indent (W-12), marker beside the selected card (W-13) — emerged in Phase 5
+- [ ] Phase-status precedence decision — the ROADMAP checkbox outranks the artifact-derived status, so the `verified` rung never publishes (`internal/gsd/roadmap.go` `fillDisplay`); invert it or publish both fields — deferred from Phase 3
 
 ### Out of Scope
 
@@ -48,7 +51,7 @@ The project's state — live commits and GSD progress — is always visible and 
 - Code file viewer / markdown reader (glow-style) — deferred to v2
 - AI-generated project recap (Claude/API) — rejected for v1: deterministic parsing is instant, offline, free and always current; may return later as an optional extra
 - Write-back to `.planning/` from the TUI (checking boxes, marking plans) — deferred; v1 is read-only
-- Mouse-first interaction — keyboard-first by design; no mouse capture, so herdr's drag-select-to-copy keeps working
+- Mouse-first interaction — keyboard-first by design; the mouse stays additive (cell-motion reporting only, no hover), so a mouse-less pane loses nothing and drag-select-to-copy survives via the terminal's own modifier
 - Tauri/Rust/Electron shells — explicitly excluded: the entire point is a small, low-maintenance Go binary
 
 ## Context
@@ -60,12 +63,15 @@ The project's state — live commits and GSD progress — is always visible and 
 - **Target environment: herdr** — an agent multiplexer ("tmux rebuilt for coding agents", Rust, ~10 MB; hierarchy session → workspace → tab → pane; mouse-native). Panes are real terminals, often narrow splits. efx-next runs in a pane like any TUI and must render well at very narrow widths.
 - **GSD-heavy workflow** — the user runs open-gsd workflows heavily, so `.planning/` artifacts change continuously during agent work; the recap must track them live.
 - **Artifact truth available locally** — GSD-core templates and workflows live in this repo (`.claude/gsd-core/`), so the Go parser can be designed against the real artifact formats (ROADMAP waves, STATE frontmatter, `phases/NN-slug/*-PLAN.md` frontmatter with `wave`/`depends_on`/`must_haves`, SUMMARY/VERIFICATION/UAT).
+- **Shipped v1.0.0 (MVP)** — 5 phases, 34 plans, 380 commits over ~6 days; ~54.7k lines of Go in one static binary; all 29 v1 requirements validated; residual debt recorded in `STATE.md`'s `## Deferred Items` table and `v1.0.0-MILESTONE-AUDIT.md`.
+- **Feedback that reshaped v1** — UAT promoted the Measured block to the recap's headline (G-05-1) and drove three design-polish quick rounds: per-block dashboards, additive mouse (cell-motion), and the two-column fold.
+- **Known debt carried into v1.x** — load-sensitive watcher test deadlines; narrow-width recap wrapping/fold polish; ROADMAP-checkbox status precedence; one deliberately unparseable phase-2 SUMMARY frontmatter.
 
 ## Constraints
 
 - **Tech stack**: Go single binary. TUI = bubbletea + lipgloss + glamour (markdown) + bubbles (viewport/list/key). Syntax highlighting = chroma. File watching = fsnotify. Git access = shell-out to `git` (not go-git) to keep semantics identical to the user's existing tooling.
 - **Environment**: must work in narrow herdr panes — horizontal scroll instead of truncation; must also run in any terminal (no herdr dependency).
-- **Interaction**: keyboard-first; no mouse capture; English UI labels (the content of `.planning/` files is displayed as-is, whatever language it is written in).
+- **Interaction**: keyboard-first, mouse additive — cell-motion reporting only (a left click focuses the block under the pointer and selects the row it lands on, the wheel scrolls what is under the pointer, no hover); the keys stay authoritative and a pane with no mouse loses nothing; drag-select-to-copy now needs the terminal's own modifier; English UI labels (the content of `.planning/` files is displayed as-is, whatever language it is written in).
 - **Performance**: zero polling; redraw only on filesystem events; near-zero idle CPU (the gitlglive promise).
 - **Read-only**: v1 never modifies the repository or `.planning/`.
 - **Maintainability**: single maintainer; Go chosen for small static binary and low upkeep versus Tauri/Rust.
@@ -74,16 +80,16 @@ The project's state — live commits and GSD progress — is always visible and 
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Go + bubbletea/lipgloss/glamour instead of extending efx-mux (Tauri/Rust) | efx-mux proved too time-expensive to maintain; Go gives a small static binary and fast iteration | — Pending |
-| Deterministic GSD parsing, no AI | Instant, offline, free, always current; an AI recap adds latency, cost, and a network dependency | — Pending |
-| v1 = live git log + GSD recap only | These two are the daily-use value; diffs, commit detail, and viewers are deferred to v2 | — Pending |
-| Single binary, multiple views + scriptable subcommands | One tool to install and carry; usable interactively and from scripts/panes | — Pending |
-| English UI labels | TUI ecosystem standard; short labels fit narrow panes; `.planning/` content displays as-is | — Pending |
-| Keyboard-first, no mouse capture | Preserves herdr's drag-select-to-copy; TUIs are keyboard-driven by convention | — Pending |
-| Git via shell-out (not go-git) | Identical semantics to the user's `gitlglive` and git aliases; far less surface to maintain | — Pending |
-| fsnotify watch on `.git` + `.planning/` | Proven by gitlglive: event-driven liveness at zero polling cost | — Pending |
-| Build/test error KPI computed on demand only | Auto-refresh would run heavy project commands (e.g. `cargo check`) repeatedly | — Pending |
-| glamour rather than glow for markdown | `glow` is an application, not a library; `glamour` is the rendering library underneath it | — Pending |
+| Go + bubbletea/lipgloss/glamour instead of extending efx-mux (Tauri/Rust) | efx-mux proved too time-expensive to maintain; Go gives a small static binary and fast iteration | ✓ v1.0.0 — shipped as designed |
+| Deterministic GSD parsing, no AI | Instant, offline, free, always current; an AI recap adds latency, cost, and a network dependency | ✓ v1.0.0 — the recap stayed instant and offline |
+| v1 = live git log + GSD recap only | These two are the daily-use value; diffs, commit detail, and viewers are deferred to v2 | ✓ v1.0.0 — scope held; v2 deferrals unchanged |
+| Single binary, multiple views + scriptable subcommands | One tool to install and carry; usable interactively and from scripts/panes | ✓ v1.0.0 — both views + `log`/`recap` subcommands shipped |
+| English UI labels | TUI ecosystem standard; short labels fit narrow panes; `.planning/` content displays as-is | ✓ v1.0.0 |
+| Keyboard-first, no mouse capture | Preserves herdr's drag-select-to-copy; TUIs are keyboard-driven by convention | ✓ v1.0.0 — evolved: the mouse became additive (cell-motion reporting only) in the final polish rounds; drag-select-to-copy now needs the terminal's own modifier |
+| Git via shell-out (not go-git) | Identical semantics to the user's `gitlglive` and git aliases; far less surface to maintain | ✓ v1.0.0 — semantics identical to the user's tooling, no go-git surprises |
+| fsnotify watch on `.git` + `.planning/` | Proven by gitlglive: event-driven liveness at zero polling cost | ✓ v1.0.0 — zero-polling liveness held through the soak |
+| Build/test error KPI computed on demand only | Auto-refresh would run heavy project commands (e.g. `cargo check`) repeatedly | ✓ v1.0.0 — explicit key press with timeout and process-group kill |
+| glamour rather than glow for markdown | `glow` is an application, not a library; `glamour` is the rendering library underneath it | ✓ v1.0.0 — decision stands; glamour is not yet a v1 dependency (the recap renders structured; glamour is reserved for the v2 file viewer) |
 | Two-valued exit contract: 0 success (including unborn HEAD), 1 for every rejection and runtime failure | A script branches on one condition; the rejected-flag paths are proven to spawn no `git` process at all | ✓ Phase 1 |
 | The parse boundary is the single sanitize site | `encoding/json` escapes C0 but leaves DEL raw, so a presenter-level strip would remove our own SGR styling and hide parse-boundary regressions | ✓ Phase 1 |
 | Liveness gate is a gc-invariant fingerprint: sha256(HEAD contents + 0x00 + `for-each-ref`) | `git gc`/`pack-refs` rewrite the refs directory without changing observable state; gating on the fingerprint makes those non-events instead of spurious refreshes | ✓ Phase 1 |
@@ -128,4 +134,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-09-16 after Phase 05*
+*Last updated: 2026-09-18 after v1.0.0 milestone*
