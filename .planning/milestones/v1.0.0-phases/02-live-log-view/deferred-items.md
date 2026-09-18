@@ -11,6 +11,7 @@ here; each is recorded for the plan that owns it.
   Phase 1 test with a 3-second window under real fsnotify watchers; the failure
   did not reproduce. Pre-existing, unrelated to plan 02-01's changes (nothing in
   this plan touches `internal/follow` or `internal/watch`).
+  status: acknowledged
 
 ## From plan 02-02
 
@@ -23,6 +24,7 @@ here; each is recorded for the plan that owns it.
   not a data race: `go test ./internal/follow/ -race -count=1` reports 0 races
   and `./test/` is green on re-run. Still pre-existing, not yet reproduced on
   demand.
+  status: acknowledged
 
 ## From plan 02-04
 
@@ -34,6 +36,7 @@ here; each is recorded for the plan that owns it.
   (02-03's), and the UI-SPEC fixes both literals verbatim, so neither the fix
   (cutting the size row) nor the spec change belongs to 02-04. No log-level frame
   is affected: `TestFooterFits` asserts every log fixture's row count and width.
+  status: acknowledged
 
 ## From the wave 5 post-merge gate (orchestrator)
 
@@ -44,6 +47,7 @@ here; each is recorded for the plan that owns it.
   full suite re-ran green (exit 0). Another load-sensitive Phase-1 fsnotify
   deadline (1 s), not a regression: no Phase 2 plan touches `internal/watch`. Same
   family as the `TestFollowWatcherDeathIsLoud` flake recorded above.
+  status: acknowledged
 
 ## From plan 02-06
 
@@ -58,3 +62,4 @@ here; each is recorded for the plan that owns it.
   already swallows the empty string, so the quiet default stays byte-identical
   (D-14). No test pins the counter's colour today, so the change is unpinned
   either way.
+  status: acknowledged

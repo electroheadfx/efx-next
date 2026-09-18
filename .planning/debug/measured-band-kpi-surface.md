@@ -3,6 +3,10 @@ status: diagnosed
 trigger: "UAT Test 1, phase 05 (gap G-05-1): the recap root's Measured band is at the bottom of the view and reads as unstyled 'dead text'; the product owner wants it to be the recap's KPI surface instead."
 created: 2026-09-15T19:00:00Z
 updated: 2026-09-15T19:55:00Z
+audit_acknowledged:
+  milestone: v1.0.0
+  at: 2026-09-18
+  status: diagnosed
 ---
 
 ## Current Focus
