@@ -388,6 +388,20 @@ func (f *Follower) onEvent(ev fsnotify.Event) error {
 	if ev.Op == 0 {
 		return nil
 	}
+	// A lock path is released the moment it is announced, before the debounce
+	// fires: fsnotify's kqueue enumeration opened a read-mode descriptor on it
+	// when its parent directory was registered (or when dirChange re-scanned
+	// that directory), and a descriptor held on a lock file — a foreign
+	// repository's index.lock above all — blocks that repository's commits.
+	// fsnotify announced this event *before* it opens its own descriptor, so
+	// the release can run ahead of the open and be a no-op; the ring entry
+	// rememberCreated records below plus Drop's lock exception at the next
+	// tick is the guaranteed second hit that closes that window. The event
+	// still falls through to the ordinary flow: arming the debounce is what
+	// makes that second hit happen.
+	if watch.LockPath(ev.Name) {
+		f.watcher.Release(ev.Name)
+	}
 	// A Create naming a ref namespace directory is a coverage event: extend
 	// the watch set to the new directory before falling through to arm. It is
 	// the runtime half of the coverage that Register performs at startup, and
@@ -446,8 +460,12 @@ func (f *Follower) rememberCreated(name string) {
 // is then held for the life of the process — the accumulation the soak finds
 // after ref churn, on a path no WatchList can enumerate.
 //
-// A path that still exists keeps its entry: its registration is real coverage,
-// and it leaves the list the moment it is gone.
+// A path that still exists keeps its entry, and it leaves the list the moment
+// it is gone. For a content file that is because its registration is real
+// coverage; for a lock file (watch.LockPath) it is so Drop's lock exception
+// re-releases the registration on every tick while the file lives — kqueue's
+// dirChange re-opens the descriptor on any later directory write, and the
+// reaper is what closes it again.
 func (f *Follower) reapCreated() {
 	if len(f.created) == 0 {
 		return

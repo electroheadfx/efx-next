@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 
 	"github.com/fsnotify/fsnotify"
@@ -75,6 +77,71 @@ func New(roots Roots) (*Watcher, error) {
 	return &Watcher{raw: raw, set: set}, nil
 }
 
+// LockPath reports whether path names a git lock file.
+//
+// This is the hard rule the cross-repo descriptor leak demanded: a lock file is
+// never retained by the watch set. The predicate is the plain `.lock` suffix,
+// and git's own ref grammar forbids ref names ending in `.lock`, so under the
+// watch set's directories — every one of them inside the target repository's
+// git tree, derived from `git rev-parse` and never from path data — the suffix
+// names only transient locks. No real ref file, config or content path can
+// match it, which is what makes releasing every match safe: the parent
+// directory's own NOTE_WRITE event still arms the debounce, so no refresh
+// signal lives in a lock file's registration.
+func LockPath(path string) bool {
+	return strings.HasSuffix(filepath.Base(path), ".lock")
+}
+
+// Release unconditionally deregisters path with the kernel.
+//
+// It is the counterpart of Drop for paths whose registration is never
+// coverage: a lock file's descriptor is a liability, not a watch. fsnotify's
+// kqueue backend registers children of a watched directory internally — they
+// never appear in WatchList — but Remove resolves a path internally, so a
+// path known to be registered is enough to close its descriptor. An
+// already-gone or never-registered path is the normal case and is swallowed
+// exactly the way Drop swallows it: there is no registration left to hold a
+// descriptor, which is the only outcome this function exists to produce.
+//
+// It is called from three places, and the redundancy is the point: at
+// registration (the startup sweep, because fsnotify's enumeration opens every
+// child's descriptor inside Add, before any event can be observed), on the
+// Create event (the fast path in the follow loop, which may run ahead of
+// fsnotify's own announce-before-open), and from Drop for a still-present lock
+// (the tick re-release, which closes the re-enumeration window: kqueue's
+// dirChange re-opens descriptors for children it finds on any later directory
+// write).
+func (w *Watcher) Release(path string) {
+	_ = w.raw.Remove(path)
+}
+
+// sweepLockChildren releases every lock file directly inside a just-registered
+// directory.
+//
+// Why here: fsnotify's kqueue backend enumerates a watched directory's direct
+// children inside Add itself (watchDirectoryFiles -> internalWatch), opening
+// an O_EVTONLY — lsof "read mode" — descriptor on each, including any
+// `index.lock` already present. By the time Register returns, those descriptors
+// exist; a registration-time sweep is the only layer that can close them
+// without waiting for a Create event that a pre-existing file will never
+// produce. Holding them is the reported symptom: a read-mode fd on a foreign
+// repository's `.git/index.lock` blocks every commit in that repository, and a
+// 0-byte lock left behind blocks it indefinitely.
+func (w *Watcher) sweepLockChildren(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		// A directory that vanished between Add and the sweep is covered by
+		// the health path, not here; a lock file that vanished with it is
+		// already gone, which is the state this sweep exists to produce.
+		return
+	}
+	for _, e := range entries {
+		if LockPath(e.Name()) {
+			w.Release(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
 // Register adds every required directory, then every optional directory that
 // exists, then every discovered namespace directory.
 //
@@ -96,6 +163,7 @@ func (w *Watcher) Register() error {
 		if err := w.raw.Add(p); err != nil {
 			return classifyAddError(p, err)
 		}
+		w.sweepLockChildren(p)
 		w.expected = append(w.expected, p)
 	}
 	for _, p := range w.set.Optional {
@@ -107,6 +175,7 @@ func (w *Watcher) Register() error {
 				fmt.Sprintf("optional watch directory %s could not be added: %v", p, err))
 			continue
 		}
+		w.sweepLockChildren(p)
 		w.expected = append(w.expected, p)
 	}
 	for _, p := range w.set.Namespaces {
@@ -128,6 +197,7 @@ func (w *Watcher) Register() error {
 				fmt.Sprintf("namespace watch directory %s could not be added: %v", p, err))
 			continue
 		}
+		w.sweepLockChildren(p)
 	}
 	sort.Strings(w.expected)
 	return nil
@@ -265,14 +335,27 @@ func (w *Watcher) Remove(path string) error {
 //
 // The existence check is enforced here rather than left to the caller: this is
 // the one entry point that can end coverage, and a live path's registration is
-// coverage. A path that still exists is left strictly alone. Everything else
-// about the drop is silent — a path fsnotify already reaped is the normal case
-// (remove returns ErrNonExistentWatch) and needs no error channel to say so.
+// coverage. A path that still exists is left strictly alone — except a lock
+// file (LockPath), whose registration is never coverage and whose descriptor
+// is the cross-repo blocking symptom: kqueue's dirChange re-opens a child's
+// descriptor on any later directory write while the file is on disk, so an
+// existing lock is released anyway and the false return keeps the caller's
+// reaper ring entry alive to release it again on every subsequent tick. The
+// create-before-open race above (fsnotify announces the Create before it
+// opens its own descriptor) is closed by that same tick re-release: the fast
+// path may run ahead of the open, the tick always runs after it. Everything
+// else about the drop is silent — a path fsnotify already reaped is the normal
+// case (remove returns ErrNonExistentWatch) and needs no error channel to say
+// so.
 func (w *Watcher) Drop(path string) bool {
 	if _, err := os.Lstat(path); err == nil {
+		if LockPath(path) {
+			w.Release(path)
+			return false // the file is still there: the ring keeps its entry
+		}
 		return false
 	}
-	_ = w.raw.Remove(path)
+	w.Release(path)
 	return true
 }
 

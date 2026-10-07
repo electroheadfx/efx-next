@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -979,4 +980,88 @@ func TestStaleQueryRefreshesOnTheNextTick(t *testing.T) {
 	if got := rec.count(); got != 2 {
 		t.Errorf("an unchanged tick after the query emitted %d windows in total, want 2", got)
 	}
+}
+
+// ---- the lock-path rule (T-261007kqy): the Create fast path ----
+
+// lsofFollower runs `lsof -p <own pid>` and returns its output; the test
+// process is the follower's process, since the Follower runs in-process here.
+// A platform without lsof skips the test (macOS is the target).
+func lsofFollower(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("lsof"); err != nil {
+		t.Skipf("lsof not available: %v", err)
+	}
+	out, err := exec.Command("lsof", "-p", strconv.Itoa(os.Getpid())).CombinedOutput()
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); !ok {
+			t.Fatalf("run lsof -p self: %v", err)
+		}
+	}
+	return string(out)
+}
+
+// waitFollowerLsof polls until the process's descriptor state on path matches
+// wantPresent, or fails on the deadline.
+func waitFollowerLsof(t *testing.T, path string, wantPresent bool, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		holds := strings.Contains(lsofFollower(t), path)
+		if holds == wantPresent {
+			return
+		}
+		if time.Now().After(deadline) {
+			if wantPresent {
+				t.Fatalf("no descriptor on %s appeared within %v", path, timeout)
+			}
+			t.Fatalf("descriptor on %s was not released within %v:\n%s", path, timeout, lsofFollower(t))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// TestLockCreateFastPathReleasesRegistration pins the event layer of the
+// lock-path rule: a Create naming a lock file releases its registration in
+// onEvent — before the debounce fires — while rememberCreated still records
+// the path so the tick's reap keeps re-releasing it for as long as the file
+// exists (fsnotify's announce-before-open means this fast path can run ahead
+// of the descriptor open; the tick is the guaranteed second hit).
+func TestLockCreateFastPathReleasesRegistration(t *testing.T) {
+	gitDir := initRepo(t)
+	f, _ := newFollower(t, gitDir)
+
+	lock := filepath.Join(gitDir, "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatalf("write lock: %v", err)
+	}
+	// kqueue's dirChange opens the descriptor when it re-scans the directory;
+	// the Create is announced before the open, so the fd appears around now.
+	waitFollowerLsof(t, lock, true, 5*time.Second)
+
+	if err := f.onEvent(fsnotify.Event{Name: lock, Op: fsnotify.Create}); err != nil {
+		t.Fatalf("onEvent(Create on lock): %v", err)
+	}
+	waitFollowerLsof(t, lock, false, 5*time.Second)
+
+	// The ring still holds the path: the tick re-release is what closes the
+	// announce-before-open window this fast path can run ahead of.
+	if !hasString(f.created, lock) {
+		t.Fatalf("rememberCreated did not record %q; the ring is what re-releases the lock each tick: %v", lock, f.created)
+	}
+	// And the reaper keeps the entry while the file exists.
+	f.reapCreated()
+	if !hasString(f.created, lock) {
+		t.Fatalf("reapCreated dropped %q while the file still exists; the entry must stay so each tick re-releases it", lock)
+	}
+}
+
+// hasString reports whether slice contains want.
+func hasString(slice []string, want string) bool {
+	for _, s := range slice {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }

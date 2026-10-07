@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -1176,5 +1177,150 @@ func TestClassifyAddErrorFlagsDescriptorExhaustion(t *testing.T) {
 	}
 	if errors.Is(classifyAddError("/g", os.ErrPermission), ErrDescriptorBudget) {
 		t.Error("an unrelated error must not be classified as descriptor exhaustion")
+	}
+}
+
+// ---- the lock-path rule (T-261007kqy): a lock file is never retained ----
+
+// lsofSelf runs `lsof -p <own pid>` and returns its output. A platform
+// without lsof skips the calling test: the target is macOS, where lsof exists;
+// the skip is for foreign CI only.
+func lsofSelf(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("lsof"); err != nil {
+		t.Skipf("lsof not available: %v", err)
+	}
+	out, err := exec.Command("lsof", "-p", strconv.Itoa(os.Getpid())).CombinedOutput()
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); !ok {
+			t.Fatalf("run lsof -p self: %v", err)
+		}
+	}
+	return string(out)
+}
+
+// waitLsofHolds polls lsof until the process's descriptor state on path
+// matches wantPresent, or fails on the deadline.
+func waitLsofHolds(t *testing.T, path string, wantPresent bool, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		holds := strings.Contains(lsofSelf(t), path)
+		if holds == wantPresent {
+			return
+		}
+		if time.Now().After(deadline) {
+			if wantPresent {
+				t.Fatalf("no descriptor on %s appeared within %v", path, timeout)
+			}
+			out := lsofSelf(t)
+			t.Fatalf("descriptor on %s was not released within %v:\n%s", path, timeout, out)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// TestLockPathPredicate pins the hard rule's predicate: the `.lock` suffix
+// names lock files only. Git's ref grammar forbids ref names ending in
+// `.lock`, so no real ref file can match — which is what makes sweeping every
+// match safe for refresh coverage.
+func TestLockPathPredicate(t *testing.T) {
+	locks := []string{
+		"index.lock",
+		"packed-refs.lock",
+		"refs/heads/main.lock",
+		"/repo/.git/refs/heads/main.lock",
+	}
+	for _, p := range locks {
+		if !LockPath(p) {
+			t.Errorf("LockPath(%q) = false, want true", p)
+		}
+	}
+	content := []string{
+		"HEAD",
+		"config",
+		"index",
+		"main",
+		"locked",
+		"index.lock.bak",
+		"refs/heads/main.locked",
+	}
+	for _, p := range content {
+		if LockPath(p) {
+			t.Errorf("LockPath(%q) = true, want false", p)
+		}
+	}
+}
+
+// TestRegisterSweepsPreExistingLockFiles is the registration-time layer of the
+// rule, asserted against the kernel: fsnotify's kqueue enumeration opens an
+// O_EVTONLY descriptor on every direct child of a directory inside Add, so a
+// `.git/index.lock` present before startup is already open when Register
+// returns — unless the sweep closed it. No Create event will ever arrive for
+// a file that already existed, so this is the only layer that can catch it.
+func TestRegisterSweepsPreExistingLockFiles(t *testing.T) {
+	gitDir := initRepo(t)
+	lock := filepath.Join(gitDir, "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatalf("write pre-existing lock: %v", err)
+	}
+
+	w, err := New(Roots{GitDir: gitDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	out := lsofSelf(t)
+	if strings.Contains(out, lock) {
+		t.Fatalf("Register left a descriptor on the pre-existing lock %s:\n%s", lock, out)
+	}
+}
+
+// TestDropReleasesLockPathsButRefusesContentFiles pins the Drop exception:
+// an existing lock file's registration is released anyway (returning false so
+// the reaper ring keeps re-releasing it each tick), while a content file's
+// exists-refusal is unchanged — a live content path's registration is real
+// coverage and must be left strictly alone.
+func TestDropReleasesLockPathsButRefusesContentFiles(t *testing.T) {
+	gitDir := initRepo(t)
+	w, err := New(Roots{GitDir: gitDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	if err := w.Register(); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	// A lock created after registration: kqueue's dirChange opens its
+	// descriptor when it re-scans the directory for the Create event.
+	lock := filepath.Join(gitDir, "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatalf("write lock: %v", err)
+	}
+	waitLsofHolds(t, lock, true, 5*time.Second)
+
+	if w.Drop(lock) {
+		t.Error("Drop on an existing lock returned true; it must return false so the reaper ring keeps its entry and re-releases next tick")
+	}
+	waitLsofHolds(t, lock, false, 5*time.Second)
+
+	// A content file: same creation path, opposite Drop outcome — the
+	// registration is coverage and the exists-refusal must still hold.
+	content := filepath.Join(gitDir, "drop-sentinel")
+	if err := os.WriteFile(content, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write content file: %v", err)
+	}
+	waitLsofHolds(t, content, true, 5*time.Second)
+
+	if w.Drop(content) {
+		t.Error("Drop on an existing content file returned true; the exists-refusal must refuse while the file exists")
+	}
+	if out := lsofSelf(t); !strings.Contains(out, content) {
+		t.Errorf("Drop released the registration of an existing content file; the exists-refusal must stand:\n%s", out)
 	}
 }
