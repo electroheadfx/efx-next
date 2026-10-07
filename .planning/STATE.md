@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.0.0
 status: Awaiting next milestone
 stopped_at: Milestone v1.0.0 completed and archived
-last_updated: "2026-09-18T06:32:40.371Z"
+last_updated: "2026-10-07T14:31:26.889Z"
 last_activity: 2026-09-18
 last_activity_desc: Milestone v1.0.0 completed and archived
-state_head: 1615255f1e950ae5e27f6e17d673dc5a2622cb71
+state_head: 4c91e4baa8ef785da820cd961e4d88a4fc1adb18
 progress:
   total_phases: 5
   completed_phases: 5
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-18)
 Phase: Milestone v1.0.0 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-09-18 — Milestone v1.0.0 completed and archived
+Last activity: 2026-10-07 - Completed quick task 261007-kqy: Cross-repo watcher leak: never retain a lock file descriptor (fix root cause, lsof-proven)
 
 ## Performance Metrics
 
@@ -122,6 +122,7 @@ None yet.
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
+| 261007-kqy | Cross-repo watcher leak: never retain a lock file descriptor (fix root cause, lsof-proven) | 2026-10-07 | 4c91e4b | [261007-kqy-cross-repo-watcher-leak-fix-the-root-cau](./quick/261007-kqy-cross-repo-watcher-leak-fix-the-root-cau/) |
 
 ## Deferred Items
 
