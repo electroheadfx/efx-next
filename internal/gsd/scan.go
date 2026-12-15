@@ -234,7 +234,9 @@ type milestoneRead struct {
 // is state, not damage. An entry that exists but cannot be read is damage,
 // reported the same way an unreadable root ROADMAP is. Each file's phases carry
 // the milestone label from its filename stem, so a phase declared only there is
-// still attributable to a milestone.
+// still attributable to a milestone. These files are archived history merged
+// ahead of the root document, so their phases only fill what the live root
+// ROADMAP does not declare.
 func readMilestoneRoadmaps(root string) milestoneRead {
 	out := milestoneRead{
 		Phases:   make([]Phase, 0),

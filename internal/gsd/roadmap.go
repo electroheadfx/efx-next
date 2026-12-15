@@ -430,9 +430,11 @@ func splitList(s string) []string {
 // SummaryCount, Declared*) are filled only while still empty, so an
 // artifact-derived identity is never overwritten by a claim. Display fields
 // (Name, Goal, Mode, Requirements, Success Criteria) are taken from the LAST
-// source that carries them, because the later sources are the fuller ones: a
-// detail heading outranks a one-line bullet, and a per-milestone detail file
-// outranks the root file's bullet.
+// source that carries them. Within one document a detail heading outranks its
+// one-line bullet; across documents the caller orders the sources by
+// precedence, and the root ROADMAP is merged last so its declaration outranks
+// an archived per-milestone file, which fills only the phases and fields the
+// root does not declare.
 func mergeInventory(sources ...[]Phase) []Phase {
 	order := make([]string, 0)
 	byKey := make(map[string]*Phase)

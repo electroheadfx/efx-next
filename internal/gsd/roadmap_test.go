@@ -73,7 +73,9 @@ func TestRoadmapLayoutDetection(t *testing.T) {
 // TestPhaseInventoryFromBothSources is the layout-B merge pin: the root file's
 // bullets, the per-milestone detail headings and the phase directory all feed
 // one inventory, so the union is inventoried once each and a phase named twice
-// takes its name from the fuller source.
+// keeps the root bullet's name while the per-milestone detail heading fills
+// Goal, Mode, Requirements and Success Criteria and supplies the milestone
+// label.
 func TestPhaseInventoryFromBothSources(t *testing.T) {
 	m, err := Parse(fixtureRoot(t, "milestone-grouped"))
 	if err != nil {
@@ -87,7 +89,9 @@ func TestPhaseInventoryFromBothSources(t *testing.T) {
 	}
 
 	// Named by a root bullet and by a per-milestone detail heading: inventoried
-	// once, with the heading's name and the filename stem's milestone label.
+	// once, keeping the root bullet's name while the detail heading fills its
+	// Goal, Mode, Requirements and Success Criteria and supplies the filename
+	// stem's milestone label.
 	one, ok := phaseByID(m.Phases, "1")
 	if !ok {
 		t.Fatalf("phase 1 missing from %v", phaseIDs(m.Phases))

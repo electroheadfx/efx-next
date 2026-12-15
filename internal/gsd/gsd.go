@@ -172,11 +172,12 @@ type roadmapRead struct {
 // readRoadmap reads the root ROADMAP.md and every per-milestone ROADMAP file.
 //
 // A missing ROADMAP is a state, not damage: a project with phase directories
-// but no roadmap still inventories its phases. The per-milestone files are read
-// after the root document so their phase *detail* headings fill in the phases
-// the root bullets named: mergeInventory takes display fields from the last
-// source, so a name the milestone file spells out outranks the root's one-line
-// bullet.
+// but no roadmap still inventories its phases. The per-milestone files are
+// archived history: a phase the root document declares keeps its display
+// fields from the root, and a milestone file may only fill phases the root does
+// not declare and fields the root leaves empty. mergeInventory takes display
+// fields from the last source, so the root document's phases and rows are
+// appended after the per-milestone ones.
 func readRoadmap(root string) roadmapRead {
 	out := roadmapRead{
 		Phases:   make([]Phase, 0),
@@ -210,8 +211,12 @@ func readRoadmap(root string) roadmapRead {
 		// milestone-grouped, whatever the root document looks like.
 		out.Layout = LayoutMilestoneGrouped
 	}
-	out.Phases = append(out.Phases, ms.Phases...)
-	out.Rows = append(out.Rows, ms.Rows...)
+	// The per-milestone files are archived history merged ahead of the root
+	// document: mergeInventory takes display fields from the last source, so
+	// appending the root's entries last lets a root declaration win while an
+	// archived file only fills phases and fields the root leaves empty.
+	out.Phases = append(ms.Phases, out.Phases...)
+	out.Rows = append(ms.Rows, out.Rows...)
 	out.Problems = append(out.Problems, ms.Problems...)
 
 	seen := make(map[string]bool, len(out.Phases))
