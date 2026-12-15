@@ -351,3 +351,76 @@ func TestPhaseHeadingLevels(t *testing.T) {
 		})
 	}
 }
+
+// TestRootRoadmapOutranksMilestoneRoadmap pins the cross-document precedence:
+// a phase the live root ROADMAP declares keeps its display fields from the
+// root, while archived per-milestone ROADMAP files only fill phases the root
+// does not declare and fields the root leaves empty.
+func TestRootRoadmapOutranksMilestoneRoadmap(t *testing.T) {
+	root := writePlanning(t,
+		"# Roadmap: x\n\n## Phases\n\n"+
+			"- [ ] **Phase 65: Reference Source Import & Megascans Decal Conversion** - live root name\n"+
+			"- [ ] **Phase 69: Studio API/MCP** - live root phase\n",
+		map[string]string{
+			"milestones/v2.2.0-ROADMAP.md": "# Roadmap: v2.2.0\n\n## Phases\n\n" +
+				"- [x] **Phase 65: Studio API/MCP** - archived name\n" +
+				"- [ ] **Phase 64: Medium Engine** - archived-only phase\n\n" +
+				"## Phase Details\n\n" +
+				"### Phase 65: Studio API/MCP\n\n" +
+				"**Goal**: filled by the archive\n" +
+				"**Mode:** mvp\n",
+		})
+	m, err := Parse(root)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(m.Problems) != 0 {
+		t.Fatalf("Problems = %v, want none", m.Problems)
+	}
+
+	// Root-declared phase 65: the root Name and Status win over the archived
+	// v2.2.0 declaration, while the archive fills the fields the root leaves
+	// empty and supplies the milestone label.
+	p65, ok := phaseByID(m.Phases, "65")
+	if !ok {
+		t.Fatalf("phase 65 missing from %v", phaseIDs(m.Phases))
+	}
+	if p65.Name != "Reference Source Import & Megascans Decal Conversion" {
+		t.Errorf("phase 65 Name = %q, want the root's %q (the archive's %q must not win)",
+			p65.Name, "Reference Source Import & Megascans Decal Conversion", "Studio API/MCP")
+	}
+	if p65.Status != "planned" {
+		t.Errorf("phase 65 Status = %q, want the root checkbox's %q (the archive's [x] must not win)",
+			p65.Status, "planned")
+	}
+	if p65.Goal != "filled by the archive" {
+		t.Errorf("phase 65 Goal = %q, want the archive's %q", p65.Goal, "filled by the archive")
+	}
+	if p65.Mode != "mvp" {
+		t.Errorf("phase 65 Mode = %q, want the archive's %q", p65.Mode, "mvp")
+	}
+	if p65.Milestone != "v2.2.0" {
+		t.Errorf("phase 65 Milestone = %q, want the archive's label %q", p65.Milestone, "v2.2.0")
+	}
+
+	// Archive-only phase: still inventoried with its archive name and label.
+	p64, ok := phaseByID(m.Phases, "64")
+	if !ok {
+		t.Fatalf("phase 64 missing from %v", phaseIDs(m.Phases))
+	}
+	if p64.Name != "Medium Engine" {
+		t.Errorf("phase 64 Name = %q, want %q", p64.Name, "Medium Engine")
+	}
+	if p64.Milestone != "v2.2.0" {
+		t.Errorf("phase 64 Milestone = %q, want %q", p64.Milestone, "v2.2.0")
+	}
+
+	// Root-only phase: unchanged by the precedence fix.
+	p69, ok := phaseByID(m.Phases, "69")
+	if !ok {
+		t.Fatalf("phase 69 missing from %v", phaseIDs(m.Phases))
+	}
+	if p69.Name != "Studio API/MCP" {
+		t.Errorf("phase 69 Name = %q, want %q", p69.Name, "Studio API/MCP")
+	}
+}
