@@ -428,3 +428,76 @@ func TestRootRoadmapOutranksMilestoneRoadmap(t *testing.T) {
 		t.Errorf("phase 69 Name = %q, want %q", p69.Name, "Studio API/MCP")
 	}
 }
+
+// TestBacklogSectionIsNotAPhase pins the backlog-skip contract: a gsd-core
+// `## Backlog` section is a parking lot for unsequenced 999.x ideas
+// (`add-backlog`), not a phase sequence, so nothing in its body — detail
+// heading or checkbox bullet — is inventoried as a phase, whether the backlog
+// lives in the root ROADMAP or in an archived milestone file. Real phases
+// before and after the backlog still inventory unchanged.
+func TestBacklogSectionIsNotAPhase(t *testing.T) {
+	root := writePlanning(t,
+		"# Roadmap: x\n\n"+
+			"## Phases\n\n"+
+			"- [ ] **Phase 70: Real Root Phase** -- live root phase\n\n"+
+			"## Backlog\n\n"+
+			"### Phase 999.1: Add Paint Layer Rotopaint (BACKLOG)\n\n"+
+			"**Goal:** parked backlog idea\n\n"+
+			"### Phase 999.2: Another Parked Idea (BACKLOG)\n\n"+
+			"**Goal:** another parked idea\n\n"+
+			"- [ ] Phase 999.3: Bullet Parked Idea\n\n"+
+			"## Notes\n\n"+
+			"### Phase 71: After The Backlog\n\n"+
+			"**Goal**: a real phase declared after the backlog section\n",
+		map[string]string{
+			"milestones/v0.3.0-ROADMAP.md": "# Roadmap: v0.3.0\n\n" +
+				"## Phase Details\n\n" +
+				"### Phase 64: Medium Engine\n\n" +
+				"**Goal**: archived non-backlog phase\n\n" +
+				"## Backlog\n\n" +
+				"### Phase 999.1: Add Paint Layer Rotopaint (BACKLOG)\n\n" +
+				"**Goal:** parked in the archived milestone\n",
+		})
+	m, err := Parse(root)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(m.Problems) != 0 {
+		t.Errorf("Problems = %v, want none", m.Problems)
+	}
+	if len(m.Phases) != 3 {
+		t.Fatalf("len(Phases) = %d, want 3 (64, 70, 71): %v", len(m.Phases), phaseIDs(m.Phases))
+	}
+	for _, id := range []string{"999.1", "999.2", "999.3"} {
+		if p, ok := phaseByID(m.Phases, id); ok {
+			t.Errorf("backlog id %q leaked into the inventory as phase %+v", id, p)
+		}
+	}
+
+	p70, ok := phaseByID(m.Phases, "70")
+	if !ok {
+		t.Fatalf("phase 70 missing from %v", phaseIDs(m.Phases))
+	}
+	if p70.Name != "Real Root Phase" {
+		t.Errorf("phase 70 Name = %q, want %q", p70.Name, "Real Root Phase")
+	}
+
+	p71, ok := phaseByID(m.Phases, "71")
+	if !ok {
+		t.Fatalf("phase 71 missing from %v", phaseIDs(m.Phases))
+	}
+	if p71.Name != "After The Backlog" {
+		t.Errorf("phase 71 Name = %q, want %q", p71.Name, "After The Backlog")
+	}
+
+	p64, ok := phaseByID(m.Phases, "64")
+	if !ok {
+		t.Fatalf("phase 64 missing from %v", phaseIDs(m.Phases))
+	}
+	if p64.Name != "Medium Engine" {
+		t.Errorf("phase 64 Name = %q, want %q", p64.Name, "Medium Engine")
+	}
+	if p64.Milestone != "v0.3.0" {
+		t.Errorf("phase 64 Milestone = %q, want %q", p64.Milestone, "v0.3.0")
+	}
+}
