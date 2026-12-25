@@ -59,10 +59,14 @@ var (
 // so a phase named by both sources is inventoried once and a phase named by
 // only one is still inventoried. Sections are located by heading text and every
 // one is optional: a missing section yields no phases from that source and no
-// problem — absence is state, not damage.
+// problem — absence is state, not damage. A `## Backlog` section is gsd-core's
+// parking lot for unsequenced 999.x ideas (`add-backlog`), not a phase
+// sequence, so its body is masked out before bullets and detail headings are
+// scanned and nothing inside it is inventoried as a phase.
 func scanRoadmapDocument(content []byte, milestone string) []Phase {
 	raw := splitLines(content)
 	lines := stripEmphasisLines(raw)
+	raw, lines = maskBacklogSections(raw, lines)
 	bullets := scanPhaseBullets(lines, milestone)
 	// Headings are matched on the emphasis-stripped lines, but their sections
 	// are read from the raw lines: the detail labels (`**Goal**:`) carry their
@@ -308,6 +312,36 @@ func sectionEndAt(lines []string, headingAt, level int) (start, end int) {
 		}
 	}
 	return start, len(lines)
+}
+
+// maskBacklogSections returns copies of raw and lines, index-aligned, with the
+// body of every `## Backlog` section blanked. A backlog heading is gsd-core's
+// parking lot for unsequenced 999.x ideas (`add-backlog`), not a phase
+// sequence: its body — from the line after the heading through the next heading
+// at the same or a shallower level — is never scanned for phase headings or
+// phase bullets. The heading line itself stays intact so it remains a section
+// boundary for any phase detail section that precedes it. Every backlog heading
+// in the document is masked, and nested headings inside the range are blanked
+// with it.
+func maskBacklogSections(raw, lines []string) ([]string, []string) {
+	maskedRaw := make([]string, len(raw))
+	copy(maskedRaw, raw)
+	maskedLines := make([]string, len(lines))
+	copy(maskedLines, lines)
+	for i := 0; i < len(lines); i++ {
+		text, ok := headingText(lines[i])
+		if !ok || !strings.EqualFold(strings.TrimSpace(text), "backlog") {
+			continue
+		}
+		lv, _ := headingLevel(lines[i])
+		_, end := sectionEndAt(lines, i, lv)
+		for j := i + 1; j < end; j++ {
+			maskedRaw[j] = ""
+			maskedLines[j] = ""
+		}
+		i = end - 1
+	}
+	return maskedRaw, maskedLines
 }
 
 // headingText returns a heading's text with its leading hashes removed.
