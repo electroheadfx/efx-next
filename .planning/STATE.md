@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.0.0
 status: Awaiting next milestone
 stopped_at: Milestone v1.0.0 completed and archived
-last_updated: "2026-12-15T10:24:29.209Z"
-last_activity: 2026-10-07
+last_updated: "2026-12-25T11:09:40.464Z"
+last_activity: 2026-12-15
 last_activity_desc: Milestone v1.0.0 completed and archived
-state_head: 0ffb883ba9ee8d6a9127f20697d068fa65fde24c
+state_head: b7335fbdca5dce43a818f7f53ab61c796c0faa52
 progress:
   total_phases: 5
   completed_phases: 5
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-09-18)
 Phase: Milestone v1.0.0 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-12-15 - Completed quick task 261215-fkl: Fix recap Phases precedence: root ROADMAP outranks archived milestone files
+Last activity: 2026-12-25 - Completed quick task 261225-goq: Issue with GSD Phases list — skip ## Backlog sections in the roadmap phase scan (no 999.x backlog entries)
 
 ## Performance Metrics
 
@@ -124,6 +124,7 @@ None yet.
 |---|-------------|------|--------|-----------|
 | 261007-kqy | Cross-repo watcher leak: never retain a lock file descriptor (fix root cause, lsof-proven) | 2026-10-07 | 4c91e4b | [261007-kqy-cross-repo-watcher-leak-fix-the-root-cau](./quick/261007-kqy-cross-repo-watcher-leak-fix-the-root-cau/) |
 | 261215-fkl | Fix recap Phases precedence: a phase declared in the root ROADMAP.md must keep its display fields from the root; archived .planning/milestones/*-ROADMAP.md may only fill phases/fields root does not declare (archived v2.2.0-ROADMAP.md 'Phase 65: Studio API/MCP' currently overrides the live name via readRoadmap -> readMilestoneRoadmaps -> mergeInventory/fillDisplay in internal/gsd/gsd.go, scan.go, roadmap.go). Regression test: root Phase 65 'Reference Source Import & Megascans Decal Conversion' vs archive Phase 65 'Studio API/MCP' => root name wins; archive-only phases still fill. go test ./... ; verify read-only against /Users/lmarques/Dev/efx-motion-editor that 65 shows the live name and 66-69 are unchanged. Guardrail: do not edit anything under /Users/lmarques/Dev/efx-motion-editor; minimal focused change only. | 2026-12-15 | 0ffb883 | [261215-fkl-fix-recap-phases-precedence-a-phase-decl](./quick/261215-fkl-fix-recap-phases-precedence-a-phase-decl/) |
+| 261225-goq | Issue with GSD Phases list — the recap Phases block shows "999.1 Add Paint Layer Rotopaint (BACKLOG)", a stale backlog entry, not a phase, coming from the archived milestone roadmap .planning/milestones/v0.3.0-ROADMAP.md (## Backlog section, "### Phase 999.1: Add Paint Layer Rotopaint (BACKLOG)"). Live root ROADMAP.md has no 999.x and no Backlog section. Root cause: readRoadmap also reads archived milestones via readMilestoneRoadmaps; scanRoadmapDocument -> scanPhaseHeadings matches the backlog heading. Fix: skip phase headings/bullets inside a ## Backlog section (root or archived) — a GSD Backlog section is not a phase sequence. Regression test: a ROADMAP with a ## Backlog section carrying "### Phase 999.1: Add Paint Layer Rotopaint (BACKLOG)" yields no phase 999.1 while normal phases still inventory; existing milestone-grouped expectations unchanged. go test ./... ; verify read-only against /Users/lmarques/Dev/efx-motion-editor that the recap lists 65-68 and no longer shows 999.1. Guardrail: patch only ~/Dev/efx-next; do not edit anything under efx-motion-editor. | 2026-12-25 | b7335fb | [261225-goq-issue-with-gsd-phases-list-the-recap-pha](./quick/261225-goq-issue-with-gsd-phases-list-the-recap-pha/) |
 
 ## Deferred Items
 
